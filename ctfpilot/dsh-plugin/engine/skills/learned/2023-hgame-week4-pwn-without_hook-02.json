@@ -1,0 +1,21 @@
+{
+  "name": "2023-hgame-week4-pwn-without_hook",
+  "category": "pwn",
+  "technique": "伪造 IO_FILE（vtable）走 house of cat——调用链 _IO_wfile_seekoff",
+  "when_to_use": "题名暗示 hook 已废（glibc ≥2.34 __free_hook/__malloc_hook 移除）、程序存在 UAF（free 后指针未清仍可写）、需要 IO 相关函数触发（puts 等进 IO 链）",
+  "commands": [],
+  "signals": "题名暗示 hook 已废（glibc ≥2.34 __free_hook/__malloc_hook 移除）、程序存在 UAF（free 后指针未清仍可写）、需要 IO 相关函数触发（puts 等进 IO 链）",
+  "effective": "",
+  "failure_paths": "面板堆题先想 tcache poison + __free_hook（本题 glibc 版本无 hook 白干）、largebin attack 写入目标没选 _IO_list_all、vtable 伪造不满足 glibc 2.35+ 的 vtable 合法性检查（需用 _IO_wfile_jumps 内偏移的合法跳板）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "无hook版本堆题+UAF+IO触发函数",
+    "陷阱类型": "还打free_hook+vtable检查",
+    "可迁移模式": "_IO_list_all+wide vtable mold",
+    "变体预测": "house of apple/exit_funcs/TLS\n- 结果: SOLVED（人工复盘学习，来源 CSDN weixin_73290593 hgame-2023-week4）\n- flag: （remote 已关"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121897.124734
+}

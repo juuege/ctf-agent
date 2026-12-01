@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__Web-1.图书搜索",
+  "category": "web",
+  "technique": "sqlite 无 information_schema",
+  "when_to_use": "前端整页 canvas 渲染（防常规抓包阅读）、手工测试发现 /api/search 接口、请求体 {\"q\": \"<XOR+Base64 编码的搜索词>\"}、后端明示 sqlite",
+  "commands": [],
+  "signals": "前端整页 canvas 渲染（防常规抓包阅读）、手工测试发现 /api/search 接口、请求体 {\"q\": \"<XOR+Base64 编码的搜索词>\"}、后端明示 sqlite",
+  "effective": "",
+  "failure_paths": "被 canvas 渲染劝退（页面源码仍在、直接看 JS 或 DevTools 网络层）、没先解出编码协议就盲传 payload（注入语句要先 XOR+Base64 编码再提交）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "canvas渲染+自定义编码API+sqlite题面",
+    "陷阱类型": "被前端劝退+payload未按协议编码",
+    "可迁移模式": "编码层注入三步",
+    "变体预测": "响应编码/二次注入\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:9ab8ab86ef513355fa570a5766ed875d:\n\n## 解法\n\n步骤: ①DevTools 网络面板找到 /api/search，控制台复现 q 的 XOR+Base64 编码\n步骤: ②' 探测报错确认注入点"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121642.2140968
+}

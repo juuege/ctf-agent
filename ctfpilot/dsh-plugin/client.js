@@ -154,6 +154,10 @@ window.__ModuleLoader__.load({
       'lessonBodyCollapse': '收起正文',
       'lessonCopyPath': '复制文件路径',
       'lessonCopyPathDone': '已复制',
+      // —— 知识体系（领域→题型两级，数据驱动）——
+      'panelLangProbe': 'zh',
+      'catUngrouped': '未归入领域',
+      'taxonomyFromWriteupHint': '领域来自 engine/taxonomy.json：改数据文件即可扩展新领域（AI 安全等），零代码。',
       // —— 题库精炼（原训练场：用存量题库做闭环演练）——
       'tabRefinery': '题库精炼',
       'refineryTitle': '题库精炼',
@@ -487,6 +491,10 @@ window.__ModuleLoader__.load({
       'lessonBodyCollapse': 'Collapse body',
       'lessonCopyPath': 'Copy file path',
       'lessonCopyPathDone': 'Copied',
+      // —— Knowledge taxonomy (domain → category, data-driven) ——
+      'panelLangProbe': 'en',
+      'catUngrouped': 'Other categories',
+      'taxonomyFromWriteupHint': 'Domains come from engine/taxonomy.json: add a future domain (AI security etc.) by editing data only — no code changes.',
       // —— Library refinery (formerly Training: closed-loop practice over the existing library) ——
       'tabRefinery': 'Library Refinery',
       'refineryTitle': 'Library Refinery',
@@ -766,6 +774,7 @@ window.__ModuleLoader__.load({
           { scene: { zh: '三个 CTF 预设的解析诊断', en: 'Diagnose the three CTF agent presets' }, where: { zh: '「系统演进」标签 → 预设审计按钮', en: 'System Evolution tab → preset audit button' }, cmd: '/ctf-preset-audit' },
           { scene: { zh: '引擎自我改进提案的人审（采纳/驳回）', en: 'Human review of engine self-improvement proposals' }, where: { zh: '「系统演进」标签 → 提案卡片', en: 'System Evolution tab → proposal cards' }, cmd: '/ctf-rsi' },
           { scene: { zh: '研究队列：添加草稿/补证据/入库', en: 'Research queue: draft, evidence, ingest' }, where: { zh: '「系统演进」标签 → 研究队列卡片', en: 'System Evolution tab → research card' }, cmd: '/ctf-research' },
+          { scene: { zh: '知识体系看全貌/健康自检（领域→题型）', en: 'Knowledge taxonomy overview / health check' }, where: { zh: '对话直接输入；体检也有 taxonomy 段', en: 'Type in conversation; doctor covers it too' }, cmd: '/ctf-taxonomy' },
         ],
       },
       {
@@ -787,6 +796,8 @@ window.__ModuleLoader__.load({
 
     /** 当前会话 id：由回合尾部席位注入捕获；解题表单/确认卡按它定位目标会话。 */
     let currentSessionId = ''
+    /** 面板语言（zh/en）：字典注册后的哨兵键探测一次，供 taxonomy 双语 label 取值。 */
+    let currentPanelLang = 'zh'
     /** 稳定翻译器：字典注册完成后捕获，供 props.t 缺位时兜底（同样走绑定翻译）。 */
     let boundTranslator = null
     /** 会话观察源：任何会话的回合尾部渲染即更新 currentSessionId 并通知订阅者。 */
@@ -1327,7 +1338,33 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               .map((p) => ({ ts: str(p.ts, ''), name: str(p.name, ''), category: str(p.category, ''), flag: str(p.flag, ''), attempts: num(p.attempts, 0), stuck: truthy(p.stuck) })),
           }
         : { count: 0, items: [] }
-      return { stats, bycat, challs, lessons, detectors, modes, errors, pendingWins }
+      // —— 知识体系（evolve-20261201-01）：领域→题型两级映射，随看板下发。
+      // 旧 Host / 旧缓存无该字段时归一化为 null，面板退回平铺下拉（兼容）。 */
+      const rawTax = root.taxonomy && typeof root.taxonomy === 'object'
+        && root.taxonomy.domains && typeof root.taxonomy.domains === 'object'
+        ? root.taxonomy : null
+      const taxonomy = rawTax
+        ? {
+            domains: Object.fromEntries(
+              Object.entries(rawTax.domains)
+                .filter(([, d]) => d && typeof d === 'object')
+                .map(([dId, d]) => {
+                  const cats = d.categories && typeof d.categories === 'object' ? d.categories : {}
+                  return [dId, {
+                    label: d.label && typeof d.label === 'object' ? d.label : {},
+                    categories: Object.fromEntries(
+                      Object.entries(cats)
+                        .filter(([, c]) => c && typeof c === 'object')
+                        .map(([cId, c]) => [cId, {
+                          label: c.label && typeof c.label === 'object' ? c.label : {},
+                        }]),
+                    ),
+                  }]
+                }),
+            ),
+          }
+        : null
+      return { stats, bycat, challs, lessons, detectors, modes, errors, pendingWins, taxonomy }
     }
 
     /** 台账搜索串缓存：每行 name/cat/mode/flag 只小写拼接一次，输入时纯
@@ -3166,6 +3203,48 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         return { arr, total }
       }, [blob])
 
+      // 分类下拉两级分组（evolve-20261201-01）：按 taxonomy 领域分组到
+      // optgroup；未登记/旧数据的 category 归入「未归入领域」。taxonomy 缺失
+      // （旧 Host）时退回平铺列表。新领域加进 taxonomy.json 后自动成组，零前端改动。
+      const catGrouped = useMemo(() => {
+        const cats = [...new Set(blob.challs.map((c) => c.cat).filter(Boolean))].sort()
+        const tax = blob.taxonomy
+        if (!tax) return null
+        const domOf = new Map()
+        const catLabel = new Map()
+        for (const [dId, d] of Object.entries(tax.domains || {})) {
+          for (const cId of Object.keys(d.categories || {})) {
+            domOf.set(cId, dId)
+            catLabel.set(cId, d.categories[cId].label || {})
+          }
+        }
+        const groups = new Map()
+        const rest = []
+        for (const cat of cats) {
+          const dId = domOf.get(cat)
+          if (dId) {
+            if (!groups.has(dId)) groups.set(dId, [])
+            groups.get(dId).push(cat)
+          } else {
+            rest.push(cat)
+          }
+        }
+        return {
+          groups, rest,
+          domLabel: (dId) => {
+            const d = (tax.domains || {})[dId] || {}
+            const lab = d.label || {}
+            return lab[currentPanelLang] || lab.zh || lab.en || dId
+          },
+          catLabel: (cat) => {
+            const lab = catLabel.get(cat) || {}
+            const shown = lab[currentPanelLang] || lab.zh || lab.en || cat
+            const stat = catStats.has(cat) ? `（${catStats.get(cat)}）` : ''
+            return shown === cat ? cat + stat : `${shown} · ${cat}${stat}`
+          },
+        }
+      }, [blob, catStats])
+
       return h(React.Fragment, null,
         h('div', { className: 'ctfp-kpis' }, kpis.map((k, i) => h(KpiCard, { key: `kpi-${i}`, label: k.label, value: k.value, unit: k.unit, title: k.title }))),
 
@@ -3195,13 +3274,27 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               value: catFilter,
               onChange: (e) => { setCatFilter(e.target.value) },
               'aria-label': t('colCat'),
-            }, [
-              h('option', { value: '' }, t('filterAll')),
-              ...[...new Set(blob.challs.map((c) => c.cat).filter(Boolean))]
-                .sort()
-                .map((cat) => h('option', { key: `opt-${cat}`, value: cat },
-                  catStats.has(cat) ? `${cat}（${catStats.get(cat)}）` : cat)),
-            ]),
+              title: t('taxonomyFromWriteupHint'),
+            }, catGrouped
+              ? [
+                  h('option', { value: '' }, t('filterAll')),
+                  ...[...catGrouped.groups.entries()].map(([dId, cats]) =>
+                    h('optgroup', { key: `og-${dId}`, label: catGrouped.domLabel(dId) },
+                      cats.map((cat) => h('option', { key: `opt-${cat}`, value: cat },
+                        catGrouped.catLabel(cat))))),
+                  ...(catGrouped.rest.length
+                    ? [h('optgroup', { key: 'og-other', label: t('catUngrouped') },
+                        catGrouped.rest.map((cat) => h('option', { key: `opt-${cat}`, value: cat },
+                          catStats.has(cat) ? `${cat}（${catStats.get(cat)}）` : cat)))]
+                    : []),
+                ]
+              : [
+                  h('option', { value: '' }, t('filterAll')),
+                  ...[...new Set(blob.challs.map((c) => c.cat).filter(Boolean))]
+                    .sort()
+                    .map((cat) => h('option', { key: `opt-${cat}`, value: cat },
+                      catStats.has(cat) ? `${cat}（${catStats.get(cat)}）` : cat)),
+                ]),
             blob.challs.some((c) => c.kind === 'learn')
               ? h('label', { className: 'ctfp-learn-toggle', title: t('learnOnlyTitle') },
                   h('input', {
@@ -5293,6 +5386,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         const t = ctx.locale.bind(NS)
         // 捕获绑定翻译器：props.t 缺位（未注入场景）时组件仍能取到文案。
         boundTranslator = t
+        // 语言哨兵：taxonomy 双语 label（领域/题型显示名）按它选 zh/en。
+        const _probe = String(t('panelLangProbe') || 'zh')
+        if (_probe === 'en' || _probe === 'zh') currentPanelLang = _probe
 
         ctx.effect(
           () => ctx.locale.register(NS, DICTS8),

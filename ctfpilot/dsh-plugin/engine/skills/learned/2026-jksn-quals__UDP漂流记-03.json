@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__UDP漂流记",
+  "category": "forensics",
+  "technique": "按 seq 排序拼接还原文件",
+  "when_to_use": "pcap 含两类 UDP 流量——源 54321→目的 8888 的固定端口有效流量与随机端口 garbage_payload 干扰流量、有效包 payload 带 5 字节固定头部（type + seq + data）、题面明示「UDP 无连接乱序 + 干扰」",
+  "commands": [],
+  "signals": "pcap 含两类 UDP 流量——源 54321→目的 8888 的固定端口有效流量与随机端口 garbage_payload 干扰流量、有效包 payload 带 5 字节固定头部（type + seq + data）、题面明示「UDP 无连接乱序 + 干扰」",
+  "effective": "",
+  "failure_paths": "没过滤干扰流量直接拼（垃圾数据混入）、seq 是 2 字节大端没注意、拼接顺序按包序（乱序传输必须按 seq）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "固定端口UDP+5字节自定义头+干扰流量",
+    "陷阱类型": "拼包序不排seq+混入干扰",
+    "可迁移模式": "端口/字段/type/seq四件套",
+    "变体预测": "CRC字段/伪装干扰\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:2026_asfdasfedt123:\n\n## 解法\n\n步骤: ①rdpcap 后滤 UDP sport==54321 and dport==8888\n步骤: ②逐包解 header：ptype=p[0]，seq=int.from_bytes(p[1:3],'big')，data=p[5:]\n步骤: ③ptype==0x02 的分片入 dict[seq]=data，sorted(dict) 顺序拼接\n步骤: ④PNG 魔术字节开头校验，写盘打开读 flag\n\n## 一得\n\n乱序 UDP 的还原顺序由 seq 字段决定而不是抓包顺序——解析头部结构（type/seq/len）永远是自定义协议取证的第一动作。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121647.5081484
+}

@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__1.签到",
+  "category": "misc",
+  "technique": "读题 30 秒内可得分",
+  "when_to_use": "题面自曝规则「按 flag:YYYYMMDD: 的格式作为题目答案填入」、比赛日期在题面给出（07-31）",
+  "commands": [],
+  "signals": "题面自曝规则「按 flag:YYYYMMDD: 的格式作为题目答案填入」、比赛日期在题面给出（07-31）",
+  "effective": "",
+  "failure_paths": "以为是隐藏题目去解附件（签到题没有任何附件）、日期格式填错分隔符（YYYYMMDD 无分隔）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "题面自曝格式模板+无附件",
+    "陷阱类型": "过度思考当隐藏题",
+    "可迁移模式": "模板+变量直读",
+    "变体预测": "扫码签到\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:20260731:\n\n## 一得\n\n签到题检查的是「读题」能力本身——规则完整写在题面里的题，最高效率策略就是逐字执行而不是脑补难度。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121650.062145
+}

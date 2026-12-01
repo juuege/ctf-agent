@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-final__逆向的钥匙",
+  "category": "reverse",
+  "technique": "XOR 循环解密（c[i] ^ k[i%len(k)])",
+  "when_to_use": "运行程序打印十六进制串密文（2d2938573e42…）、IDA 里加密函数是简单循环 XOR、密钥以字符串常量出现（KEY0E0E）、密文 hex 且长度 > 密钥",
+  "commands": [],
+  "signals": "运行程序打印十六进制串密文（2d2938573e42…）、IDA 里加密函数是简单循环 XOR、密钥以字符串常量出现（KEY0E0E）、密文 hex 且长度 > 密钥",
+  "effective": "",
+  "failure_paths": "把 hex 串当 ASCII 字符逐位 XOR（要先 fromhex 成字节）、密钥取错（题目里的 KEY0E0E vs 程序内实际常量）、忘 XOR 的自逆性质（加密解密同一函数）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "hex密文打印+IDA见XOR循环+字符串密钥",
+    "陷阱类型": "hex当ASCII+密钥取错",
+    "可迁移模式": "fromhex+循环异或自逆",
+    "变体预测": "双重XOR/密钥派生\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-final）\n- flag: flag{reverse_188AuoEyckW}\n\n## 解法\n\n步骤: ①IDA 双击密文串确认 hex 形态，定位 key \"KEY0E0E\"\n步骤: ②c=\"2d2938573e42203d202b43206f74737d18452a753c282e0e4d\"，bytes.fromhex\n步骤: ③result = [b ^ k[i%len(k)] for i,b in enumerate(c_bytes)] 得 flag\n\n## 一得\n\n密文是 hex 长串 + 代码是字节级循环异或 = 三行解密脚本题"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121708.2686796
+}

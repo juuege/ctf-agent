@@ -738,7 +738,8 @@ def do_learn_writeup(args, cfg):
         wtu = parsed.get("signals") or "challenge looks like %s; recall from writeup '%s'" % (cat, name)
         store.add_lesson(cid, cat, tech, wtu, evidence, tags=tags_json)
 
-    log("[learn] category=%s" % parsed["category"])
+    log("[learn] category=%s%s" % (parsed["category"],
+         " (domain=%s)" % parsed["domain"] if parsed.get("domain") else ""))
     log("[learn] techniques: %s" % (", ".join(t for _c, t in parsed["techniques"]) or "(none)"))
     log("[learn] checkpoints stored: %d" % len(steps[:15]))
     log("[learn] tags: %s" % (", ".join("%s=%s" % kv for kv in tags.items()) or "(none)"))
@@ -751,7 +752,37 @@ def do_learn_writeup(args, cfg):
 
 def do_recall(args, cfg):
     store = get_stores(cfg)
-    cat = args.category or "misc"
+    from learn import writeup_learner as _WL
+    _td = _WL.taxonomy_def()
+    dom_arg = (getattr(args, "domain", None) or "").strip()
+    dom_arg = dom_arg.replace("/", "-") or dom_arg
+    recall_cats = None
+    domain_of_call = None
+    if dom_arg:
+        dom_id = _td["domain_alias"].get(dom_arg.lower())
+        if dom_id is None:
+            log("[error] unknown domain %r (see `ctfpilot.py taxonomy list` for domains)" % dom_arg)
+            return 2
+        dom = (_td["tax"] or {}).get("domains", {}).get(dom_id, {})
+        recall_cats = list((dom.get("categories") or {}).keys())
+        domain_of_call = dom_id
+        cat = "%s (domain=%s)" % ("/", dom_id)
+        if getattr(args, "category", None):
+            # domain+category 同时给：domain 归属校验后收窄到单 category
+            narrowed = _WL.resolve_stated_category(args.category)
+            if narrowed and _td["domain_of"].get(narrowed) == dom_id:
+                recall_cats = [narrowed]
+                cat = narrowed
+            else:
+                log("[error] category %r does not belong to domain '%s'"
+                    % (args.category, dom_id))
+                return 2
+    else:
+        cat = args.category or "misc"
+        resolved = _WL.resolve_stated_category(cat)
+        if resolved:
+            cat = resolved
+            domain_of_call = _td["domain_of"].get(resolved)
     qtokens = None
     if getattr(args, "query", None):
         try:
@@ -770,7 +801,10 @@ def do_recall(args, cfg):
         _st = _rd.active_state()
         if _st:
             return _recall_closed_book(_rd, _st, store, cat, args, qtokens)
-    lessons = store.recall_lessons(cat, 20, query_tokens=qtokens)
+    if recall_cats is not None:
+        lessons = store.recall_lessons_multi(recall_cats, 20, query_tokens=qtokens)
+    else:
+        lessons = store.recall_lessons(cat, 20, query_tokens=qtokens)
     print("== lessons for %s%s ==" %
           (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else ""))
     if not lessons:
@@ -874,6 +908,105 @@ def do_rebuild_knowledge(args, cfg):
         "pruned dead-shadows=%d twins-merged=%d [evolve-20261117-07]" %
         (n, dead, twins))
     return 0
+
+
+def do_taxonomy(args, cfg):
+    """domain→category 两级体系运维（evolve-20261201-01）：
+    list  —— 领域/题型全貌（含别名与路由正则计数）；
+    audit —— 健康检查：文件可读、正则可编译、账本 lessons/cases 的 category
+             全部有归属（未注册 = 孤儿报警）、可选回写修复建议。零退出码 = 健康。
+    这是「后续 AI 安全/xxx 领域零代码扩展」的看门人：改 taxonomy.json 后
+    跑 audit，孤儿/坏正则立即显形。"""
+    import sqlite3 as _sq
+    from learn import writeup_learner as _WL
+    td = _WL.taxonomy_def()
+    act = getattr(args, "action", "list") or "list"
+    if act == "list":
+        if td["fallback"]:
+            log("[taxonomy] FALLBACK MODE: %s" % (td["error"] or "taxonomy.json missing"))
+            log("[taxonomy] routing is on legacy built-ins; fix taxonomy.json, then `taxonomy audit`")
+            return 2
+        tax = td["tax"]
+        log("[taxonomy] version=%s domains=%d categories=%d patterns=%d" %
+            (tax.get("version"), len(tax["domains"]),
+             sum(len(d.get("categories") or {}) for d in tax["domains"].values()),
+             len(td["tech_patterns"])))
+        for dom_id, dom in tax["domains"].items():
+            lab = dom.get("label") or {}
+            cats = dom.get("categories") or {}
+            log("domain %-12s %-8s (%d categories)" % (dom_id, lab.get("zh", ""), len(cats)))
+            for cid, c in cats.items():
+                cl = c.get("label") or {}
+                npat = len(c.get("patterns") or [])
+                log("  category %-24s %-14s patterns=%d aliases=%s" %
+                    (cid, cl.get("zh", ""), npat,
+                     ",".join((c.get("aliases") or [])[:4])))
+        return 0
+    if act == "audit":
+        problems = []
+        tax = td["tax"]
+        if td["fallback"]:
+            problems.append("taxonomy.json not active: %s" % (td["error"] or "missing"))
+            tax = None
+        if tax is not None:
+            # (a) 每条 pattern 的正则可编译（_compile_taxonomy 已跳过坏正则，
+            #     这里重新裸验让它们显形）
+            import re as _re
+            for dom_id, dom in tax["domains"].items():
+                for cid, c in (dom.get("categories") or {}).items():
+                    for i, p in enumerate(c.get("patterns") or []):
+                        try:
+                            _re.compile(p.get("re", ""))
+                        except _re.error as e:
+                            problems.append("%s/%s patterns[%d] bad regex: %s"
+                                            % (dom_id, cid, i, e))
+            # (b) id 冲突（同一 category id 出现在多个 domain 下）
+            seen = {}
+            for dom_id, dom in tax["domains"].items():
+                for cid in (dom.get("categories") or {}):
+                    if cid in seen:
+                        problems.append(
+                            "category id '%s' defined in BOTH '%s' and '%s'"
+                            % (cid, seen[cid], dom_id))
+                    seen[cid] = dom_id
+        # (c) 账本孤儿：lessons.category 不在 taxonomy 里 → 新题型没登记或拼写错
+        n_lesson_orphan = 0
+        n_chall_orphan = 0
+        if tax is not None:
+            reg = set(td["cat_map"].values())
+            try:
+                db_path = os.environ.get("CTFPILOT_DB") or \
+                    path_under_project(cfg["memory"]["db_path"])
+                con = _sq.connect(db_path)
+                orphan_l = con.execute(
+                    "SELECT DISTINCT category FROM lessons "
+                    "WHERE category NOT IN (%s)" % ",".join("?" * len(reg)),
+                    tuple(sorted(reg))).fetchall() if reg else []
+                orphan_c = con.execute(
+                    "SELECT DISTINCT category FROM challenges "
+                    "WHERE category NOT IN (%s)" % ",".join("?" * len(reg)),
+                    tuple(sorted(reg))).fetchall() if reg else []
+                con.close()
+                n_lesson_orphan = len(orphan_l)
+                n_chall_orphan = len(orphan_c)
+                for row in orphan_l[:10]:
+                    problems.append("orphan lesson category %r -- not in taxonomy.json "
+                                    "(register it or fix the writeup)" % row[0])
+                for row in orphan_c[:10]:
+                    problems.append("orphan challenge category %r -- not in taxonomy.json" % row[0])
+            except _sq.Error as e:
+                # 账本未建（新装机）不算错
+                log("[taxonomy] (ledger not queryable yet: %s)" % e)
+        if problems:
+            for p in problems:
+                log("[taxonomy][problem] %s" % p)
+            log("[taxonomy] audit: %d problem(s)" % len(problems))
+            return 1
+        log("[taxonomy] audit: OK (patterns compile, no category conflicts, "
+            "ledger categories all registered) lesson-orphans=0 chall-orphans=0")
+        return 0
+    log("[error] unknown taxonomy action %r (list|audit)" % act)
+    return 2
 
 
 def do_eval_retrieval(args, cfg):
@@ -1058,6 +1191,29 @@ rowkind AS (
               } for r in error_rows]
     modes = [{"mode": r["mode"] or "unknown", "count": r["cnt"]} for r in mode_rows]
 
+    # 领域→题型两级体系（evolve-20261201-01）：随看板下发，面板分类下拉按
+    # domain 分组渲染——后续新领域（AI 安全/xxx）只需改 taxonomy.json，面板
+    # 自动出现，零前端代码。
+    taxonomy_view = None
+    try:
+        from learn.writeup_learner import taxonomy_def as _tdf
+        _td = _tdf()
+        if _td["tax"] is not None:
+            taxonomy_view = {
+                "domains": {
+                    d_id: {
+                        "label": d.get("label") or {},
+                        "categories": {
+                            c_id: (c.get("label") or {})
+                            for c_id, c in (d.get("categories") or {}).items()
+                        },
+                    }
+                    for d_id, d in _td["tax"]["domains"].items()
+                }
+            }
+    except ImportError:
+        pass
+
     data_blob = {
         "meta": {"generated": _dt.datetime.now().strftime("%Y-%m-%d %H:%M")},
         "stats": {"total": total, "solved": solved, "rate": rate,
@@ -1068,6 +1224,7 @@ rowkind AS (
                   "challs": len(challs)},
         "bycat": bycat, "modes": modes, "challs": challs,
         "lessons": lessons, "detectors": detectors, "errors": errors,
+        "taxonomy": taxonomy_view,
     }
     conn.close()
     return data_blob
@@ -8694,7 +8851,18 @@ def main():
 
     p = sub.add_parser("recall")
     p.add_argument("--category")
+    p.add_argument("--domain",
+                   help="taxonomy domain id or label (ctf / data-sec / 数据安全): "
+                        "aggregate recall over every category in the domain; "
+                        "--category further narrows to one of them")
     p.add_argument("--query", help="signal keywords, e.g. 'NTRU lattice LLL'")
+
+    p = sub.add_parser("taxonomy")
+    p.add_argument("action", nargs="?", default="list",
+                   choices=["list", "audit"],
+                   help="list: full domain→category tree; "
+                        "audit: health check (patterns compile, no orphan "
+                        "categories in the ledger)")
 
     p = sub.add_parser("rebuild-knowledge")
     p.add_argument("dir", help="writeups directory (repo ctfpilot/writeups)")
@@ -8901,6 +9069,8 @@ def main():
         sys.exit(do_learn_writeup(args, cfg))
     elif args.cmd == "recall":
         sys.exit(do_recall(args, cfg))
+    elif args.cmd == "taxonomy":
+        sys.exit(do_taxonomy(args, cfg))
     elif args.cmd == "rebuild-knowledge":
         sys.exit(do_rebuild_knowledge(args, cfg))
     elif args.cmd == "eval-retrieval":

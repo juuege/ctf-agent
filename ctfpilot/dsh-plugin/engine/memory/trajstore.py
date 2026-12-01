@@ -217,10 +217,23 @@ class TrajStore:
         SOTA scoring (ArchOR/SKALOS-style): when query_tokens are given (the
         current challenge's signal signature), rank by token overlap over
         when_to_use+snippet+tags instead of recency alone."""
+        return self._recall_impl([category], top_k, query_tokens)
+
+    def recall_lessons_multi(self, categories, top_k=3, query_tokens=None):
+        """Domain-level recall (evolve-20261201-01): one call over ALL
+        categories of a taxonomy domain ([evolve-20261201-01] 领域→题型
+        两级体系的领域聚合召回)，同一打分/去重/计数语义。"""
+        cats = [c for c in (categories or []) if c]
+        if not cats:
+            return []
+        return self._recall_impl(cats, top_k, query_tokens)
+
+    def _recall_impl(self, categories, top_k, query_tokens):
         rows = self.conn.execute(
             "SELECT id, category, technique, when_to_use, snippet, tags, ts "
-            "FROM lessons WHERE category=? AND (snippet<>'' OR tags<>'')",
-            (category,)).fetchall()
+            "FROM lessons WHERE category IN (%s) AND (snippet<>'' OR tags<>'')"
+            % ",".join("?" * len(categories)),
+            tuple(categories)).fetchall()
         if query_tokens:
             try:
                 from knowledge import tokenize

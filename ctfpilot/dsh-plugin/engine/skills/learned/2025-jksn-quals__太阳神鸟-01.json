@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-quals__太阳神鸟",
+  "category": "forensics",
+  "technique": "比对文件实际数据量 vs 显示尺寸（数据在、显示区域小 = 高度/宽度字段被改）",
+  "when_to_use": "图片打开只显示一半（下半/右侧缺失或纯色）、文件实际字节数远大于显示区域应有体积、题面「收到了一半，找到另一半」",
+  "commands": [],
+  "signals": "图片打开只显示一半（下半/右侧缺失或纯色）、文件实际字节数远大于显示区域应有体积、题面「收到了一半，找到另一半」",
+  "effective": "",
+  "failure_paths": "只修文件头 magic（PNG 头没坏，坏的是尺寸字段）不看 IHDR 结构、新高度算错（IHDR 的 CRC 也要一并修或忽略报错）、以为图就是一半内容不会画蛇添足",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "只显示一半+文件偏大+题面暗示另一半",
+    "陷阱类型": "只修magic不修IHDR+CRC忽略",
+    "可迁移模式": "PNG修复定位表+IHDR尺寸段",
+    "变体预测": "JPEG SOF0/APNG帧\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-qual）\n- flag: flag:{sadas56asdasxczx}\n\n## 一得\n\n「图片只显示一半」的第一怀疑永远是 IHDR 的像素尺寸字段——文件体积没变小，数据都在，只是显示窗口被改小了"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121762.4468017
+}

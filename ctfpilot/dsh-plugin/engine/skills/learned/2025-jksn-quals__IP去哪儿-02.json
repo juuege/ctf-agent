@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-quals__IP去哪儿",
+  "category": "web",
+  "technique": "人工排除正常外链资源（CDN/统计库）",
+  "when_to_use": "附件是完整网站目录（静态网站所有文件）、题面说「恶意网站把通信 IP 藏进文件」、答案格式直接给出 http://1.1.1.1|http://2.2.2.2 形态",
+  "commands": [],
+  "signals": "附件是完整网站目录（静态网站所有文件）、题面说「恶意网站把通信 IP 藏进文件」、答案格式直接给出 http://1.1.1.1|http://2.2.2.2 形态",
+  "effective": "",
+  "failure_paths": "只翻 index.html 不搜全部文件、搜到一堆正常 CDN 链接后不辨真伪全交、没看答案格式提示（两个 URL 用 | 分隔）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "全站文件+找IP+答案格式提示",
+    "陷阱类型": "不全局搜+不辨真伪",
+    "可迁移模式": "ripgrep扫URL+白名单过滤",
+    "变体预测": "十进制IP/编码IP\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-qual）\n- flag: http://121.4.28.52|http://43.142.248.42\n\n## 一得\n\n「网站文件里找东西」的题解法就是文本搜索——先把全部文件当纯文本堆（rg 不挑扩展名、woff/png 意外忽略），URL 正则一遍过，再用「格式提示」对齐答案形态。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121756.9765162
+}

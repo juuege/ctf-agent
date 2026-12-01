@@ -3291,6 +3291,28 @@ async function registerCtfpilot(ctx, config = {}) {
     },
   })
 
+  registerCommand({
+    name: 'ctf-taxonomy',
+    description: 'Knowledge taxonomy (领域→题型) ops: `list` full tree, `audit` health check (patterns compile, no orphan categories). Data-driven ops entry for adding future domains (AI-security etc.) with zero code.',
+    input: { hint: '[list|audit]' },
+    handler: async ({ rawInput, signal }) => {
+      const action = /^\s*audit\b/.test(String(rawInput || '')) ? 'audit' : 'list'
+      try {
+        const dir = engineRoot()
+        const python = config.python || resolvePython(dir)
+        const { stdout, code } = await runEngine(['taxonomy', action], {
+          python, engineDir: dir, timeoutMs: 30000, maxOutputChars: 60000, signal,
+        })
+        if (code !== 0 && !/\[taxonomy\] audit:/m.test(String(stdout || ''))) {
+          return { kind: 'error', text: `CTFPilot 知识体系命令失败：${String(stdout || '').trim().slice(0, 400)}` }
+        }
+        return { kind: 'success', text: String(stdout || '').trim() }
+      } catch (err) {
+        return { kind: 'error', text: `CTFPilot 知识体系命令失败：${err.message || err}` }
+      }
+    },
+  })
+
   // ------------------------------------------------------------------
   // 界面 1c-2：工装体检（2026-11-26 用户令：交付可运维、方便 AI 运维）。
   // 一次只读汇总：引擎/解释器/账本/网关/预设/日志；默认人类可读文本，
@@ -3410,6 +3432,43 @@ async function registerCtfpilot(ctx, config = {}) {
 
       const hostLogFile = path.join(dir, REDRILL_HOST_LOG)
       const hostTail = existsSync(hostLogFile) ? readJsonlTail(hostLogFile, 6) : []
+
+      // —— 知识体系（evolve-20261201-01）：taxonomy.json 活性 + health ——
+      // 引擎 `taxonomy audit` 只读：文件缺失/坏正则/孤儿 category 显形。
+      // doctor 集成（引擎不可用/degraded 时跳过不算 fail）。
+      let taxonomyDomainCount = 0
+      let taxonomyCategoryCount = 0
+      let taxonomyProblems = []
+      if (python && pyVersion && engineFileExists) {
+        try {
+          const r = spawnSync(python, [
+            engineFile, 'taxonomy', 'audit',
+          ], { encoding: 'utf8', timeout: 20000, windowsHide: true, cwd: dir })
+          const outText = String(r.stdout || '')
+          const m = /\[taxonomy\] version=(\d+) domains=(\d+) categories=(\d+)/.exec(outText)
+          if (m) {
+            taxonomyDomainCount = parseInt(m[2], 10)
+            taxonomyCategoryCount = parseInt(m[3], 10)
+          }
+          for (const line of outText.split('\n')) {
+            const pm = /\[taxonomy\]\[problem\] (.+)$/.exec(line)
+            if (pm) taxonomyProblems.push(pm[1])
+          }
+          if (/\[taxonomy\] FALLBACK MODE/.test(outText)) {
+            taxonomyProblems.push('taxonomy.json 未生效（缺失/损坏）——路由已降级到内置表')
+          }
+          if (r.status !== 0 && r.status !== null && !outText.includes('[taxonomy]')) {
+            taxonomyProblems.push(`taxonomy audit 引擎退出码 ${r.status}`)
+          }
+        } catch (err) {
+          taxonomyProblems.push(`taxonomy audit 执行失败：${String((err && err.message) || err).slice(0, 160)}`)
+        }
+      }
+      if (taxonomyProblems.length) {
+        pushCheck('taxonomy', 'warn', `${taxonomyProblems.length} 项知识体系问题（/ctf-taxonomy audit 查看详情）：${taxonomyProblems.slice(0, 3).join('；')}`)
+      } else if (taxonomyDomainCount) {
+        pushCheck('taxonomy', 'ok', `领域→题型体系健康：${taxonomyDomainCount} 领域 / ${taxonomyCategoryCount} 题型（taxonomy.json）`)
+      }
 
       const failCount = checks.filter((c) => c.level === 'fail').length
       const warnCount = checks.filter((c) => c.level === 'warn').length
@@ -3852,7 +3911,7 @@ async function registerCtfpilot(ctx, config = {}) {
   // 命令卡片从此只来自用户手敲。
   // GET 白名单 = 纯读命令；其余（写账本/装工具/解题动作）一律 POST。
   // ------------------------------------------------------------------
-  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor'])
+  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor', 'ctf-taxonomy'])
   const GATEWAY_BODY_LIMIT = 1024 * 1024
   if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer', 'connection', 'agents', 'sessions'], (webCtx) => {

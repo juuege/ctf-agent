@@ -156,12 +156,14 @@ function dumpTree(el, depth) {
 const engineJson = {
   meta: { generated: 'now' },
   stats: { total: 622, solved: 206, rate: 33.1, checkpoints: 12, lessons: 281, attempts: 131000, distinct: 60, challs: 200 },
-  bycat: [{ cat: 'crypto', total: 80, solved: 40 }, { cat: 'web', total: 70, solved: 30 }],
+  bycat: [{ cat: 'crypto', total: 80, solved: 40 }, { cat: 'web', total: 70, solved: 30 }, { cat: 'desensitization', total: 1, solved: 1 }],
   modes: [{ mode: 'auto', count: 118 }],
   challs: [
     { id: 822, name: 'b64chain', cat: 'crypto', mode: 'auto', flag: 'flag{f4st_p4th_b64_w1n}', solved: true, time: '2026-11-13 11:00' },
     { id: 823, name: 'unf', cat: 'misc', mode: 'fast', flag: '', solved: false, time: '' },
     { id: 824, name: 'learnonly-mock', cat: 'crypto', mode: 'learn', solved: false, flag: '', time: '', kind: 'learn' },
+    { id: 825, name: 'desens-quiz', cat: 'desensitization', mode: 'auto', flag: 'flag{desens}', solved: true, time: '2026-12-01 12:00' },
+    { id: 826, name: 'weird-cat-quiz', cat: 'weird-cat', mode: 'auto', flag: 'flag{weird}', solved: true, time: '2026-12-01 12:00' },
   ],
   lessons: [{ id: 9001, cat: 'crypto', tech: 'base64', src: 'juuege/ctf-agent', snippet: 'aGVsbG8=', time: '2026-11-13 11:00' }],
   detectors: [{ phase: 'fast', detector: 'base64-chain', attempts: 34110, hits: 10 }],
@@ -169,6 +171,26 @@ const engineJson = {
     { class: 'semantic:no-progress', count: 128, ok: 0 },
     { class: 'exec:nonzero-exit', count: 89, ok: 0 },
   ],
+  // 领域→题型两级体系（evolve-20261201-01）：随看板下发供面板两级下拉渲染。
+  // 桩含：ctf 域的 crypto/misc + data-sec 域的 desensitization；challs 里
+  // desens-quiz 走 data-sec 分组；weird-cat 未注册走「未归入领域」分组。
+  taxonomy: {
+    domains: {
+      ctf: {
+        label: { zh: 'CTF 夺旗', en: 'CTF' },
+        categories: {
+          crypto: { label: { zh: '密码学', en: 'Crypto' } },
+          misc: { label: { zh: '杂项', en: 'Misc' } },
+        },
+      },
+      'data-sec': {
+        label: { zh: '数据安全', en: 'Data Security' },
+        categories: {
+          desensitization: { label: { zh: '数据脱敏与去标识化', en: 'Desensitization & De-identification' } },
+        },
+      },
+    },
+  },
 }
 
 /** /ctf-arena stats 的引擎 stdout 形态（与 lib/index.js 透传一致）。 */
@@ -722,11 +744,11 @@ clickTab(React.render(Panel, { t }), ['题目'])
 const panelLedger = React.render(Panel, { t })
 const ledgerHtml = htmlOf(panelLedger)
 // 0.4.5 交付整改：分类进度区已删，solved/total 内嵌下拉选项；学习导入改称学习题。
-check('面板: 台账屏分类下拉内嵌解题统计（crypto（40/80））与结果计数（真实解题 2 条，学习题默认隐藏）',
+check('面板: 台账屏分类下拉内嵌解题统计（crypto（40/80））与结果计数（真实解题 4 条，学习题默认隐藏）',
   classesOf(panelLedger).has('ctfp-filter-sel') && ledgerHtml.includes('crypto（40/80）') &&
-  ledgerHtml.includes('共 2 条') && !ledgerHtml.includes('learnonly-mock'))
-check('面板: 台账被看板截断时给出数量说明（库内 622 道，仅返回最近 3 道）',
-  ledgerHtml.includes('看板仅返回最近 3 道') && ledgerHtml.includes('库内实战题共 622 道'))
+  ledgerHtml.includes('共 4 条') && !ledgerHtml.includes('learnonly-mock'))
+check('面板: 台账被看板截断时给出数量说明（库内 622 道，仅返回最近 5 道）',
+  ledgerHtml.includes('看板仅返回最近 5 道') && ledgerHtml.includes('库内实战题共 622 道'))
 check('面板: 存在学习题时有「显示学习题」开关（带计数）',
   Boolean(findAllByClass(panelLedger, 'ctfp-learn-toggle').length) && ledgerHtml.includes('显示学习题（1）'))
 // 打开开关：学习条目上屏并带「学习题」徽标（learnBadge 换新词，旧「学习导入」绝迹）
@@ -744,6 +766,18 @@ if (toggle) {
 }
 check('面板: 台账屏渲染题目行（b64chain 与 flag）',
   ledgerHtml.includes('b64chain') && ledgerHtml.includes('flag{f4st_p4th_b64_w1n}'))
+
+// —— 领域→题型两级下拉（evolve-20261201-01）：数据驱动分组，新领域零前端改动 ——
+check('面板: 分类下拉按领域分组（CTF 夺旗 / 数据安全两个 optgroup，label 数据驱动）',
+  ledgerHtml.includes('CTF 夺旗') && ledgerHtml.includes('数据安全') &&
+  ledgerHtml.indexOf('CTF 夺旗') < ledgerHtml.indexOf('数据安全'))
+check('面板: 题型选项显示中文标签 + id + 计数（脱敏 · desensitization（1/1）与 密码学 · crypto（40/80））',
+  ledgerHtml.includes('数据脱敏与去标识化 · desensitization（1/1）') &&
+  ledgerHtml.includes('密码学 · crypto（40/80）'))
+check('面板: 未注册题型归入「未归入领域」分组（weird-cat 不炸）',
+  ledgerHtml.includes('未归入领域') && ledgerHtml.includes('weird-cat'))
+check('面板: 未注册题型归入「未归入领域」分组（weird-cat 不炸）',
+  ledgerHtml.includes('未归入领域') && ledgerHtml.includes('weird-cat'))
 
 // —— 导出 CSV（0.4.5 运维补齐）：下载不可用环境必须给出可行动回退，不静默 ——
 const csvBtn = findAllByClass(React.render(Panel, { t }), 'ctfp-btn')

@@ -14,6 +14,18 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## 0.4.7 知识库领域化：领域→题型两级数据驱动体系 + 数据安全领域 + 未解出题批量复盘落库（2026-12-01）
+
+用户三项指示：「未解出的题全部搜题解学习落库」「知识库要有数据安全类——跟 CTF 一样细分题型，不是加一个大类」「可运维性要提高，后续 AI 安全/xxx 类要方便 AI 修改优化」：
+
+- **领域→题型两级体系（taxonomy.json 唯一源，数据驱动）**：历史硬编码的 CAT_MAP/TECH_PATTERNS（26 条路由正则）全部迁入 `engine/taxonomy.json`——领域（label 双语）→ 题型（label/aliases/signals/patterns）全层级数据文件定义。writeup_learner 动态加载（内置表仅作文件缺失时降级兜底，audit 标 FALLBACK）；题型声明支持 id/中文别名/`domain/category` 复合形式（`data-sec/分类分级`、`数据安全/脱敏` 均可）。**新增领域 = 改数据文件 + 写 writeup，引擎/面板零代码**——verify-commands 内置零代码扩展门：隔离副本注入 test-sec 域 → learn → `recall --domain test-sec` 立即可用，全程未碰引擎代码。
+- **数据安全领域（data-sec）10 个细分题型种子知识**：数据分类分级 / 敏感数据识别与发现 / 数据脱敏与去标识化 / 数据加密与密钥管理 / 数据泄露防护 DLP / 接口与 API 数据安全 / 数据库与存储安全 / 日志审计与溯源 / 数据合规与隐私保护 / 数据流转与共享安全——每题型路由正则 + 别名 + 召回信号齐备，10 张贴合实战的种子卡落库（DLP 告警规则设计、弱脱敏还原分析、审计告警规则交付厂家落地版等）。
+- **领域级召回**：`ctfpilot.py recall --domain data-sec [--query 信号]`（trajstore 新增多 category 聚合召回，同信号分/去重/计数语义）；中文域别名直接可用（`--domain 数据安全`）。
+- **看板面板两级分类下拉（数据驱动渲染）**：dashboard blob 附带 taxonomy 段，知识库分类下拉按领域分组渲染（CTF 夺旗 / 数据安全 optgroup，选项显示中文标签 + id + 计数）；未注册旧数据归入「未归入领域」组不炸；taxonomy 缺失时回退平铺下拉（旧 Host 兼容）。**后续新领域自动出现在分组里，零前端代码**。
+- **运维体系**：新增 `ctfpilot.py taxonomy list|audit` 与 Host `/ctf-taxonomy`（只读白名单）；audit 三查（路由正则可编译 / 题型 id 无跨域冲突 / 账本 category 全注册——孤儿即报警）；`/ctf-doctor` 集成 taxonomy 健康段（域/题型计数+问题清单）。**AI 运维手册 `docs/KNOWLEDGE-OPS.md`**：领域扩展六步法、批量补题解 SOP（search→writeup→learn→验证）、知识库质量治理（毒卡/误报率/基线回归）全流程可执行。
+- **未解出题目批量复盘落库（首批 21 张卡，知识库 157→177 案例）**：账本 309 道未解出题按「引擎挣扎度（attempts）+ 公开题解可得性」排优先，按赛分组搜索题解源（可抓取源优先：个人博客/先知社区/博客园；CSDN 反爬换源不硬刚）：2026 极客少年初赛 8 题（素数递增 ASCII 回绕/ECDLP 三子群 BSGS+CRT/imm64 反混淆/Z型越权/sqlite UNION 注入/%0a 命令注入/UDP 乱序重组/规则签到）、2025 决赛+初赛 6 题（WPS RCE 样本/XXE/循环 XOR/IP 搜证/二维码拼合/IHDR 修复）、HGAME 2023 pwn 3 题（非栈格式化字符串/house of cat/house of botcake）——每张卡带识别信号/失败路径/可迁移模式结构化字段，来源 URL 记录在案；数据安全种子卡 10 张。搜不到公开题解的按 SOP 记录跳过（不编造）。
+- 测试：verify-commands 185（+8：taxonomy 桥接/audit 合同/零代码扩展门/孤儿守门）；verify-client 175（+4：两级 optgroup 分组/跨域计数/未归组兜底）；workflow 45 / dist / argv / smoke 全绿。
+
 ## 0.4.6 系统演进复活 + 经验卡可点开全文（2026-12-01）
 
 用户实锤两条：「系统演进多功能不可用，self-evolution call failed」「经验卡只能看简要，没办法点开看详情」：

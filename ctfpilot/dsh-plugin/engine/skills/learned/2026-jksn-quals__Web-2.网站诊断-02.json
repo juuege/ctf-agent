@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__Web-2.网站诊断",
+  "category": "web",
+  "technique": "通配符 f 匹配 flag 文件名",
+  "when_to_use": "PHP 后端执行 getent hosts <input>（外部命令拼接）、黑名单过滤 ; & |  $ ( ) < > 以及 cat/head/tail/more/less/nl/awk/cut/flag 甚至空格、flag 文件名也进黑名单",
+  "commands": [],
+  "signals": "PHP 后端执行 getent hosts <input>（外部命令拼接）、黑名单过滤 ; & |  $ ( ) < > 以及 cat/head/tail/more/less/nl/awk/cut/flag 甚至空格、flag 文件名也进黑名单",
+  "effective": "",
+  "failure_paths": "找常规分隔符全被过滤后放弃、忘记空格也被过滤（%09 忘加）、绕过 flag 关键字时漏掉通配符思路",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "getent命令拼接+超长黑名单含空格与flag",
+    "陷阱类型": "分隔符全滤后放弃+空格漏替",
+    "可迁移模式": "%0a+TAB+通配符+grep读文件",
+    "变体预测": "%0d/find-exec\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:43a668f6c89884d2ccbf8e3426b5a25f:\n\n## 解法\n\n步骤: ①确认 getent hosts 的输入无转义直接拼接\n步骤: ②payload: ?host=example.com%0acd%09..%0acd%09tmp%0agrep%09\"\"%09f ——换行分隔逐条执行：cd .. cd tmp grep \"\" f\n步骤: ③grep \"\" f 读出 /tmp 下 f 开头文件的全部内容回显\n\n## 一得\n\n「空格+文件名关键字」都在黑名单里的命令注入，标准答案永远是换行符 %0a + TAB %09 + 通配符 f 三件套——这三件只被极少题目同时封死。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121644.8262842
+}

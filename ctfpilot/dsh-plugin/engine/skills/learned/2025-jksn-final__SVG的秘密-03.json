@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-final__SVG的秘密",
+  "category": "web",
+  "technique": "「用户输入进 XML 文档」三问：能否声明外部实体（DOCTYPE 不过滤）",
+  "when_to_use": "在线 SVG 图标生成器、前端把用户输入直接拼进 XML 模板（<svg-request><width>…</width><text>${text}</text>）POST 到 generate_svg.php、后端用 libxml 解析 XML、题目要求读取 /tmp/flag 或 /flag",
+  "commands": [],
+  "signals": "在线 SVG 图标生成器、前端把用户输入直接拼进 XML 模板（<svg-request><width>…</width><text>${text}</text>）POST 到 generate_svg.php、后端用 libxml 解析 XML、题目要求读取 /tmp/flag 或 /flag",
+  "effective": "",
+  "failure_paths": "只关注 SVG 内容注入没意识到是 XML 解析层漏洞、payload 放在 width/height 之外位置没回显、Content-Type 忘用 application/xml",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "XML模板拼接+libxml后端+读文件要求",
+    "陷阱类型": "只当SVG注入+回显位选错",
+    "可迁移模式": "XXE三问+php://filter",
+    "变体预测": "blind OOB/SSRF\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-final）\n- flag: （决赛环境已下线，payload 复现如下）\n\n## 解法\n\n步骤: ①POST application/xml 到 generate_svg.php，body 换成带 DOCTYPE 的 XXE payload\n步骤: ②<!DOCTYPE svg-request [ <!ENTITY flag SYSTEM \"file:///flag\"> ]>\n步骤: ③<text>&flag"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121705.8006973
+}

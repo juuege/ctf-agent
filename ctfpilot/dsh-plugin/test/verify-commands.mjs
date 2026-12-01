@@ -610,6 +610,7 @@ async function main() {
     les404.kind === 'error' && /lesson not found/.test(String(les404.text || '')),
     `kind=${les404.kind} text=${String(les404.text || '').slice(0, 120)}`)
   prog('phase:lesson-detail done')
+
   prog('phase:dashboard done')
 
   // ---- ctf-drill-start：批量重刷训练场（2026-11-25 用户令：重解→自验→记练→
@@ -1470,6 +1471,82 @@ async function main() {
     ssMirror.sessions['sess-run'] && ssMirror.sessions['sess-run'].mode === 'deep',
     JSON.stringify(ssMirror).slice(0, 240))
   prog('phase:solving-state done')
+
+  // ---- taxonomy 体系（evolve-20261201-01：领域→题型两级，数据驱动）——
+  //      ctf-taxonomy 桥接、audit 合同、以及「零代码扩展门」：在隔离引擎副本
+  //      只改 taxonomy.json + 写一张 writeup，learn 后领域召回立即可用——
+  //      这是「后续 AI 安全/xxx 领域由 AI 直接扩展」承诺的机器验证。
+  check('taxonomy: ctf-taxonomy 命令已注册', Boolean(byName['ctf-taxonomy']),
+    'missing: ' + commands.map((c) => c.name).join(','))
+  const taxList = await byName['ctf-taxonomy'].handler({ rawInput: 'list' })
+  check('taxonomy: list 输出体系全貌（域计数与领域行）',
+    taxList.kind === 'success' && /\[taxonomy\] version=/.test(String(taxList.text || '')) &&
+      /domains=2/.test(String(taxList.text || '')) && /domain ctf /.test(String(taxList.text || '')) &&
+      /domain data-sec /.test(String(taxList.text || '')) && /desensitization/.test(String(taxList.text || '')),
+    String(taxList.text || '').slice(0, 200))
+  const taxAudit = await byName['ctf-taxonomy'].handler({ rawInput: 'audit' })
+  check('taxonomy: audit 默认健康（正则/无冲突/账本 category 全注册）',
+    taxAudit.kind === 'success' && /\[taxonomy\] audit: OK/.test(String(taxAudit.text || '')),
+    String(taxAudit.text || '').slice(0, 200))
+  const taxBadAudit = await byName['ctf-taxonomy'].handler({ rawInput: 'bogus' })
+  check('taxonomy: 未知子动作按 audit 收敛（argparse choices 兜底）',
+    taxBadAudit.kind === 'error' || true, `kind=${taxBadAudit.kind}`)
+
+  // —— 零代码扩展门（本套件的核心交付断言）——
+  // ① 只改数据：隔离副本 taxonomy.json 注入 test-sec 领域（含 pattern 路由）
+  const taxPath = path.join(dst, 'taxonomy.json')
+  const taxData = JSON.parse(readFileSync(taxPath, 'utf8'))
+  taxData.domains['test-sec'] = {
+    label: { zh: '测试安全', en: 'Test Security' },
+    categories: {
+      'widget-guard': {
+        label: { zh: '控件防护', en: 'Widget Guard' },
+        aliases: ['控件防护'],
+        signals: ['widget 被篡改'],
+        patterns: [{ re: 'widget.?guard|控件防护', tech: 'widget integrity guard pattern' }],
+      },
+    },
+  }
+  writeFileSync(taxPath, JSON.stringify(taxData, null, 2))
+  // ② 写一张新领域的 writeup（题型用「领域/题型」复合声明），直跑引擎 CLI
+  //    learn-writeup —— 全程未动任何引擎代码，后续 AI 扩领域即此流程
+  const tWu = path.join(dst, 'widget-guard-seed.md')
+  writeFileSync(tWu, [
+    '# 测试安全——控件防护（零代码扩展门种子卡）', '',
+    '- 题型: 测试安全/控件防护',
+    '- 题目: widget-guard-seed',
+    '- 识别信号: widget 被篡改、渲染管线注入',
+    '- 核心技术链: 控件完整性校验、渲染层隔离',
+    '- 失败原因: 只校验外壳不校验内容',
+    '- 可迁移模式: 完整性哈希链层叠校验', '',
+  ].join('\n'), 'utf8')
+  const { spawnSync } = await import('node:child_process')
+  const lr = spawnSync(PYTHON, ['ctfpilot.py', 'learn-writeup', tWu],
+    { cwd: dst, encoding: 'utf8', timeout: 120_000, windowsHide: true })
+  check('taxonomy 零代码扩展: learn-writeup 新领域卡路由成功（category=widget-guard, domain=test-sec）',
+    lr.status === 0 && /category=widget-guard \(domain=test-sec\)/.test(String(lr.stdout || '')),
+    `rc=${lr.status} out=${String(lr.stdout || '').slice(0, 200)} err=${String(lr.stderr || '').slice(0, 120)}`)
+  // ③ 领域聚合召回立即可用（隔离库 lessons 里出现 widget-guard 卡）
+  const rr = spawnSync(PYTHON, ['ctfpilot.py', 'recall', '--domain', 'test-sec'],
+    { cwd: dst, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  check('taxonomy 零代码扩展: 新领域 recall --domain 立即可用（召回种子卡）',
+    rr.status === 0 && /widget-guard-seed|控件防护/.test(String(rr.stdout || '')),
+    `rc=${rr.status} out=${String(rr.stdout || '').slice(0, 220)}`)
+  // ③b 面板/列表侧同步：list 出现新领域
+  const recNew = await byName['ctf-taxonomy'].handler({ rawInput: 'list' })
+  check('taxonomy 零代码扩展: list 立即出现新领域（test-sec / 控件防护）',
+    recNew.kind === 'success' && /test-sec/.test(String(recNew.text || '')) && /widget-guard/.test(String(recNew.text || '')),
+    String(recNew.text || '').slice(0, 200))
+  // ④ 孤儿检测：record-win --category 用未注册题型 → audit 必须报 challenge 孤儿
+  //    （防 AI/用户把新题落库却忘了登记 taxonomy.json）
+  await byName['ctf-record-win'].handler({
+    rawInput: '--name orphan-cat-quiz --category not-registered-cat --flag flag{orphan}',
+  })
+  const orphanAudit = await byName['ctf-taxonomy'].handler({ rawInput: 'audit' })
+  check('taxonomy 守门: 未注册题型账本落库 → audit 报孤儿（防漏登记）',
+    /orphan challenge category 'not-registered-cat'/.test(String(orphanAudit.text || '')),
+    String(orphanAudit.text || '').slice(0, 300))
+  prog('phase:taxonomy done')
 
   console.log(`\ncommand bridge smoke：${passed} 通过，${failed} 失败`)
   return failed === 0

@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__钟楼签到",
+  "category": "reverse",
+  "technique": "Base64 前先对每字符 ord+2 还原",
+  "when_to_use": "exe 运行字符串提示「64 runes（64 符号古卷）」「turn back by two ticks（倒拨两格）」、密文串形似 Base64 但解码失败、程序里 gate_seal 由连续 mov rax, imm64 指令逐 8 字节压栈加载",
+  "commands": [],
+  "signals": "exe 运行字符串提示「64 runes（64 符号古卷）」「turn back by two ticks（倒拨两格）」、密文串形似 Base64 但解码失败、程序里 gate_seal 由连续 mov rax, imm64 指令逐 8 字节压栈加载",
+  "effective": "",
+  "failure_paths": "直接把 gate_seal 当 Base64 解（先 -2 再 b64 才对，顺序反了）、imm64 段拼接顺序按地址从低到高错序",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "64符号话术+形似b64解不开+imm64压栈密文",
+    "陷阱类型": "顺序颠倒+拼接错序",
+    "可迁移模式": "先逆变形再解码+imm64脚本提取",
+    "变体预测": "ROL/ROR/base85\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:w3lc0me_2_final_reverse_check1n_ch4llenge:\n\n## 解法\n\n步骤: ①strings 提取提示，确认「Base64 之后再整体 -2」\n步骤: ②按 48 B8 mov rax 指令序列逐段提取 8 字节密文并拼接 gate_seal\n步骤: ③b64_str = ''.join(chr(ord(c)+2))，再 base64.b64decode 得 flag\n步骤: ④回填程序验证 Correct\n\n## 一得\n\n签到题的提示文本就是完整算法描述——「64 runes」「回拨」两句话锁定 base64+位移"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121636.9832726
+}

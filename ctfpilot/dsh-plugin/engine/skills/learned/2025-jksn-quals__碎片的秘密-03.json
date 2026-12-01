@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-quals__碎片的秘密",
+  "category": "misc",
+  "technique": "草料/ZBar 解码",
+  "when_to_use": "多张碎片图（Fan/Kai/Luo…命名）、题面明示「分割的二维码合并展示」「2 个视频已删只剩 7 张」、碎片含三个定位点（QR 定位符）",
+  "commands": [],
+  "signals": "多张碎片图（Fan/Kai/Luo…命名）、题面明示「分割的二维码合并展示」「2 个视频已删只剩 7 张」、碎片含三个定位点（QR 定位符）",
+  "effective": "",
+  "failure_paths": "试图写自动拼图脚本（碎片边缘相似性算法在这种小图上不稳、比人工慢）、没先找定位点就开始拼、拼接时忽略碎片间空隙导致比例错",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "7张碎片+QR定位点+270规格",
+    "陷阱类型": "自动拼图脚本不稳+忽略空隙",
+    "可迁移模式": "定位点锚定+规格画布",
+    "变体预测": "OpenCV自动拼\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-qual）\n- flag: flag:{QrCodeSplit}\n\n## 一得\n\n二维码拼图题的胜负手是三个回字定位点——先钉死三个角，剩余碎片按边缘图案对号入座，五分钟内可完成"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121759.6995375
+}

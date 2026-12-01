@@ -1,0 +1,21 @@
+{
+  "name": "2025-jksn-final__文档里的暗门",
+  "category": "misc",
+  "technique": "OOXML 插件（docx→zip→webExtensions/.xml）",
+  "when_to_use": "附件给漏洞 README + 恶意 docx 样本、题面指向 WPS 远程命令执行（CVE 公开）、要求找样本中远程地址与 FLAG",
+  "commands": [],
+  "signals": "附件给漏洞 README + 恶意 docx 样本、题面指向 WPS 远程命令执行（CVE 公开）、要求找样本中远程地址与 FLAG",
+  "effective": "",
+  "failure_paths": "分析方向奔二进制样本而非文档结构（这是 Web 插件注入不是宏/Shellcode）、忘了 docx 可解压、CQ 参数直接当 flag 看不懂（需 b64 解码）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "WPS漏洞题面+README+docx样本",
+    "陷阱类型": "奔二进制分析+忽略zip结构",
+    "可迁移模式": "OOXML三层定位+b64参数解码",
+    "变体预测": "模板注入/插件市场\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2025-final）\n- flag: FLAG{WPS_RCE_ANALYSIS}\n\n## 解法\n\n步骤: ①docx 后缀改 zip 解压得 OOXML 结构\n步骤: ②按 README 提示读 /word/webExtensions/webExtension1.xml\n步骤: ③抓 wpswe:url 中 http://clientweb.docer.wps.cn.itsamazingwps.cn/?codeToRun=RkxBR3…==\n步骤: ④Base64 解码 codeToRun 得 FLAG\n\n## 一得\n\nOOXML 漏洞样本的元结构是 zip——文档取证第一动作永远是改后缀解压看目录树，「漏洞说明 README 指哪就先看哪」胜过大海捞针。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121703.3077734
+}

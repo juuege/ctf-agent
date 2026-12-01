@@ -1,0 +1,21 @@
+{
+  "name": "2026-jksn-quals__3.曲线拼钥",
+  "category": "crypto",
+  "technique": "密钥派生函数无盐无 KDF 时 secret 直接反推",
+  "when_to_use": "task.py 给椭圆曲线参数（p,a,b）+ 多个不同阶的子群生成元 G1..G3 与对应 Q=kGi、secret 派生 AES-CBC 密钥（SHA256(secret)[:16]）、output.txt 含 iv+ciphertext、subgroup_orders 明示三个小阶子群（67121221 等 ~2^26 量级）",
+  "commands": [],
+  "signals": "task.py 给椭圆曲线参数（p,a,b）+ 多个不同阶的子群生成元 G1..G3 与对应 Q=kGi、secret 派生 AES-CBC 密钥（SHA256(secret)[:16]）、output.txt 含 iv+ciphertext、subgroup_orders 明示三个小阶子群（67121221 等 ~2^26 量级）",
+  "effective": "",
+  "failure_paths": "想直接在整条曲线上解 ECDLP（复合阶太大无解）——必须意识到三个子群分别小、CRT 组合；BSGS 撞内存上限（baby 表用 dict 存点对）",
+  "limits": "",
+  "untested": "",
+  "tags": {
+    "识别信号": "多个小阶子群生成元+Q=kG+SHA256派生AES",
+    "陷阱类型": "整曲线解DLP",
+    "可迁移模式": "BSGS逐群+CRT拼装",
+    "变体预测": "阶不互素/Pollard rho\n- 结果: SOLVED（人工复盘学习，来源 mengxiblog.top geekyouth-2026-qual）\n- flag: flag:ECDLP_CRT_Subgr0up_R4c3:\n\n## 解法\n\n步骤: ①对每个子群跑 BSGS：m=ceil(sqrt(n))，baby 表存 jG，giant 步进 Q + (n-m)G，得 r_i = k mod n_i\n步骤: ②crt([r1,r2,r3], [n1,n2,n3]) 还原完整 secret\n步骤: ③key = sha256(str(secret))[:16]，AES.new(key, CBC, iv).decrypt(ciphertext) 去 padding\n\n## 一得\n\n明示 subgroup_orders 的题等于把「分而治之」写在脸上——三个 2^26 的 BSGS 远比一个 2^78 的 DLP 可解，CRT 收尾。"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796121634.4016871
+}

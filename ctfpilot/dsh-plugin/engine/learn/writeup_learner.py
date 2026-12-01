@@ -1,13 +1,13 @@
 """Writeup learner: turn a writeup (markdown/text) into reusable assets.
 
 Outputs:
-  1. skill card JSON  -> skills/learned/<name>[-vN]-NN.json
-     (technique, when_to_use, category, key commands, signals, failure paths,
-      structured tags 识别信号/陷阱类型/可迁移模式/变体预测; versioned, never
-      overwrites old cards)
-  2. checkpoint list  -> stored in SQLite against the challenge name, so a
-     future deep run on the same/similar challenge can score partial progress
-     (DeepRed-style partial credit, arXiv 2604.19354).
+   1. skill card JSON  -> skills/learned/<name>[-vN]-NN.json
+      (technique, when_to_use, category, key commands, signals, failure paths,
+       structured tags 识别信号/陷阱类型/可迁移模式/变体预测; versioned, never
+       overwrites old cards)
+   2. checkpoint list  -> stored in SQLite against the challenge name, so a
+      future deep run on the same/similar challenge can score partial progress
+      (DeepRed-style partial credit, arXiv 2604.19354).
 
 The SKILL.md writeup template (references/ctfpilot-rsi.md §2) is parsed
 structurally: 题型/题面特征/解题路径/有效技术/失败路径/适用限制/未测试/标签/可固化性
@@ -23,6 +23,15 @@ only the no-structure fallback. Live RED: 0603-MatCipher keyword-voted
 category=misc via an engineering-note 修复 and renamed known-plaintext
 into a zip-password card while its real hill-cipher / mod-257 Gauss stack
 had no patterns at all (rsi-064 known_side_effect, closed here).
+
+[evolve-20261201-01] TAXONOMY (领域→题型两级体系, data-driven): the
+historically hard-coded CAT_MAP / TECH_PATTERNS moved out into
+engine/taxonomy.json -- the ONE source for domains, categories, aliases,
+routing regexes. Adding a domain (数据安全/AI安全/...) or a 题型 is now a
+data-file edit, zero engine code (docs/KNOWLEDGE-OPS.md). The built-in
+tables below stay ONLY as the fail-safe fallback when taxonomy.json is
+missing/corrupt, so a broken file degrades to legacy behavior instead of
+killing the engine; `taxonomy audit` reports that state loudly.
 """
 import json
 import os
@@ -57,13 +66,6 @@ TECH_PATTERNS = [
     (r"base\s*(45|58|62|91|92)\b|编码链|嵌套编码", "misc",
      "multi-layer base-N encoding chain (distinct-symbol count triage; "
      "base92/a85/base62/base58/base45 variants)"),
-    # evolve-20261116-13 (rsi-064): the dfjk writeup (2024-dfjk-Misc,
-    # Pupy RAT sample) keyword-voted into three off-target cards --
-    # RSA via the Pupy transport name 'rsa_aes' (no \b on 'rsa'), ROP
-    # via the LZMA 'props' substring, AES via a bare '硬编码' that fired
-    # on a lea argument. Real techniques had no patterns at all. The
-    # three word-boundary/context tightenings above are the misfire
-    # fix; the four tuples below give the family its own cards.
     (r"mz.{0,3}xor|循环\s*xor|循环密钥|repeating.?key", "misc",
      "cyclic-XOR PE key recovery (MZ known-plaintext + zero-run cycle leak)"),
     (r"lzma|format_alone|lzmadecompressor", "misc",
@@ -76,6 +78,129 @@ TECH_PATTERNS = [
      "Pupy RAT C2 extraction (launcher_args --hosts IP:PORT; offline "
      "bundle, no live C2)"),
 ]
+# ↑ 仅为 taxonomy.json 缺失/损坏时的 fail-safe 兜底（见模块头注释）；
+# 生产路由唯一源是 engine/taxonomy.json。
+
+# ---------------------------------------------------------------- taxonomy
+# 领域→题型两级体系（evolve-20261201-01）：所有领域/题型/别名/路由正则从
+# engine/taxonomy.json 加载（唯一源）。新增领域 = 改数据文件，零代码改动。
+# 內置表 CAT_MAP/_BUILTIN 仅是文件缺失时的降级路径，audit 会标红。
+
+def _taxonomy_path():
+    return os.path.join(os.path.dirname(os.path.dirname(
+        os.path.abspath(__file__))), "taxonomy.json")
+
+_TAX_CACHE = None
+
+
+def load_taxonomy(force=False):
+    """Load engine/taxonomy.json. Returns (tax, error) -- tax is None on
+    missing/corrupt file (error holds the reason; callers fall back to the
+    built-in legacy tables so a broken file degrades instead of crashing)."""
+    global _TAX_CACHE
+    if _TAX_CACHE is not None and not force:
+        return _TAX_CACHE
+    tax, err = None, None
+    try:
+        with open(_taxonomy_path(), "r", encoding="utf-8") as f:
+            tax = json.load(f)
+        if not isinstance(tax.get("domains"), dict) or not tax["domains"]:
+            tax, err = None, "taxonomy.json has no domains"
+    except OSError as e:
+        err = "taxonomy.json unreadable: %s" % e
+    except ValueError as e:
+        err = "taxonomy.json invalid JSON: %s" % e
+    _TAX_CACHE = (tax, err)
+    return _TAX_CACHE
+
+
+def _compile_taxonomy(tax):
+    """Flatten taxonomy into lookup structures:
+    cat_map      -- category id + all aliases (zh/en) -> category id
+    tech_pats    -- [(compiled_regex, category, technique)] (IGNORECASE applied
+                    at match sites stays the caller's job, same as legacy)
+    domain_of    -- category id -> domain id
+    domain_alias -- domain id + label aliases -> domain id
+    """
+    cat_map, tech_pats, domain_of, domain_alias = {}, [], {}, {}
+    for dom_id, dom in (tax.get("domains") or {}).items():
+        domain_alias[dom_id.lower()] = dom_id
+        for k in ("label", ):
+            lab = dom.get(k) or {}
+            for lv in (lab.get("zh"), lab.get("en")):
+                if lv:
+                    domain_alias[str(lv).strip().lower()] = dom_id
+        cats = dom.get("categories") or {}
+        for cat_id, cat in cats.items():
+            domain_of[cat_id] = dom_id
+            cat_map[cat_id.lower()] = cat_id
+            lab = cat.get("label") or {}
+            # label（zh/en 全称）本身也入别名表：题型声明可用全称/英文 label
+            for lv in (lab.get("zh"), lab.get("en")):
+                if lv:
+                    cat_map[str(lv).strip().lower()] = cat_id
+            for a in (cat.get("aliases") or []):
+                a = str(a).strip().lower()
+                if a:
+                    cat_map[a] = cat_id
+            for p in (cat.get("patterns") or []):
+                try:
+                    rx = re.compile(p["re"])
+                except re.error:
+                    continue  # audit reports this; matching skips the bad rule
+                tech_pats.append((rx.pattern, cat_id, p.get("tech", cat_id)))
+    return cat_map, tech_pats, domain_of, domain_alias
+
+
+def taxonomy_def():
+    """Resolve the ACTIVE routing tables: taxonomy.json when present, else
+    the legacy built-ins. Returns dict with cat_map/tech_patterns/domain_of/
+    domain_alias/tax(原文)/fallback(bool)。"""
+    tax, err = load_taxonomy()
+    if tax is not None:
+        cat_map, tech_pats, domain_of, domain_alias = _compile_taxonomy(tax)
+        if cat_map:
+            return {"tax": tax, "cat_map": cat_map, "tech_patterns": tech_pats,
+                    "domain_of": domain_of, "domain_alias": domain_alias,
+                    "fallback": False, "error": None}
+    return {"tax": None, "cat_map": dict(_BUILTIN_CAT_MAP),
+            "tech_patterns": list(TECH_PATTERNS), "domain_of": {},
+            "domain_alias": {"ctf": "ctf"}, "fallback": True, "error": err}
+
+
+def domain_of_category(category):
+    """Reverse-lookup: category id -> domain id (None when unknown)."""
+    return taxonomy_def()["domain_of"].get(category)
+
+
+def resolve_stated_category(raw):
+    """Author-STATED category string -> taxonomy category id. Accepts:
+      - bare id or any alias  ("crypto", "逆向", "脱敏")
+      - domain-qualified form ("data-sec/desensitization", "数据安全/数据分类分级",
+        "CTF/web") -- the domain part must OWN the category, else the whole
+        statement falls back to plain lookup (domain treated as unknown).
+    Returns None when nothing matches (caller keeps its next source)."""
+    if not raw:
+        return None
+    td = taxonomy_def()
+    cat_map = td["cat_map"]
+    s = str(raw).strip().lower()
+    hit = cat_map.get(s)
+    if hit:
+        return hit
+    if "/" in s:
+        dom_part, cat_part = s.split("/", 1)
+        dom_part = dom_part.strip()
+        cat_part = cat_part.strip()
+        dom_id = td["domain_alias"].get(dom_part)
+        if dom_id is not None:
+            hit = cat_map.get(cat_part)
+            if hit and td["domain_of"].get(hit) == dom_id:
+                return hit
+    for k, v in cat_map.items():
+        if s.startswith(k) and "/" not in k:
+            return v
+    return None
 
 CODE_BLOCK = re.compile(r"```[a-zA-Z]*\n(.*?)```", re.DOTALL)
 CMD_LINE = re.compile(r"^\s*(?:\$|>|#)?\s*([a-z][\w.\-]*(?:\s+[^\n]*)?)$",
@@ -186,6 +311,8 @@ CAT_MAP = {"misc": "misc", "crypto": "crypto", "web": "web", "pwn": "pwn",
            "杂项": "misc", "密码": "crypto", "密码学": "crypto", "逆向": "reverse",
            "取证": "forensics", "流量": "forensics", "隐写": "forensics",
            "信号": "misc"}
+# ↑ 內置降级表（taxonomy.json 缺失时用）；生产表由 taxonomy.json 动态构建。
+_BUILTIN_CAT_MAP = dict(CAT_MAP)
 
 
 def _safe_filename(name):
@@ -278,7 +405,7 @@ def parse_writeup(text):
                             probe = re.split(r"[/|·,，、\s(（]", val.strip())[0]
                             probe = _clean(probe).strip().lstrip("#*-").strip().lower()
                             if probe:
-                                label_declared_cat = CAT_MAP.get(probe)
+                                label_declared_cat = resolve_stated_category(val)
                     elif val and not tagline:
                         tagline = val
                 elif _TAG_LABEL_BLOCK_RE.search(sl):
@@ -310,7 +437,8 @@ def parse_writeup(text):
             part = _LABEL_PREFIX_RE.sub("", _clean(part)).strip()
             part = part.strip("|/·#*-").strip()
             low = part.lower()
-            if len(part) < 3 or low in _TAG_STOPWORDS or low in CAT_MAP:
+            if len(part) < 3 or low in _TAG_STOPWORDS \
+                    or low in taxonomy_def()["cat_map"]:
                 continue  # too short / stopword / bare category token
             if not re.search(r"\w", part):
                 continue
@@ -319,7 +447,8 @@ def parse_writeup(text):
             _seen_items.add(low)
             structured_items.append(part)
 
-    kw_hits = [(cat, name) for pat, cat, name in TECH_PATTERNS
+    _td = taxonomy_def()
+    kw_hits = [(cat, name) for pat, cat, name in _td["tech_patterns"]
                if re.search(pat, text, re.IGNORECASE)]
     techniques = []
     technique_source = "keyword-vote"
@@ -357,25 +486,23 @@ def parse_writeup(text):
         toks = [t for t in toks if t]
         if toks:
             probe = re.split(r"[/|·,，、\s(（]", toks[0])[0]
-            tagline_stated_cat = (CAT_MAP.get(probe)
-                                  or CAT_MAP.get(toks[0]))
+            tagline_stated_cat = (resolve_stated_category(probe)
+                                  or resolve_stated_category(toks[0]))
         if tagline_stated_cat is None:
             for t in toks:
-                if t in CAT_MAP:
-                    tagline_stated_cat = CAT_MAP[t]
+                r = resolve_stated_category(t)
+                if r:
+                    tagline_stated_cat = r
                     break
     title = fields.get("题目", "")
     name = re.split(r"[（(]", title)[0].strip() if title else ""
     category = None
     category_inferred = False
+    domain_of_cat = None
     if fields.get("题型"):
         first = re.split(r"[/／,,\s]+", fields["题型"])[0].strip().lower()
-        category = CAT_MAP.get(first)
-        if category is None:
-            for k, v in CAT_MAP.items():
-                if first.startswith(k):
-                    category = v
-                    break
+        category = resolve_stated_category(fields["题型"]) \
+            or resolve_stated_category(first)
     if category is None and label_declared_cat:
         category = label_declared_cat
     if category is None and tagline_stated_cat:
@@ -383,7 +510,7 @@ def parse_writeup(text):
     if category is None and title:
         pm = re.search(r"[（(]([A-Za-z]+)[）)]", title)
         if pm:
-            category = CAT_MAP.get(pm.group(1).lower())
+            category = resolve_stated_category(pm.group(1).lower())
     if category is None:
         # fallback: inference -- flag it so the audit and recall consumers
         # know this category was inferred, not stated.
@@ -407,6 +534,7 @@ def parse_writeup(text):
         if t[0] is None:
             t[0] = category
     techniques = [(c, n) for c, n in techniques]
+    domain_of_cat = domain_of_category(category)
 
     # outcome: 结果/判定 + flag fields
     res = fields.get("结果", "")
@@ -420,7 +548,9 @@ def parse_writeup(text):
     if flagv and flagv[:1] not in ("无", "未", "-", "—"):
         solved = True
 
-    return {"category": category, "techniques": techniques,
+    return {"category": category, "domain": domain_of_cat,
+            "taxonomy_fallback": _td["fallback"],
+            "techniques": techniques,
             "technique_source": technique_source,
             "commands": commands, "steps": steps, "headings": headings,
             "fields": fields, "tags": tags,
