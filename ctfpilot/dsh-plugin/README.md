@@ -14,6 +14,15 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## 0.4.8 第三届强基杯数据安全专项 12 题复盘落库：实战 SOLVED + 未解出题一手材料复盘（2026-12-01）
+
+用户指示：「数据安全领域的题目——没有把 DSH 对话里的题落库。那些是第三届强基杯的题目，可以去搜题解」。考古确认：2026-11-27 DSH 对话实跑 12 道强基杯题，仅「数据共享越权」解出（已在账本，flag 在案），其余 11 题未解出且因当时插件未修复未进账本；网上无公开 writeup（企业内部赛事、独立实例动态 flag），改用一手材料复盘落库（题面+格式手册+解题现场真实痕迹，不编造解法）：
+
+- **实战 SOLVED 补录（1 题）**：「数据共享越权」writeup 由 0.4.2 时代的无题型版本升级——显式声明 `data-sec/api-datasec` + 结构化字段（识别信号/技术链/陷阱/迁移模式/flag），完整越权链复盘入知识库（展示层过滤≠访问控制、协作空间免审批加入、文件柜审批口令提取、query/body 双通道绑定差异、审批只验 token 不验角色、bundle 多级别严格过滤）。
+- **未解出题一手材料复盘（11 题，`结果: NOT SOLVED` 如实标注）**：弱脱敏还原（desensitization：对照样本配对+HongDunK7 戳记逆向+身份证校验位约束链）、损坏的密钥校验页（crypto-keymgmt：GF(2) 容错线性方程=LPN/信息集译码题，Stern OOM 现场教训）、回收窗口（crypto-keymgmt：GF(256) 校验记录恢复四步法+AES-192-CTR）、双生档案（db-storage-sec：Ed25519 验签→纠删码→RPB2→SQLite WAL checksum 链重放，四层验证器逐层定位法）、数据清除（db-storage-sec：残留三查+时钟偏差+清理顺序组合优化）、数据备份副本恢复（db-storage-sec：pcap 手工解析+MySQL 协议+keystream 重用攻击，推进 90% 中断现场）、异地备份恢复网关（db-storage-sec：三阶段 API 闸门+escrow+403 风暴应对）、批量业务数据导出与外发处置（data-leak-dlp：审计九流 DLP 取证拓扑+练习-正式双轨方法论）、业务归档异常后的数据恢复（db-storage-sec：vault 400 变体矩阵教训）、业务接口字段最小披露（api-datasec：判例式函数题开发法）、业务数据访问授权审计（log-audit-trace：三源 JOIN 越权三分类判定骨架）。每卡含识别信号词面串、实际推进记录、卡点根因与可迁移模式。
+- **纯数据扩容，引擎/面板零改动**（KNOWLEDGE-OPS 体系按设计运转）：知识库 177→188 案例（solved 101）；data-sec 全题型覆盖拉升（api-datasec 4 / crypto-keymgmt 4 / db-storage-sec 7 / desensitization 3 / log-audit-trace 3 / data-leak-dlp 2）。
+- 验证：12 卡全部正确路由（`learn-writeup` 输出 domain=data-sec）；`taxonomy audit` OK 无孤儿；recall 三组抽查（越权审批链/WAL 纠删码/身份证脱敏）全部 top1 命中新卡；`eval-retrieval` PASS 且大幅正向（signal top1 29.3%→38.3% +9.0pp、mrr 0.409→0.489），evaluable 41→47 集合扩容后基线重对齐；verify-commands 185/0 + verify-client 175/0 无破坏。
+
 ## 0.4.7 知识库领域化：领域→题型两级数据驱动体系 + 数据安全领域 + 未解出题批量复盘落库（2026-12-01）
 
 用户三项指示：「未解出的题全部搜题解学习落库」「知识库要有数据安全类——跟 CTF 一样细分题型，不是加一个大类」「可运维性要提高，后续 AI 安全/xxx 类要方便 AI 修改优化」：

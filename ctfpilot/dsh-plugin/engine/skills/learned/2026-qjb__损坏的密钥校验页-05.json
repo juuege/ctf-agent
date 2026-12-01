@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__损坏的密钥校验页",
+  "category": "crypto-keymgmt",
+  "technique": "带噪声线性方程 = coding theory 问题（错误数上限 e → 最小距离译码）",
+  "when_to_use": "二元线性校验、mask AND key popcount mod 2、128 位未知密钥、bit 被翻转、max_flipped_pages、checks.json、key_fingerprint SHA256、snapshot.enc 解封、手机号外发审计",
+  "commands": [],
+  "signals": "二元线性校验、mask AND key popcount mod 2、128 位未知密钥、bit 被翻转、max_flipped_pages、checks.json、key_fingerprint SHA256、snapshot.enc 解封、手机号外发审计",
+  "effective": "",
+  "failure_paths": "Stern 算法 C# 实现组合枚举阶段 Dictionary Resize OOM 崩溃（H rows=98、syndrome pop=1315，2026-11-27 17:05 rs_201.log）；z3/pysat RC2 替代路线未在时限内出解；stern2.cs 重写后 17:10 仍无有效输出",
+  "limits": "校验页仅几 KB 属纯计算题；程序真实计算时间计入解题时间",
+  "untested": "",
+  "tags": {
+    "识别信号": "二元线性校验、mask AND key popcount mod 2、128 位未知密钥、bit 被翻转、max_flipped_pages、checks.json、key_fingerprint SHA256、snapshot.enc 解封、手机号外发审计",
+    "陷阱类型": "把容错校验当普通线性方程组硬解（翻转位污染方程，必须先做错误定位）、Stern 枚举无剪枝导致指数内存、mask 本身完好但 bit 不可信（无被标出的可信子集，不能贪心信任任一方程）",
+    "可迁移模式": "带噪声线性方程 = coding theory 问题（错误数上限 e → 最小距离译码）；Stern/ISD 参数选型（信息集大小 p 与枚举宽度 w 权衡内存）；指纹先行验证（每候选密钥先算 SHA256 指纹比对，避免全解密白跑）",
+    "变体预测": "校验页数量增大到线性时间可解（高斯消元直接出解）、错误率提高迫使换 Lee-Brickell/BDD 路线、密钥变 256 位"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128716.3471453
+}

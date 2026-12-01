@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__双生档案",
+  "category": "db-storage-sec",
+  "technique": "RPB2 记录容器解析（类型1 SQLite 基库/类型2 WAL 头/类型3 WAL 帧+CRC32）",
+  "when_to_use": "Ed25519 receipt 验签、规范 JSON canonical 化、catalog_sha256 绑定、RS-BUNDLE-1、k=5 条带纠删、GF(256) 多项式 0x11d、横坐标 1/2/3/5/8/13/21/34、分片损坏摘要核对、RPB2 容器、zlib 压缩流、SQLite 原生 WAL、checksum 链逆推、accepted_commit_checksum、跳过 WAL 得过期基础状态",
+  "commands": [],
+  "signals": "Ed25519 receipt 验签、规范 JSON canonical 化、catalog_sha256 绑定、RS-BUNDLE-1、k=5 条带纠删、GF(256) 多项式 0x11d、横坐标 1/2/3/5/8/13/21/34、分片损坏摘要核对、RPB2 容器、zlib 压缩流、SQLite 原生 WAL、checksum 链逆推、accepted_commit_checksum、跳过 WAL 得过期基础状态",
+  "effective": "",
+  "failure_paths": "第三阶段（WAL 帧链完整性与提交链重建）未跑通——step3 系列 SAT/CSP/模拟退火全路线尝试（step3_sat 13:51、step3_dbg4 13:58 最后调试），sat_E1.json 输出为空（1 字节）；WAL 帧重复记录去重与\"从正确头状态到已接受提交状态的完整链\"搜索未收敛",
+  "limits": "格式与判定手册 17KB 是权威口径；存储分片目录 160+ 个 192B chunk",
+  "untested": "",
+  "tags": {
+    "识别信号": "Ed25519 receipt 验签、规范 JSON canonical 化、catalog_sha256 绑定、RS-BUNDLE-1、k=5 条带纠删、GF(256) 多项式 0x11d、横坐标 1/2/3/5/8/13/21/34、分片损坏摘要核对、RPB2 容器、zlib 压缩流、SQLite 原生 WAL、checksum 链逆推、accepted_commit_checksum、跳过 WAL 得过期基础状态",
+    "陷阱类型": "混淆\"已接受提交\"与\"最大提交\"（演练分支/未提交帧/不完整帧都是干扰）、帧记录重复（同帧多次出现需按链去重）、checksum 字节序按 WAL magic 指定（0x377f0682 小端/0x377f0683 大端）、尾部补零块截断（object_length 截断后核对 object_sha256）",
+    "可迁移模式": "恢复边界三绑定（catalog_sha256+base_sha256+accepted_wal_salt/commit_checksum）先验签再动手；纠删码恢复用\"任意 k 个完好分片解线性方程\"而非等待特定编号；WAL 重放必须先头后帧逐帧续 checksum，任一帧断链即换分支；\"跳过 WAL = 过期基础状态\"是存储恢复题的通用陷阱句式",
+    "变体预测": "纠删码升 k=8/RS 参数变化、WAL 换 rollforward journal、双档案判定规则换字段"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128718.6952024
+}

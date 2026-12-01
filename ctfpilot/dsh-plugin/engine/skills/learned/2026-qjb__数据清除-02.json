@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__数据清除",
+  "category": "db-storage-sec",
+  "technique": "Ed25519 attestation 验签（root_public_key）",
+  "when_to_use": "清理工单已完成、缓存和备份残留、时钟偏差、备用副本恢复触发、多执行几次清理未必更安全、操作次数受限、固定执行顺序、手机号还原、attestation 验签、metadata.sqlite、fragments.pack",
+  "commands": [],
+  "signals": "清理工单已完成、缓存和备份残留、时钟偏差、备用副本恢复触发、多执行几次清理未必更安全、操作次数受限、固定执行顺序、手机号还原、attestation 验签、metadata.sqlite、fragments.pack",
+  "effective": "",
+  "failure_paths": "最优清理顺序的 SAT/组合搜索未收敛——pysat（RC2）/kissat/cadical 多驱动尝试（drv_cad12/29、drv_kissat29 日志均短无解），stern/synth 退火系列到 17:00 仍在调；时钟偏差模型与动作副作用矩阵的编码规模超出当日剩余时间",
+  "limits": "全部号码与业务数据为合成数据，不访问外部系统；提交 flag{64 位小写十六进制摘要}",
+  "untested": "",
+  "tags": {
+    "识别信号": "清理工单已完成、缓存和备份残留、时钟偏差、备用副本恢复触发、多执行几次清理未必更安全、操作次数受限、固定执行顺序、手机号还原、attestation 验签、metadata.sqlite、fragments.pack",
+    "陷阱类型": "重复清理触发备用副本恢复（越清越多）、跨设备时间戳直接排序（时钟偏差破坏因果序）、把删除当清除（SQLite 删除页可恢复）",
+    "可迁移模式": "\"完成工单 ≠ 数据消失\"三查（缓存层/备份层/对象存储层分开验证残留）；时钟偏差先建全局对齐再判因果（同设备事件序可信、跨设备需校正）；清理顺序是带副作用的最优化——建模为\"动作序列 × 状态转移\"后用 SAT/DP 求极值而非贪心",
+    "变体预测": "残留层增加（WAL/影子副本/对象存储版本）、动作副作用与设备绑定、顺序约束换成 DAG 依赖"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128720.1582758
+}

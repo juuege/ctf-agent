@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__回收窗口",
+  "category": "crypto-keymgmt",
+  "technique": "tenant|user|generation|login_id 串构造排序 SHA256",
+  "when_to_use": "GF(256) 线性校验、24 字节密钥、系数字节 XOR 点积、结果字节损坏、max_damaged_records、field_polynomial 0x11d、AES-192-CTR、key_fingerprint、lifecycle.enc、账号回收复核、超期活跃登录",
+  "commands": [],
+  "signals": "GF(256) 线性校验、24 字节密钥、系数字节 XOR 点积、结果字节损坏、max_damaged_records、field_polynomial 0x11d、AES-192-CTR、key_fingerprint、lifecycle.enc、账号回收复核、超期活跃登录",
+  "effective": "",
+  "failure_paths": "容错方程组的坏行定位未完成（bitflip.py 位翻转探测、final_search.py 搜索未收敛，2026-11-27 17 点后中断）；fence/gf.py 域运算基础已建好但枚举策略未压准坏行组合数",
+  "limits": "合成测试数据；题面明确要求分开记录读题分析与真实计算用时",
+  "untested": "",
+  "tags": {
+    "识别信号": "GF(256) 线性校验、24 字节密钥、系数字节 XOR 点积、结果字节损坏、max_damaged_records、field_polynomial 0x11d、AES-192-CTR、key_fingerprint、lifecycle.enc、账号回收复核、超期活跃登录",
+    "陷阱类型": "字节乘法误用整数模 256（必须多项式域乘法）、把损坏当 AES 层问题（损坏在校验记录层）、generation 带前导零排序错（要求不带前导零的十进制再排序）、多级排序键（tenant/user 字典序→generation 数值升序→login_id 字典序）",
+    "可迁移模式": "GF(256) 校验记录恢复四步法（建域乘法表→按记录组高斯消元→指纹验证候选→失败记录换组合重试）；损坏记录上限 e 小于冗余量时\"删 e 行重新消元\"是组合搜索而非暴力；CTR 解密的 IV/计数器约定（大端 128 位递增、无 padding）必须按题面逐字核对",
+    "变体预测": "密钥升 32 字节、损坏记录上限提高迫使上 Reed-Solomon 译码（Berlekamp-Massey）、审计条件增减（如\"曾导出\"）"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128717.4760156
+}

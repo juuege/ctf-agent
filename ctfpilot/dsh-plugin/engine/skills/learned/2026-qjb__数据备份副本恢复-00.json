@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__数据备份副本恢复",
+  "category": "db-storage-sec",
+  "technique": "pcap 手工解析（以太网/IP/TCP 逐层解包）",
+  "when_to_use": "pcap.xz 单附件、端口 16666、MySQL 协议响应、备份副本恢复、HTTP 响应加密、keystream 重用、已知明文攻击、mysqldump 重组、SQL 明文前缀 SELECT INSERT",
+  "commands": [],
+  "signals": "pcap.xz 单附件、端口 16666、MySQL 协议响应、备份副本恢复、HTTP 响应加密、keystream 重用、已知明文攻击、mysqldump 重组、SQL 明文前缀 SELECT INSERT",
+  "effective": "",
+  "failure_paths": "推进到 90%（all_rows.txt 17MB 行提取、keystream.bin 1.5KB 恢复、decrypted_sql 47KB 解密、mysqldump_standard.sql 22.8MB 重组完成），但\"正确备份副本\"与重组结果的最终比对/答案串未完成——13:29 decrypt_requests.py 后中断转战其他题；keystream 扩展覆盖不全（extend_keystream5 后仍有未解密段）",
+  "limits": "pcap.xz 解压后体量大，内存受限环境需流式解析",
+  "untested": "",
+  "tags": {
+    "识别信号": "pcap.xz 单附件、端口 16666、MySQL 协议响应、备份副本恢复、HTTP 响应加密、keystream 重用、已知明文攻击、mysqldump 重组、SQL 明文前缀 SELECT INSERT",
+    "陷阱类型": "16666 非标准端口被常规过滤漏掉（要全端口扫流）、HTTP 响应分块传输需逐层解码（layer2_clean.bin 287KB 中间产物）、MySQL 行包 NULL 位图与长度编码（251/252/253/254 长度前缀）解析错行错列",
+    "可迁移模式": "无 tshark 环境的 pcap 手工解析骨架（16 字节 pcap 头+逐包以太网/IP/TCP 剥层）可复用；MySQL 协议解析要点（握手/COM_QUERY/列定义 0x04/行包 EOF 帧序）；keystream 重用类题三步（找两段同 keystream 密文→已知明文段 XOR 恢复 keystream→扩展解密全部同 keystream 密文）",
+    "变体预测": "流量加 TLS（需先找密钥材料）、MySQL 换 PostgreSQL/TDS 协议、备份换成 CSV/Parquet 载体"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128721.6890354
+}

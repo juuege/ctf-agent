@@ -1,0 +1,21 @@
+{
+  "name": "2026-qjb__业务接口字段最小披露",
+  "category": "api-datasec",
+  "technique": "响应投影实现（白名单过滤+字段名精确匹配+嵌套结构处理）",
+  "when_to_use": "最小披露、project_response、字段策略、角色策略、订单考勤人员同步、响应检查、脚本校验、plugin_template.py、Python 3.12、128 KiB 限制、GET /api/cases、预期响应对照",
+  "commands": [],
+  "signals": "最小披露、project_response、字段策略、角色策略、订单考勤人员同步、响应检查、脚本校验、plugin_template.py、Python 3.12、128 KiB 限制、GET /api/cases、预期响应对照",
+  "effective": "",
+  "failure_paths": "未完成——现场建好工作区（qjb_field：cases/+plugin_template.py+README，12:56）后未产出通过校验的最终脚本；b11x/b45x 的 market.csv/bio_vault.csv 是数据共享越权题的外发包材料，与本题场景数据混放，干扰了素材定位",
+  "limits": "评测环境 Python 3.12；预加载 json/collections/re/math；上传脚本 ≤128 KiB；校验通过后原样提交页面显示的校验凭证",
+  "untested": "",
+  "tags": {
+    "识别信号": "最小披露、project_response、字段策略、角色策略、订单考勤人员同步、响应检查、脚本校验、plugin_template.py、Python 3.12、128 KiB 限制、GET /api/cases、预期响应对照",
+    "陷阱类型": "字段策略不是纯白名单（常有条件性例外——如某角色仅在某条件下列外）、响应嵌套层级（顶层过滤不等于深层对象同策略）、大小写/别名不一致（policy 字段名与 response 字段名可能有映射表）",
+    "可迁移模式": "\"判例式\"函数题开发法（把 /api/cases 每个场景当测试用例，先跑通再上传）；字段最小披露的通用实现骨架（白名单集合运算：角色允许 ∧ 策略允许 ∧ 非例外黑名单）；128KiB 单文件约束下用标准库 json/collections/re 足矣",
+    "变体预测": "策略加时效窗口、响应变分页、校验改对抗样本（策略边界注入）"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796128768.4899907
+}
