@@ -661,9 +661,13 @@ clickTab(panelEl, '知识库')
 const kb1 = React.render(Panel, { t })
 const clsKb = classesOf(kb1)
 const kbHtml = htmlOf(kb1)
-check('面板: 知识库屏渲染 KPI（总数 622）与分类进度（crypto 40/80）',
-  clsKb.has('ctfp-kpis') && kbHtml.includes('622') && kbHtml.includes('40/80'))
-check('面板: KPI 新增「累计尝试」（131000 次）', kbHtml.includes('131000'))
+// 0.4.5 交付整改断言：KPI 黑话改人话（实战题目/引擎尝试）+ 数字自带统计口径悬停。
+check('面板: 知识库屏渲染 KPI 人话指标（实战题目 622 / 引擎尝试 131000）',
+  clsKb.has('ctfp-kpis') && kbHtml.includes('622') && kbHtml.includes('实战题目') &&
+  kbHtml.includes('131000') && kbHtml.includes('引擎尝试'))
+check('面板: KPI 数字自带统计口径悬停（title：解出率=已解出÷实战题目）',
+  kbHtml.includes('名称去重后的真实做题数') && kbHtml.includes('解出率') &&
+  kbHtml.includes('已解出 ÷ 实战题目') && kbHtml.includes('引擎历史的全部尝试次数'))
 check('面板: 知识库三子屏（题目/经验卡/引擎观察）就位',
   ['题目', '经验卡', '引擎观察'].every((l) => kbHtml.includes(l)))
 
@@ -672,11 +676,15 @@ clickTab(React.render(Panel, { t }), ['题目台账', '知识库'])
 clickTab(React.render(Panel, { t }), ['题目'])
 const panelLedger = React.render(Panel, { t })
 const ledgerHtml = htmlOf(panelLedger)
-check('面板: 台账屏分类下拉与结果计数（真实解题 2 条，学习导入默认隐藏）',
-  classesOf(panelLedger).has('ctfp-filter-sel') && ledgerHtml.includes('共 2 条') &&
-  !ledgerHtml.includes('learnonly-mock'))
-check('面板: 存在学习导入时有「含学习导入」开关', Boolean(findAllByClass(panelLedger, 'ctfp-learn-toggle').length))
-// 打开开关：学习导入条目上屏并带「学习导入」徽标
+// 0.4.5 交付整改：分类进度区已删，solved/total 内嵌下拉选项；学习导入改称学习题。
+check('面板: 台账屏分类下拉内嵌解题统计（crypto（40/80））与结果计数（真实解题 2 条，学习题默认隐藏）',
+  classesOf(panelLedger).has('ctfp-filter-sel') && ledgerHtml.includes('crypto（40/80）') &&
+  ledgerHtml.includes('共 2 条') && !ledgerHtml.includes('learnonly-mock'))
+check('面板: 台账被看板截断时给出数量说明（库内 622 道，仅返回最近 3 道）',
+  ledgerHtml.includes('看板仅返回最近 3 道') && ledgerHtml.includes('库内实战题共 622 道'))
+check('面板: 存在学习题时有「显示学习题」开关（带计数）',
+  Boolean(findAllByClass(panelLedger, 'ctfp-learn-toggle').length) && ledgerHtml.includes('显示学习题（1）'))
+// 打开开关：学习条目上屏并带「学习题」徽标（learnBadge 换新词，旧「学习导入」绝迹）
 const toggle = findAllByClass(panelLedger, 'ctfp-learn-toggle')[0]
 if (toggle) {
   const input = Array.isArray(toggle.children) ? toggle.children.find((c) => c.type === 'input') : null
@@ -684,11 +692,23 @@ if (toggle) {
   input.props.onChange({ target: { checked: true } })
   const panelWithLearned = React.render(Panel, { t })
   const learnedHtml = htmlOf(panelWithLearned)
-  check('面板: 开启后学习导入条目上屏（learnonly-mock / 学习导入徽标）',
-    learnedHtml.includes('learnonly-mock') && learnedHtml.includes('学习导入'))
+  const learnBadges = findAllByClass(panelWithLearned, 'ctfp-badge--learn')
+  check('面板: 开启后学习条目上屏（learnonly-mock / 「学习题」徽标）',
+    learnedHtml.includes('learnonly-mock') && learnBadges.length >= 1 &&
+    learnBadges.every((b) => String(b.children[0]) === '学习题') && !learnedHtml.includes('学习导入'))
 }
 check('面板: 台账屏渲染题目行（b64chain 与 flag）',
   ledgerHtml.includes('b64chain') && ledgerHtml.includes('flag{f4st_p4th_b64_w1n}'))
+
+// —— 导出 CSV（0.4.5 运维补齐）：下载不可用环境必须给出可行动回退，不静默 ——
+const csvBtn = findAllByClass(React.render(Panel, { t }), 'ctfp-btn')
+  .find((b) => String(b.children[0]) === '导出 CSV')
+check('面板: 题目屏提供「导出 CSV」按钮（Excel 友好）', Boolean(csvBtn))
+if (csvBtn) {
+  csvBtn.props.onClick()
+  check('面板: 下载不可用时导出提示 recall 回退（不静默失败）',
+    htmlOf(React.render(Panel, { t })).includes('当前环境不支持文件下载'))
+}
 
 // —— 切到「引擎观察」子屏：探测器命中 + 失败画像 + 解题模式 ——
 clickTab(panelLedger, ['探测器', '引擎观察'])
@@ -696,9 +716,29 @@ const panelDets = React.render(Panel, { t })
 const detHtml = htmlOf(panelDets)
 check('面板: 引擎观察屏渲染探测器命中统计（34110 次尝试 / base64-chain）',
   detHtml.includes('34110') && detHtml.includes('base64-chain'))
-check('面板: 引擎观察屏渲染解题模式（auto 118）与失败画像（semantic:no-progress 128）',
-  detHtml.includes('118') && detHtml.includes('semantic:no-progress') && detHtml.includes('128'))
+// 0.4.5 交付整改：mode/error_class 黑话 → 人话（原始标识保留在 title 里）。
+check('面板: 解题通道人话化（自动路由 118（100%），不再是黑话 auto）',
+  detHtml.includes('自动路由') && detHtml.includes('118（100%）'))
+check('面板: 失败画像人话归因（空转推进/命令非零退出），原始类名保留在悬停',
+  detHtml.includes('空转推进') && detHtml.includes('128') && detHtml.includes('命令非零退出') &&
+  detHtml.includes('semantic:no-progress') && detHtml.includes('exec:nonzero-exit'))
+check('面板: 失败画像第三列为占比（59% / 41%）而非成功数',
+  detHtml.includes('59%') && detHtml.includes('41%'))
 check('面板: 失败画像标题含类别计数（共 2 类）', detHtml.includes('共 2 类'))
+
+// —— 诊断摘要（0.4.5 运维出口）：一键把看板数字变成可粘贴给 AI 的排查文本 ——
+const diagBtn = findAllByClass(panelDets, 'ctfp-btn').find((b) => String(b.children[0]) === '复制诊断摘要')
+check('面板: 引擎观察屏提供「复制诊断摘要」按钮', Boolean(diagBtn))
+if (diagBtn) {
+  diagBtn.props.onClick()
+  await flushat()
+  const diagHtml = htmlOf(React.render(Panel, { t }))
+  check('面板: 诊断摘要四段上屏（统计/通道/失败归因/高频探测器）',
+    diagHtml.includes('[CTFPilot 引擎摘要]') && diagHtml.includes('实战题目 622') &&
+    diagHtml.includes('解题通道: 自动路由 118（100%）') &&
+    diagHtml.includes('失败画像: 空转推进 128（59%，semantic:no-progress）') &&
+    diagHtml.includes('高频探测器: base64-chain 10/34110'))
+}
 
 // —— 切到「经验卡」子屏 ——
 clickTab(panelDets, '经验卡')
@@ -706,6 +746,8 @@ const panelLessons = React.render(Panel, { t })
 const lesHtml = htmlOf(panelLessons)
 check('面板: 经验屏渲染经验卡（技术 / 来源）',
   lesHtml.includes('base64') && lesHtml.includes('juuege/ctf-agent'))
+check('面板: 经验卡被看板截断时给出数量说明（库内 281 张，仅返回最近 1 张）',
+  lesHtml.includes('看板仅返回最近 1 张') && lesHtml.includes('库内共 281 张'))
 
 // —— 点击题目行 → 详情页链路：客户端 → /ctf-challenge-detail --id 822 → 渲染 ——
 clickTab(React.render(Panel, { t }), ['题目台账', '知识库'])

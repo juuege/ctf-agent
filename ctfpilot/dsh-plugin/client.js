@@ -51,38 +51,43 @@ window.__ModuleLoader__.load({
       'refresh': '刷新',
       'refreshing': '正在刷新…',
       // —— KPI ——
-      'totalChalls': '总挑战',
-      'solved': '已解',
-      'rate': '通过率',
+      'totalChalls': '实战题目',
+      'totalChallsTitle': '名称去重后的真实做题数：同一题反复重刷只计一道；仅学过 writeup、从未实战的题不计',
+      'solved': '已解出',
+      'rate': '解出率',
+      'rateTitle': '已解出 ÷ 实战题目',
       'lessons': '经验卡',
-      'unitChalls': '题',
-      // —— 分类进度 ——
-      'catsTitle': '分类进度',
-      'noCategory': '暂无分类数据',
-      // —— 解题模式 / 失败画像（概览新增）——
-      'attemptsTotal': '累计尝试',
+      'unitChalls': '道',
+      // —— 通道 / 失败画像（引擎观察）——
+      'attemptsTotal': '引擎尝试',
+      'attemptsTotalTitle': '引擎历史的全部尝试次数：含批量重刷、闭卷考核与自改进实验，不是你手动操作的次数',
       'unitAttempts': '次',
-      'modesTitle': '解题模式',
-      'noModes': '暂无模式数据',
+      'modesTitle': '解题通道',
+      'noModes': '暂无通道数据',
       'errorsTitle': '失败画像',
-      'noErrors': '暂无失败记录',
+      'noErrors': '暂无失败记录（全是成功尝试）',
       'errClasses': '共 {n} 类',
-      'colErrClass': '失败类别',
+      'colErrClass': '失败原因',
       'colErrCount': '出现次数',
-      'colErrSuc': '成功数',
-      'errClassTitle': '可行动信号（语义类）：重复工作、挂机、轻率放弃——引擎的失败归因优先看这些',
+      'colErrShare': '占比',
+      'errClassTitle': '悬停看原始类别名；semantic:* 为引擎自判的可行动语义信号',
       // —— 题目台账 ——
       'ledgerTitle': '题目台账',
       'searchPlaceholder': '搜索题目名 / 分类 / flag…',
       'noLedgerMatch': '没有匹配的题目',
       'colCat': '分类',
-      'colMode': '模式',
+      'colMode': '通道',
       'unsolvedMark': '未解',
       'filterAll': '全部分类',
-      'showLearned': '含学习导入',
-      'learnBadge': '学习导入',
-      'learnOnlyTitle': '仅学 writeup 的导入记录，未真实解题',
+      'showLearned': '显示学习题',
+      'learnBadge': '学习题',
+      'learnOnlyTitle': '仅通过 writeup 笔记学习过、从未真实解出的题：不计入 KPI 与分类统计，默认隐藏',
       'noChallenges': '暂无题目',
+      'exportCsv': '导出 CSV',
+      'exportCsvTitle': '把当前筛选结果导出为 Excel 可直接打开的 CSV（UTF-8 带 BOM）',
+      'exportCsvDone': '已导出 {n} 条到下载',
+      'exportCsvUnsupported': '当前环境不支持文件下载，请用对话内 recall 命令检索',
+      'ledgerShownNote': '看板仅返回最近 {shown} 道（库内实战题共 {total} 道；旧题仍在引擎库里，可用 recall 检索）',
       // —— 知识库（合并原概览/台账/探测器/经验卡四屏）——
       'tabKnowledge': '知识库',
       'knowledgeTitle': '知识库',
@@ -94,10 +99,15 @@ window.__ModuleLoader__.load({
       'lessonSearchPh': '搜索经验卡 / 技术 / 分类 / 来源…',
       'lessonsCount': '共 {n} 张',
       'noLessonsMatch': '没有匹配的经验卡',
-      'knowledgeObserveSub': '引擎内部信号：探测器命中、失败画像与解题模式；用于判断题库质量与下一轮重刷方向',
-      'obsDetectorsSub': '快通道与深通道探测器的尝试 / 命中；命中率高说明该技术已可秒解',
-      'obsErrorsSub': '失败归因（semantic:* 为可行动信号）',
-      'obsModesSub': '引擎实际使用的运行模式分布',
+      'knowledgeObserveSub': '引擎内部信号：谁在解题、失败归因、技术命中率——用于判断题库质量与下一轮重刷方向',
+      'obsDetectorsSub': '「尝试/命中」＝该技术在引擎历史上跑过/解出的次数：命中率高 → 这类题现在能秒解；零命中 → 有了探测器但还没吃到过这类题',
+      'obsErrorsSub': '引擎对失败尝试的自动归因（悬停看原始类别名；占比按失败尝试总数计）',
+      'obsModesSub': '每道题最新一次记录实际走的通道（按题数占比，不是按尝试）',
+      'copyDiag': '复制诊断摘要',
+      'copyDiagTitle': '把统计/通道/失败归因汇总成一段文本，便于粘贴给 AI 或维护者排查',
+      'copyDiagDone': '已复制诊断摘要（可直接粘贴）',
+      'copyDiagFail': '复制失败：请手动选中文本',
+      'lessonsShownNote': '看板仅返回最近 {shown} 张（库内共 {total} 张；更全检索用对话内 recall 命令）',
       'tabBadgeRunning': '{n} 个会话运行中',
       'tabBadgeMissing': '{n} 个工具未安装',
       'tabBadgeRedrill': '考核进行中',
@@ -361,36 +371,42 @@ window.__ModuleLoader__.load({
       'panelSub': 'Library, experience and harness in one place; the local engine runs offline with SQLite memory',
       'refresh': 'Refresh',
       'refreshing': 'Refreshing…',
-      'totalChalls': 'Challenges',
+      'totalChalls': 'Practiced',
+      'totalChallsTitle': 'Distinct challenges actually attempted (deduped by name): re-solves count once; writeup-only entries excluded',
       'solved': 'Solved',
       'rate': 'Solve rate',
+      'rateTitle': 'Solved ÷ practiced',
       'lessons': 'Lessons',
       'unitChalls': '',
-      'catsTitle': 'Category Progress',
-      'noCategory': 'No category data yet',
-      // —— 解题模式 / 失败画像（概览新增）——
-      'attemptsTotal': 'Total attempts',
+      // —— Channels / failure profile (engine signals) ——
+      'attemptsTotal': 'Engine attempts',
+      'attemptsTotalTitle': 'All engine attempts in history: batch re-drills, closed-book exams and self-improvement runs included — not your manual actions',
       'unitAttempts': '',
-      'modesTitle': 'Solve modes',
-      'noModes': 'No mode data yet',
-      'errorsTitle': 'Failure profile',
-      'noErrors': 'No failures recorded',
+      'modesTitle': 'Solve Channels',
+      'noModes': 'No channel data yet',
+      'errorsTitle': 'Failure Profile',
+      'noErrors': 'No failures recorded (all attempts succeeded)',
       'errClasses': '{n} classes total',
-      'colErrClass': 'Failure class',
+      'colErrClass': 'Cause',
       'colErrCount': 'Occurrences',
-      'colErrSuc': 'Successes',
-      'errClassTitle': 'Actionable signal (semantic class): repeat work, sleep idling, premature surrender — the engine prioritizes these in failure attribution',
+      'colErrShare': 'Share',
+      'errClassTitle': 'Hover for the raw class name; semantic:* classes are actionable signals the engine itself judges',
       'ledgerTitle': 'Challenge Ledger',
       'searchPlaceholder': 'Search challenge / category / flag…',
       'noLedgerMatch': 'No matching challenges',
       'colCat': 'Category',
-      'colMode': 'Mode',
+      'colMode': 'Channel',
       'unsolvedMark': 'open',
       'filterAll': 'All categories',
-      'showLearned': 'With learn imports',
-      'learnBadge': 'Learn import',
-      'learnOnlyTitle': 'writeup import only, never actually solved',
+      'showLearned': 'Show study-only',
+      'learnBadge': 'Study-only',
+      'learnOnlyTitle': 'Learned from a writeup only, never actually solved: excluded from KPI/category stats, hidden by default',
       'noChallenges': 'No challenges yet',
+      'exportCsv': 'Export CSV',
+      'exportCsvTitle': 'Export the current filtered rows as an Excel-ready CSV (UTF-8 with BOM)',
+      'exportCsvDone': 'Exported {n} rows to downloads',
+      'exportCsvUnsupported': 'File download unavailable here; use the recall command in a conversation instead',
+      'ledgerShownNote': 'Dashboard returns the latest {shown} only ({total} practiced in the library; older rows still live in the engine — use recall)',
       // —— Knowledge (merged overview / ledger / detectors / lessons) ——
       'tabKnowledge': 'Knowledge',
       'knowledgeTitle': 'Knowledge',
@@ -402,10 +418,15 @@ window.__ModuleLoader__.load({
       'lessonSearchPh': 'Search lesson / technique / category / source…',
       'lessonsCount': '{n} cards',
       'noLessonsMatch': 'No matching lessons',
-      'knowledgeObserveSub': 'Engine internals: detector hits, failure profile and run modes — use them to judge library quality and the next re-drill direction',
-      'obsDetectorsSub': 'Fast/deep detector attempts vs hits; a high hit rate means the technique is already one-shot solvable',
-      'obsErrorsSub': 'Failure attribution (semantic:* classes are actionable signals)',
-      'obsModesSub': 'Run-mode distribution actually used by the engine',
+      'knowledgeObserveSub': 'Engine internals: who solved what, failure attribution and technique hit rates — use them to judge library quality and the next re-drill direction',
+      'obsDetectorsSub': 'Attempts/hits = how often the technique ran/solved across engine history: high hit rate → one-shot territory now; zero hits → detector ready but never fed such a challenge',
+      'obsErrorsSub': 'Automatic attribution of failed attempts (hover for the raw class; share is of all failed attempts)',
+      'obsModesSub': 'The channel each challenge last ran through (share by challenges, not attempts)',
+      'copyDiag': 'Copy diagnostics',
+      'copyDiagTitle': 'Summarize stats/channels/failures into one text block for AI or maintainers',
+      'copyDiagDone': 'Diagnostics copied (paste anywhere)',
+      'copyDiagFail': 'Copy failed: select the text manually',
+      'lessonsShownNote': 'Dashboard returns the latest {shown} cards only ({total} in library; use recall for full retrieval)',
       'tabBadgeRunning': '{n} sessions running',
       'tabBadgeMissing': '{n} tools missing',
       'tabBadgeRedrill': 'exam running',
@@ -1412,10 +1433,11 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
     function KpiCard(props) {
       // 数字与单位基线对齐分排：大数字 23px + 单位 11.5px 灰（原先 `${value}${unit}`
-      // 同字号同字重拼在一起，是排版最丑的一处）。
+      // 同字号同字重拼在一起，是排版最丑的一处）。title：指标释义悬停（交付
+      // 整改：数字必须自带「算的是什么」）。
       return h(
         'div',
-        { className: 'ctfp-kpi' },
+        { className: 'ctfp-kpi', title: props.title || undefined },
         h(
           'div',
           { className: 'ctfp-kpi__v' },
@@ -1426,55 +1448,48 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       )
     }
 
-    function CategoryRow(props) {
-      const row = props.row
-      const t = props.t
-      const total = num(row.total, 0)
-      const solved = num(row.solved, 0)
-      const pct = total > 0 ? Math.min(100, (solved / total) * 100) : 0
-      return h(
-        'div',
-        { className: 'ctfp-catrow' },
-        h(
-          'span',
-          { className: 'ctfp-catname', title: row.cat || t('colCat') },
-          row.cat || t('colCat'),
-        ),
-        h('div', { className: 'ctfp-bar' }, h('div', { className: 'ctfp-barfill', style: { width: `${pct}%` } })),
-        h('span', { className: 'ctfp-catcount' }, `${solved}/${total}`),
-      )
-    }
-
     function ModeRow(props) {
       const row = props.row
       const t = props.t
-      const pct = Math.min(100, (num(row.count, 0) / Math.max(1, num(props.total, 0))) * 100)
+      const lang = cheatsheetLang(t)
+      const raw = str(row.mode, '')
+      const info = MODE_INFO[raw]
+      const label = info ? (lang === 'zh' ? info.zh : info.en) : (raw || t('colMode'))
+      const hint = info ? (lang === 'zh' ? info.hint.zh : info.hint.en) : ''
+      const count = num(row.count, 0)
+      const pct = Math.min(100, (count / Math.max(1, num(props.total, 0))) * 100)
       return h(
         'div',
-        { className: 'ctfp-catrow' },
-        h('span', { className: 'ctfp-catname', title: row.mode || t('colMode') }, row.mode || t('colMode')),
+        { className: 'ctfp-catrow', title: `${raw || ''}${hint ? '：' + hint : ''}` },
+        h('span', { className: 'ctfp-catname' }, label),
         h('div', { className: 'ctfp-bar' }, h('div', { className: 'ctfp-barfill', style: { width: `${pct}%` } })),
-        h('span', { className: 'ctfp-catcount' }, String(num(row.count, 0))),
+        h('span', { className: 'ctfp-catcount' }, `${count}（${num(props.sharePct, 0)}%）`),
       )
     }
 
     function ErrorRow(props) {
       const er = props.er
       const t = props.t
+      const lang = cheatsheetLang(t)
+      const raw = str(er.cls, '')
+      const info = ERR_CLASS_INFO[raw]
+      const label = info ? (lang === 'zh' ? info.zh : info.en) : raw
+      const hint = info ? (lang === 'zh' ? info.hint.zh : info.hint.en) : ''
       const count = num(er.count, 0)
-      const ok = num(er.ok, 0)
+      const share = num(props.sharePct, 0)
       // 语义类（semantic:*）是引擎 taxonomy v2 的可行动信号，用琥珀色；
       // 纯过程类（exec:* 等）为浅灰，视觉上区分优先级。
-      const semantic = er.cls.indexOf('semantic:') === 0
+      const semantic = raw.indexOf('semantic:') === 0
+      const merged = raw !== str(er.mergedInto, '') && str(er.mergedInto, '')
       return h(
         'div',
         {
           className: 'ctfp-erow' + (semantic ? ' ctfp-erow--sem' : ''),
-          title: semantic ? t('errClassTitle') : er.cls,
+          title: [raw, hint, merged ? `（已与 ${merged} 合并计数）` : '', t('errClassTitle')].filter(Boolean).join('\n'),
         },
-        h('span', { title: er.cls }, er.cls || '—'),
+        h('span', null, label),
         h('span', null, String(count)),
-        h('span', null, ok ? String(ok) : t('noHitRate')),
+        h('span', null, `${share}%`),
       )
     }
 
@@ -2749,6 +2764,118 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
      *   引擎观察 —— 探测器命中、失败画像、解题模式（原概览的诊断信息）
      * 数据全部来自同一份看板 blob，不额外拉取。
      */
+    /* ============================================================
+     * 引擎观察 · 人话映射表（0.4.5 交付整改）
+     * 引擎原始标识（mode / error_class）对使用者是黑话；这里给出双语
+     * 人话标签 + 一句解释。未收录的名字原样透出（不脑补）。
+     * ============================================================ */
+    const MODE_INFO = {
+      'auto': { zh: '自动路由', en: 'Auto routing', hint: { zh: '引擎自动选快通道或模型通道', en: 'engine picks fast or model channel' } },
+      'fast': { zh: '快通道秒解', en: 'Fast path', hint: { zh: '确定性探测器直接解出（零 LLM 调用）', en: 'deterministic detectors solved it, no LLM' } },
+      'deep': { zh: '深通道', en: 'Deep channel', hint: { zh: '深链路多步推理', en: 'multi-step deep reasoning' } },
+      'model-channel': { zh: '模型通道', en: 'Model channel', hint: { zh: 'LLM 深度参与解题', en: 'LLM-driven solving' } },
+      'manual': { zh: '人工确认', en: 'Manual', hint: { zh: '你在面板/对话里手动记账', en: 'you recorded it manually' } },
+      'learn': { zh: '学习导入', en: 'Study import', hint: { zh: 'learn-writeup 导入的笔记行', en: 'imported by learn-writeup' } },
+    }
+    /** error_class → 人话（原始类名保留在 title 里；semantic:* 为引擎自判的可行动信号）。 */
+    const ERR_CLASS_INFO = {
+      'semantic:no-progress': { zh: '空转推进', en: 'Spinning wheels', hint: { zh: '改了参数但实质没前进，疑似死循环', en: 'kept moving without real progress' } },
+      'semantic:raw-echo': { zh: '答案原样回显', en: 'Raw echo', hint: { zh: '报出的 flag 疑似题面原文复制，不算真解', en: 'flag looks copied from the source' } },
+      'raw-echo': { zh: '答案原样回显', en: 'Raw echo', hint: { zh: '同 semantic:raw-echo（旧版归档类别）', en: 'legacy alias of semantic:raw-echo' } },
+      'semantic:no-new-files': { zh: '未产出新文件', en: 'No new files', hint: { zh: '跑了一轮但工作区没有任何新产物', en: 'a pass produced nothing new' } },
+      'semantic:repeat-strategy': { zh: '重复同策略', en: 'Repeats strategy', hint: { zh: '同一招反复重试没换路', en: 'same trick retried, never switched' } },
+      'semantic:dead-end': { zh: '策略死胡同', en: 'Dead end', hint: { zh: '这条路被引擎判定走不通', en: 'branch judged unreachable' } },
+      'semantic:replay-duplicate': { zh: '重放重复战绩', en: 'Replay duplicate', hint: { zh: '把记过的战绩又记一遍，已被幂等抑制', en: 'already-credited credit replayed' } },
+      'exec:nonzero-exit': { zh: '命令非零退出', en: 'Non-zero exit', hint: { zh: '执行的命令报错退出（工具/参数问题）', en: 'a command exited non-zero' } },
+      'exec:empty-output': { zh: '命令无输出', en: 'Empty output', hint: { zh: '命令跑完没有任何输出可分析', en: 'command produced no output' } },
+      'nonzero-exit': { zh: '命令非零退出', en: 'Non-zero exit', hint: { zh: '同 exec:nonzero-exit（旧版归档类别）', en: 'legacy alias' } },
+      'timeout': { zh: '超时', en: 'Timeout', hint: { zh: '单步/整体超时上限触发', en: 'a time limit was hit' } },
+    }
+    /** 失败画像归并：'raw-echo' 与 'semantic:raw-echo' 这类新旧同义类合并计数（仅展示层）。 */
+    function mergeErrorRows(errors) {
+      const raw = Array.isArray(errors) ? errors.filter((e) => e && typeof e === 'object') : []
+      const byClass = new Map()
+      for (const e of raw) {
+        const cls = str(e.cls, e.class || '')
+        if (!cls) continue
+        const cur = byClass.get(cls) || { cls, count: 0, ok: 0 }
+        cur.count += num(e.count, 0)
+        cur.ok += num(e.ok, 0)
+        byClass.set(cls, cur)
+      }
+      const out = []
+      for (const row of byClass.values()) {
+        // 旧别名（无前缀）向新语义类归并：存在 'semantic:<name>' 时并进去。
+        if (!/^semantic:/.test(row.cls) && byClass.has('semantic:' + row.cls)) {
+          const target = byClass.get('semantic:' + row.cls)
+          target.count += row.count
+          target.ok += row.ok
+        } else out.push(row)
+      }
+      out.sort((a, b) => b.count - a.count)
+      return out
+    }
+    /** 诊断摘要（复制运维用）：统计/通道/失败归因/探测器 top 各一段，双语标签按当前语言。 */
+    function buildDiagSummary(blob, t) {
+      if (!blob) return ''
+      const lang = cheatsheetLang(t)
+      const pick = (info) => (info ? (lang === 'zh' ? info.zh : info.en) : '')
+      const s = blob.stats || {}
+      const lines = []
+      lines.push('[CTFPilot 引擎摘要]')
+      lines.push(`实战题目 ${s.total ?? 0} · 已解出 ${s.solved ?? 0} · 解出率 ${fmtPercent(s.rate)} · 引擎尝试 ${s.attempts ?? 0} · 经验卡 ${s.lessons ?? 0}`)
+      if (Array.isArray(blob.modes) && blob.modes.length) {
+        const modeTotal = blob.modes.reduce((n, m) => n + num(m.count, 0), 0)
+        lines.push('解题通道: ' + blob.modes.map((m) => {
+          const label = pick(MODE_INFO[str(m.mode, '')]) || str(m.mode, '')
+          const pct = modeTotal > 0 ? Math.round((num(m.count, 0) / modeTotal) * 100) : 0
+          return `${label} ${num(m.count, 0)}（${pct}%）`
+        }).join(' · '))
+      }
+      const errs = mergeErrorRows(blob.errors)
+      if (errs.length) {
+        const errTotal = errs.reduce((n, e) => n + e.count, 0)
+        lines.push('失败画像: ' + errs.slice(0, 5).map((e) => {
+          const label = pick(ERR_CLASS_INFO[e.cls]) || e.cls
+          const pct = errTotal > 0 ? Math.round((e.count / errTotal) * 100) : 0
+          return `${label} ${e.count}（${pct}%，${e.cls}）`
+        }).join(' · '))
+      }
+      if (Array.isArray(blob.detectors) && blob.detectors.length) {
+        const top = [...blob.detectors].sort((a, b) => num(b.hits, 0) - num(a.hits, 0)).slice(0, 5)
+        lines.push('高频探测器: ' + top.map((d) => `${str(d.detector, '')} ${num(d.hits, 0)}/${num(d.attempts, 0)}`).join(' · '))
+      }
+      return lines.join('\n')
+    }
+    /** 台账导出 CSV（纯客户端，Excel 友好：UTF-8 BOM + RFC4180 引号转义）。 */
+    function exportChallsCsv(rows) {
+      try {
+        if (typeof document === 'undefined' || typeof Blob === 'undefined' ||
+            typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return 'unsupported'
+        const esc = (v) => {
+          const s = String(v == null ? '' : v)
+          return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
+        }
+        const head = ['名称', '分类', '通道', '已解出', 'flag', '最近时间', '学习题']
+        const lines = [head.join(',')]
+        for (const c of rows || []) {
+          lines.push([c.name, c.cat, c.mode, c.solved ? '是' : '否', c.flag, c.time, c.kind === 'learn' ? '是' : '否'].map(esc).join(','))
+        }
+        const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = 'ctfpilot-ledger-' + new Date().toISOString().slice(0, 10) + '.csv'
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        setTimeout(() => { try { URL.revokeObjectURL(url) } catch (_e) { /* 已释放 */ } }, 5000)
+        return 'ok'
+      } catch (_e) {
+        return 'unsupported'
+      }
+    }
+
     function KnowledgePanel(props) {
       const t = props.t
       const blob = props.blob
@@ -2803,15 +2930,19 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         () =>
           blob
             ? [
-                { label: t('totalChalls'), value: blob.stats.total, unit: t('unitChalls') },
+                { label: t('totalChalls'), value: blob.stats.total, unit: t('unitChalls'), title: t('totalChallsTitle') },
                 { label: t('solved'), value: blob.stats.solved, unit: t('unitChalls') },
-                { label: t('rate'), value: fmtPercent(blob.stats.rate), unit: '' },
-                { label: t('attemptsTotal'), value: blob.stats.attempts, unit: t('unitAttempts') },
+                { label: t('rate'), value: fmtPercent(blob.stats.rate), unit: '', title: t('rateTitle') },
+                { label: t('attemptsTotal'), value: blob.stats.attempts, unit: t('unitAttempts'), title: t('attemptsTotalTitle') },
                 { label: t('lessons'), value: blob.stats.lessons, unit: t('unitChalls') },
               ]
             : [],
         [blob, t],
       )
+      // 导出/诊断的局部反馈（组件内短生命周期，不跨挂载）。
+      const [csvMsg, setCsvMsg] = useState('')
+      const [diagText, setDiagText] = useState('')
+      const [diagCopied, setDiagCopied] = useState(false)
 
       const segBtn = (key, label, count) =>
         h('button', {
@@ -2823,25 +2954,34 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           onClick: () => { setSub(key) },
         }, label, count !== null && count !== undefined ? h('span', { className: 'ctfp-seg-count' }, String(count)) : null)
 
-      const catCount = Array.isArray(blob.bycat) ? blob.bycat.length : 0
       const lessonCount = Array.isArray(blob.lessons) ? blob.lessons.length : 0
       const detCount = Array.isArray(blob.detectors) ? blob.detectors.length : 0
+      const learnCount = useMemo(() => (Array.isArray(blob.challs) ? blob.challs.filter((c) => c.kind === 'learn').length : 0), [blob])
+      // 分类 solved/total 对照表（下拉选项内嵌「misc（1/129）」——分类进度区
+      // 已删，信息不丢、零纵向空间）。
+      const catStats = useMemo(() => {
+        const m = new Map()
+        for (const r of Array.isArray(blob.bycat) ? blob.bycat : []) {
+          if (r && typeof r === 'object' && r.cat) m.set(str(r.cat, ''), `${num(r.solved, 0)}/${num(r.total, 0)}`)
+        }
+        return m
+      }, [blob])
+      // 失败画像（归并后）与占比（交付整改：第三列由「成功数」改为占比）。
+      const errRows = useMemo(() => {
+        const merged = mergeErrorRows(blob.errors)
+        const total = merged.reduce((n, e) => n + e.count, 0)
+        return { rows: merged, total }
+      }, [blob])
+      // 通道占比（按题数而非引擎总记录数——用户问的是"谁在解题"）。
+      const modeRows = useMemo(() => {
+        const arr = Array.isArray(blob.modes) ? blob.modes.filter((m) => m && typeof m === 'object') : []
+        const total = arr.reduce((n, m) => n + num(m.count, 0), 0)
+        for (const m of arr) m._sharePct = total > 0 ? Math.round((num(m.count, 0) / total) * 100) : 0
+        return { arr, total }
+      }, [blob])
 
       return h(React.Fragment, null,
-        h('div', { className: 'ctfp-kpis' }, kpis.map((k, i) => h(KpiCard, { key: `kpi-${i}`, label: k.label, value: k.value, unit: k.unit }))),
-
-        h(
-          'section',
-          { className: 'ctfp-section' },
-          h('h2', null, t('catsTitle'), h('span', { className: 'ctfp-catcount' }, `${catCount}`)),
-          blob.bycat.length === 0
-            ? h('div', { className: 'ctfp-empty' }, t('noCategory'))
-            : h(
-                'div',
-                { className: 'ctfp-cats' },
-                blob.bycat.map((row) => h(CategoryRow, { key: `cat-${row.cat || '?'}`, row, t })),
-              ),
-        ),
+        h('div', { className: 'ctfp-kpis' }, kpis.map((k, i) => h(KpiCard, { key: `kpi-${i}`, label: k.label, value: k.value, unit: k.unit, title: k.title }))),
 
         h(
           'div',
@@ -2853,11 +2993,16 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           ],
         ),
 
-        // —— 题目：分类下拉预选 + 搜索；点击行进入详情页 ——
+        // —— 题目：分类下拉（内嵌 solved/total）+ 搜索 + 导出；点击行进入详情页 ——
         sub === 'challs' && h(
           'section',
           { className: 'ctfp-section' },
           h('h2', null, t('knowledgeTabChalls'), h('span', { className: 'ctfp-catcount' }, t('ledgerCount', { n: filtered.length }))),
+          // 分类进度区已删（交付整改）：分类/解出信息内嵌到下拉选项「misc（11/129）」。
+          blob.stats.total > (Array.isArray(blob.challs) ? blob.challs.length : 0)
+            ? h('p', { className: 'ctfp-sub', style: { margin: '0 0 8px', whiteSpace: 'normal' } },
+                t('ledgerShownNote', { shown: Array.isArray(blob.challs) ? blob.challs.length : 0, total: blob.stats.total }))
+            : null,
           h('div', { className: 'ctfp-filterbar' },
             h('select', {
               className: 'ctfp-filter-sel',
@@ -2868,17 +3013,27 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               h('option', { value: '' }, t('filterAll')),
               ...[...new Set(blob.challs.map((c) => c.cat).filter(Boolean))]
                 .sort()
-                .map((cat) => h('option', { key: `opt-${cat}`, value: cat }, cat)),
+                .map((cat) => h('option', { key: `opt-${cat}`, value: cat },
+                  catStats.has(cat) ? `${cat}（${catStats.get(cat)}）` : cat)),
             ]),
             blob.challs.some((c) => c.kind === 'learn')
-              ? h('label', { className: 'ctfp-learn-toggle' },
+              ? h('label', { className: 'ctfp-learn-toggle', title: t('learnOnlyTitle') },
                   h('input', {
                     type: 'checkbox',
                     checked: showLearned,
                     onChange: (e) => { setShowLearned(e.target.checked) },
                   }),
-                  t('showLearned'))
+                  `${t('showLearned')}（${learnCount}）`)
               : null,
+            h('button', {
+              className: 'ctfp-btn', type: 'button',
+              title: t('exportCsvTitle'),
+              onClick: () => {
+                const r = exportChallsCsv(filtered)
+                setCsvMsg(r === 'ok' ? t('exportCsvDone', { n: filtered.length }) : t('exportCsvUnsupported'))
+              },
+            }, t('exportCsv')),
+            csvMsg ? h('span', { className: 'ctfp-catcount', role: 'status' }, csvMsg) : null,
           ),
           h('input', {
             className: 'ctfp-search',
@@ -2910,6 +3065,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           { className: 'ctfp-section' },
           h('h2', null, t('knowledgeTabLessons'), h('span', { className: 'ctfp-catcount' }, t('lessonsCount', { n: lessonFiltered.length }))),
           h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('knowledgeLessonsSub')),
+          num(blob.stats.lessons, 0) > lessonCount
+            ? h('p', { className: 'ctfp-sub', style: { margin: '-2px 0 8px', whiteSpace: 'normal' } },
+                t('lessonsShownNote', { shown: lessonCount, total: num(blob.stats.lessons, 0) }))
+            : null,
           h('input', {
             className: 'ctfp-search',
             type: 'search',
@@ -2929,14 +3088,34 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               ),
         ),
 
-        // —— 引擎观察：探测器命中 + 失败画像 + 解题模式（诊断信息集中一处）——
+        // —— 引擎观察：探测器命中 + 失败画像（人话归因）+ 解题通道（诊断信息集中一处）——
         sub === 'observe' && h(React.Fragment, null,
           h('p', { className: 'ctfp-note ctfp-note--hint' }, t('knowledgeObserveSub')),
+          // 诊断摘要（交付整改补齐的运维出口）：一键复制/展示可读文本，粘贴给
+          // AI 运维即可展开排查——数字不该只活在表格里。
+          h('div', { className: 'ctfp-toolbar', style: { marginTop: '0' } },
+            h('button', {
+              className: 'ctfp-btn', type: 'button',
+              title: t('copyDiagTitle'),
+              onClick: async () => {
+                const summary = buildDiagSummary(blob, t)
+                setDiagText(summary)
+                setDiagCopied(false)
+                try {
+                  if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    await navigator.clipboard.writeText(summary)
+                    setDiagCopied(true)
+                  }
+                } catch (_e) { /* 剪贴板不可用：下方 pre 仍可手动复制 */ }
+              },
+            }, t('copyDiag')),
+            diagText ? h('span', { className: 'ctfp-catcount' }, diagCopied ? t('copyDiagDone') : t('copyDiagFail')) : null),
+          diagText ? h('pre', { className: 'ctfp-pre' }, diagText) : null,
           h(
             'section',
             { className: 'ctfp-section' },
             h('h2', null, t('detectorsTitle'), h('span', { className: 'ctfp-catcount' }, `${detCount}`)),
-            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('obsDetectorsSub')),
+            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px', whiteSpace: 'normal' } }, t('obsDetectorsSub')),
             blob.detectors.length === 0
               ? h('div', { className: 'ctfp-empty' }, t('noDetectors'))
               : h(
@@ -2959,9 +3138,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             { className: 'ctfp-section' },
             h('h2', null,
               t('errorsTitle'),
-              h('span', { className: 'ctfp-catcount' }, t('errClasses', { n: blob.errors.length }))),
-            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('obsErrorsSub')),
-            blob.errors.length === 0
+              h('span', { className: 'ctfp-catcount' }, t('errClasses', { n: errRows.rows.length }))),
+            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px', whiteSpace: 'normal' } }, t('obsErrorsSub')),
+            errRows.rows.length === 0
               ? h('div', { className: 'ctfp-empty' }, t('noErrors'))
               : h(
                   'div',
@@ -2971,27 +3150,33 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                     { className: 'ctfp-detrow ctfp-dethead' },
                     h('span', null, t('colErrClass')),
                     h('span', null, t('colErrCount')),
-                    h('span', null, t('colErrSuc')),
+                    h('span', null, t('colErrShare')),
                   ),
-                  blob.errors.slice(0, 12).map((er) => h(ErrorRow, { key: `err-${er.cls}`, er, t })),
+                  errRows.rows.slice(0, 12).map((er) => h(ErrorRow, {
+                    key: `err-${er.cls}`,
+                    er: { ...er, mergedInto: String(er.cls).indexOf('semantic:') === 0 ? '' : ('semantic:' + String(er.cls)) },
+                    t,
+                    sharePct: errRows.total > 0 ? Math.round((er.count / errRows.total) * 100) : 0,
+                  })),
                 ),
           ),
           h(
             'section',
             { className: 'ctfp-section' },
             h('h2', null, t('modesTitle')),
-            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('obsModesSub')),
-            blob.modes.length === 0
+            h('p', { className: 'ctfp-sub', style: { marginBottom: '8px', whiteSpace: 'normal' } }, t('obsModesSub')),
+            modeRows.arr.length === 0
               ? h('div', { className: 'ctfp-empty' }, t('noModes'))
               : h(
                   'div',
                   { className: 'ctfp-cats' },
-                  blob.modes.slice(0, 6).map((row) =>
+                  modeRows.arr.slice(0, 6).map((row) =>
                     h(ModeRow, {
                       key: `mode-${row.mode || '?'}`,
                       row,
                       t,
-                      total: blob.stats.total,
+                      total: modeRows.total,
+                      sharePct: row._sharePct,
                     }),
                   ),
                 ),
