@@ -1,0 +1,21 @@
+{
+  "name": "2025-LongjianCup-Finals__数据安全2",
+  "category": "data-leak-dlp",
+  "technique": "EPB (tsh<<32)|tsl 首包时间排序",
+  "when_to_use": "37MB pcapng 单附件、SMTP 10000 封 125–231 字节模板邮件、4 种 Subject（System Notification/New Account Details/Login Information/Your Access Credentials）、批量提取标识与凭证、7890 代理噪音、ECAgent 心跳",
+  "commands": [],
+  "signals": "37MB pcapng 单附件、SMTP 10000 封 125–231 字节模板邮件、4 种 Subject（System Notification/New Account Details/Login Information/Your Access Credentials）、批量提取标识与凭证、7890 代理噪音、ECAgent 心跳",
+  "effective": "",
+  "failure_paths": "海量噪音诱导找\"离群单封\"；同 Subject 不同正文格式变体需分别适配",
+  "limits": "合成赛题数据；标准库解析骨架可复用",
+  "untested": "",
+  "tags": {
+    "识别信号": "37MB pcapng 单附件、SMTP 10000 封 125–231 字节模板邮件、4 种 Subject（System Notification/New Account Details/Login Information/Your Access Credentials）、批量提取标识与凭证、7890 代理噪音、ECAgent 心跳",
+    "陷阱类型": "噪音流量诱导关注离群个体、模板变体遗漏、时间序取错列",
+    "可迁移模式": "批量统计/提取类流量题先读赛事 README 拿拼接与哈希规则再写提取器；邮件流按 DATA 边界切分后以首包时间稳定排序",
+    "变体预测": "凭证藏在编码体（b64/hex）或换 POP3/IMAP 通道、要求去重排序"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796130540.2297933
+}

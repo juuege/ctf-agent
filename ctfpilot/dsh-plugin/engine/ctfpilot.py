@@ -740,6 +740,10 @@ def do_learn_writeup(args, cfg):
 
     log("[learn] category=%s%s" % (parsed["category"],
          " (domain=%s)" % parsed["domain"] if parsed.get("domain") else ""))
+    if parsed.get("category_inferred"):
+        log("[learn][hint] category was INFERRED (writeup 未声明 '- 题型:') -- "
+            "audit 会标 inferred；预检/改标签可用 `taxonomy suggest` 与 "
+            "`taxonomy reclassify`")
     log("[learn] techniques: %s" % (", ".join(t for _c, t in parsed["techniques"]) or "(none)"))
     log("[learn] checkpoints stored: %d" % len(steps[:15]))
     log("[learn] tags: %s" % (", ".join("%s=%s" % kv for kv in tags.items()) or "(none)"))
@@ -1005,7 +1009,160 @@ def do_taxonomy(args, cfg):
         log("[taxonomy] audit: OK (patterns compile, no category conflicts, "
             "ledger categories all registered) lesson-orphans=0 chall-orphans=0")
         return 0
-    log("[error] unknown taxonomy action %r (list|audit)" % act)
+    if act == "suggest":
+        # 分类建议器（evolve-20261201-02）：做新题/读新题解前先问“这题归哪类”。
+        # 对文本跑全部路由 patterns 投票 + 各题型 signals 词面匹配，输出
+        # top 建议与置信度分级；零命中时提示按 KNOWLEDGE-OPS 六步法新增子类。
+        import re as _re2
+        text = getattr(args, "text", "") or ""
+        if not text and getattr(args, "file", ""):
+            with open(args.file, encoding="utf-8", errors="replace") as f:
+                text = f.read()
+        if not text.strip():
+            log("[taxonomy][suggest] no text: use --text '<题面或描述>' or --file <path>")
+            return 2
+        if td["fallback"]:
+            log("[taxonomy][suggest] FALLBACK MODE: %s" % (td["error"] or "taxonomy.json missing"))
+            return 2
+        votes, matched = {}, []
+        for _pat, _cat, _name in td["tech_patterns"]:
+            m = _re2.search(_pat, text, _re2.IGNORECASE)
+            if m:
+                votes[_cat] = votes.get(_cat, 0) + 1
+                matched.append((_cat, _name, m.group(0)[:40]))
+        sig_hits = {}
+        for _dom_id, _dom in td["tax"]["domains"].items():
+            for _cid, _c in (_dom.get("categories") or {}).items():
+                _sc = 0
+                for _s in (_c.get("signals") or []):
+                    if _s and (_s in text or str(_s).lower() in text.lower()):
+                        _sc += 1
+                if _sc:
+                    sig_hits[(_dom_id, _cid)] = _sc
+        scores = {}
+        for _cat, _v in votes.items():
+            scores[_cat] = scores.get(_cat, 0) + _v * 2
+        for (_dom_id, _cid), _sc in sig_hits.items():
+            scores[_cid] = scores.get(_cid, 0) + _sc
+        _dom_of = td["domain_of"]
+        log("[taxonomy][suggest] text=%d chars, pattern hits=%d, signal hits=%d"
+            % (len(text), sum(votes.values()), sum(sig_hits.values())))
+        if not scores:
+            log("[taxonomy][suggest] no pattern/signal hit -- 现有题型都不匹配。")
+            log("[taxonomy][suggest] 若确属新知识域（如 AI 安全），按 "
+                "docs/KNOWLEDGE-OPS.md 第 6 节六步法在 taxonomy.json 登记后再落库；")
+            log("[taxonomy][suggest] 否则人工定类，并在 writeup 里显式写 "
+                "'- 题型:' 声明（未声明的落库会标 category_inferred，audit 可见）。")
+            return 1
+        ranked = sorted(scores.items(), key=lambda kv: -kv[1])[:3]
+        top_cat, top_score = ranked[0]
+        second = ranked[1][1] if len(ranked) > 1 else 0
+        conf = "strong" if (top_score >= 2 and top_score >= second * 2) else "weak"
+        for _cid, _sc in ranked:
+            log("[taxonomy][suggest]   candidate %-24s domain=%-10s score=%d"
+                % (_cid, _dom_of.get(_cid, "?"), _sc))
+        log("[taxonomy][suggest] suggestion: %s/%s (confidence=%s)"
+            % (_dom_of.get(top_cat, "?"), top_cat, conf))
+        for _cat, _name, _frag in matched[:6]:
+            log("[taxonomy][suggest]   evidence: [%s] %s <- %r"
+                % (_cat, _name, _frag))
+        if conf != "strong":
+            log("[taxonomy][suggest] weak/ambiguous -- 建议人工复核；落库时在 "
+                "writeup 显式写 '- 题型:' 以免误路由")
+        return 0
+    if act == "reclassify":
+        # 标签迁移器（evolve-20261201-02）：发现错归类题后的“优化标签”落地
+        # 工具。把题名匹配的全部账本行（challenges 做题行 + writeup 学习行）
+        # 及其 lessons 卡 category 迁到新题型；新题型必须在 taxonomy 注册
+        # （否则列出全部可选并拒绝）；--dry-run 先看迁移清单不写库。迁移后
+        # recall 立即生效（recall 直接读账本）；learned/*.json 同名卡同步更新。
+        name_q = (getattr(args, "name", "") or "").strip()
+        new_raw = (getattr(args, "category", "") or "").strip()
+        if not name_q or not new_raw:
+            log("[taxonomy][reclassify] usage: taxonomy reclassify "
+                "--name <题名> --category <新题型> [--dry-run]")
+            return 2
+        new_cat = _WL.resolve_stated_category(new_raw)
+        if not new_cat:
+            log("[taxonomy][reclassify] unknown category %r -- 注册的题型有：" % new_raw)
+            for _cid in sorted(set(td["cat_map"].values())):
+                log("    %-26s (domain=%s)" % (_cid, td["domain_of"].get(_cid, "?")))
+            return 2
+        db_path = os.environ.get("CTFPILOT_DB") or \
+            path_under_project(cfg["memory"]["db_path"])
+        con = _sq.connect(db_path)
+        rows = con.execute(
+            "SELECT id, name, category FROM challenges WHERE name = ? OR name LIKE ?",
+            (name_q, "%" + name_q + "%")).fetchall()
+        if not rows:
+            log("[taxonomy][reclassify] no challenge rows match %r" % name_q)
+            con.close()
+            return 1
+        dry = bool(getattr(args, "dry_run", False))
+        log("[taxonomy][reclassify] target: %s (domain=%s)%s"
+            % (new_cat, td["domain_of"].get(new_cat, "?"),
+               " -- DRY RUN" if dry else ""))
+        n_rows = n_lessons = n_merged = 0
+        for cid, cname, old_cat in rows:
+            lessons = con.execute(
+                "SELECT id, technique, category FROM lessons WHERE challenge_id=?",
+                (cid,)).fetchall()
+            if old_cat == new_cat and all(l[2] == new_cat for l in lessons):
+                continue  # 行与卡都已在新类，无需迁移
+            log("[taxonomy][reclassify] challenge id=%d '%s': %s -> %s (%d lessons)"
+                % (cid, cname, old_cat, new_cat, len(lessons)))
+            n_rows += 1
+            if dry:
+                continue
+            con.execute("UPDATE challenges SET category=? WHERE id=?", (new_cat, cid))
+            for lid, tech, lcat in lessons:
+                if lcat == new_cat:
+                    continue
+                dup = con.execute(
+                    "SELECT id FROM lessons WHERE category=? AND technique=? AND id<>?",
+                    (new_cat, tech, lid)).fetchone()
+                if dup:
+                    con.execute("DELETE FROM lessons WHERE id=?", (lid,))
+                    log("[taxonomy][reclassify]   lesson id=%d merged into existing "
+                        "%s/%s (同技术链已有卡，旧行并入)" % (lid, new_cat, (tech or "")[:40]))
+                    n_merged += 1
+                else:
+                    con.execute("UPDATE lessons SET category=? WHERE id=?", (new_cat, lid))
+                    n_lessons += 1
+        if dry:
+            con.close()
+            log("[taxonomy][reclassify] dry-run: %d challenge rows would move "
+                "(no write)" % n_rows)
+            return 0
+        con.commit()
+        con.close()
+        # learned/*.json 同名卡同步（存在才改；题目名去掉 writeup: 前缀后做文件名）
+        learned_dir = path_under_project(os.path.join("skills", "learned"))
+        n_json = 0
+        for cid, cname, _old in rows:
+            base = cname[len("writeup:"):] if cname.startswith("writeup:") else ""
+            if not base:
+                continue
+            safe = _WL._safe_filename(base)
+            for fn in os.listdir(learned_dir):
+                if fn.startswith(safe) and fn.endswith(".json"):
+                    fp = os.path.join(learned_dir, fn)
+                    try:
+                        with open(fp, encoding="utf-8") as f:
+                            card = json.load(f)
+                        if card.get("category") != new_cat:
+                            card["category"] = new_cat
+                            with open(fp, "w", encoding="utf-8") as f:
+                                json.dump(card, f, ensure_ascii=False, indent=2)
+                            n_json += 1
+                    except (OSError, ValueError):
+                        pass
+        log("[taxonomy][reclassify] moved %d challenge rows, %d lessons updated, "
+            "%d merged, %d learned-json synced" % (n_rows, n_lessons, n_merged, n_json))
+        log("[taxonomy][reclassify] recall 立即生效；验尸命令：recall --category "
+            "%s --query <相关词>；门禁：taxonomy audit" % new_cat)
+        return 0
+    log("[error] unknown taxonomy action %r (list|audit|suggest|reclassify)" % act)
     return 2
 
 
@@ -8859,10 +9016,25 @@ def main():
 
     p = sub.add_parser("taxonomy")
     p.add_argument("action", nargs="?", default="list",
-                   choices=["list", "audit"],
+                   choices=["list", "audit", "suggest", "reclassify"],
                    help="list: full domain→category tree; "
                         "audit: health check (patterns compile, no orphan "
-                        "categories in the ledger)")
+                        "categories in the ledger); "
+                        "suggest: classify a new challenge/writeup text "
+                        "(pattern vote + signal match, hints new-category "
+                        "via KNOWLEDGE-OPS §6 when nothing hits); "
+                        "reclassify: move ledger rows + lessons of a "
+                        "challenge name to a registered category")
+    p.add_argument("--text", default="",
+                   help="suggest: 题面/新题解描述文本")
+    p.add_argument("--file", default="",
+                   help="suggest: 从文件读文本（优先于 --text）")
+    p.add_argument("--name", default="",
+                   help="reclassify: 题名（精确或包含匹配，含 writeup: 学习行与做题行）")
+    p.add_argument("--category", default="",
+                   help="reclassify: 目标题型（id/中文别名/domain/category 复合均可，须已注册）")
+    p.add_argument("--dry-run", action="store_true",
+                   help="reclassify: 只列迁移清单不写库")
 
     p = sub.add_parser("rebuild-knowledge")
     p.add_argument("dir", help="writeups directory (repo ctfpilot/writeups)")

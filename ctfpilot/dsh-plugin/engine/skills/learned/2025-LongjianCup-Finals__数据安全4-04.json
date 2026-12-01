@@ -1,0 +1,21 @@
+{
+  "name": "2025-LongjianCup-Finals__数据安全4",
+  "category": "sensitive-discovery",
+  "technique": "各自拼接 md5",
+  "when_to_use": "677KB 乱序文本、2854 行、mixed_sensitive_data、PhoneNo/IMEI/IPv4/email 四类混杂、随机小写词混淆、数字串长度分布侦察、11 位 1 开头、15 位纯数字、整百计数反向印证、拼接 md5 链",
+  "commands": [],
+  "signals": "677KB 乱序文本、2854 行、mixed_sensitive_data、PhoneNo/IMEI/IPv4/email 四类混杂、随机小写词混淆、数字串长度分布侦察、11 位 1 开头、15 位纯数字、整百计数反向印证、拼接 md5 链",
+  "effective": "",
+  "failure_paths": "引擎首轮 61.7s/2858 次尝试走内容规则弯路——靠长度分布与首位统计识别比逐条内容校验快两个量级",
+  "limits": "合成赛题数据；标准库单遍扫描即可",
+  "untested": "",
+  "tags": {
+    "识别信号": "677KB 乱序文本、2854 行、mixed_sensitive_data、PhoneNo/IMEI/IPv4/email 四类混杂、随机小写词混淆、数字串长度分布侦察、11 位 1 开头、15 位纯数字、整百计数反向印证、拼接 md5 链",
+    "陷阱类型": "无 18 位身份证（不要硬套身份证规则）、边界正则 A/B 对比（(?<![\\d.]) vs (?<![\\w.])）验证无粘连歧义、漏断言残留数字",
+    "可迁移模式": "敏感数据批量识别先做长度/首位分布统计定型每类的\"数字指纹\"，再上正则分流；题目给示例必先跑通哈希链再上真实数据；整百计数反向印证分类规则无溢出",
+    "变体预测": "增删类别（银行卡/身份证）、要求去重、跨行提取"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796130541.4286923
+}

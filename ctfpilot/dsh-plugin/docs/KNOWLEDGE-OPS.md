@@ -13,6 +13,8 @@
 |---|---|---|
 | 看体系全貌 | `ctfpilot.py taxonomy list` / `/ctf-taxonomy` | 领域→题型→别名→路由正则计数 |
 | 体系健康自检 | `ctfpilot.py taxonomy audit` / `/ctf-taxonomy audit` | 正则可编译、无 id 冲突、账本无孤儿 category；doctor 也集成本项 |
+| 新题该归哪类 | `ctfpilot.py taxonomy suggest --text "<题面>"`（或 `--file <path>`）/ `/ctf-taxonomy suggest <题面>` | 全部路由正则投票 + 各题型 signals 词面匹配 → top 建议与置信度；零命中提示按 §6 六步法新增子类 |
+| 错标签修复 | `ctfpilot.py taxonomy reclassify --name <题名> --category <新题型> [--dry-run]` | 把题名匹配的全部账本行（做题行+writeup 学习行）及其 lessons 卡迁到新题型；目标类须已注册；同技术链撞卡自动合并；recall 立即生效 |
 | 学习一篇 writeup | `ctfpilot.py learn-writeup <file>` | 落库+建卡+自动触发知识库重建；同 md5 重复学习自动跳过 |
 | 领域级召回 | `ctfpilot.py recall --domain data-sec [--query 关键词]` | 聚合该领域全部题型经验卡，信号分排序 |
 | 题型级召回 | `ctfpilot.py recall --category <id>` | 支持题型 id、中文别名、`domain/category` 复合形式 |
@@ -83,8 +85,16 @@ learn-writeup 解析以下字段（A/B 格式皆可，B 格式逐行 `- 字段: 
 
 ## 5. AI 常态化任务 B：知识库质量治理
 
+错标签发现与修复的完整闭环（做新题/读新题解的三个时机都用得上）：
+
+1. **落库前（发现）**：拿不准归哪类时先跑 `taxonomy suggest --text "<题面或题解摘要>"` —— 引擎对文本跑全部路由正则投票 + signals 词面匹配，给出 top 建议与 confidence（strong/weak）。weak/平分时人工定夺；零命中说明现有题型都不匹配，若确属新知识域按 §6 六步法登记后再落库。
+2. **落库中（声明）**：writeup 显式写 `- 题型:`（id/中文别名/`domain/category` 复合均可）。未声明的会走 patterns 推断并标 `category_inferred`（learn 输出会提示）。`
+3. **落库后（修复）**：发现历史题归错类（如数据安全题被路由到 forensics/misc），用 `taxonomy reclassify --name <题名> --category <新类> --dry-run` 预览 → 去掉 --dry-run 执行迁移（challenges 做题行 + writeup 学习行 + lessons 卡 + learned json 同步；同技术链已有卡则旧行并入）。若源 writeup md 已丢失（0.4.6 前机制），可从 lessons 卡素材重建 md 后 learn，再用 reclassify 清理旧行。首个实战案例：2025 龙健杯数据安全 1/2/4 三题从 forensics/misc 迁至 api-datasec/data-leak-dlp/sensitive-discovery（2026-12-01）。
+
+其余治理项：
+
 - **毒卡排查**：面板经验卡详情看「被召回 N 次 · 计功 M 次」，M/N 长期为 0 的卡考虑下线或重写；`hit_count=0` 的卡检查 signals 是否路由词面写偏。
-- **category_inferred=True 的卡**人工改 `题型:` 后重学（audit 输出里盯这类）。
+- **category_inferred=True 的卡**：跑 `taxonomy suggest` 拿引擎建议后 reclassify，或在 writeup 补 `- 题型:` 重学。
 - **新卡信号词面自查**：retrieval 的 signal 打分是「题面 token × 卡 signals/snippet 词面重合」——写卡时 `识别信号:` 用**词面信号串**（`逗号数字数组 + 超界回绕 + 凯撒变体题面话术`），不要写成完整场景长句（长句里大量虚词挤占比）。扩容一批卡后 evaluable 集合翻倍属正常漂移：跑 `eval-retrieval` 确认没有算法级回归后 `--save-baseline` 重对齐（evaluable 数变了旧基线不可比，属集合变化非回归）。
 - **回归门**：任何 rebuild 后 `eval-retrieval` 若 FAIL 超 5pp，先怀疑新卡的 signals 写偏（把高频通用词写进 signals 会污染排序）。
 

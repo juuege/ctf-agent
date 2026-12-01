@@ -1546,6 +1546,56 @@ async function main() {
   check('taxonomy 守门: 未注册题型账本落库 → audit 报孤儿（防漏登记）',
     /orphan challenge category 'not-registered-cat'/.test(String(orphanAudit.text || '')),
     String(orphanAudit.text || '').slice(0, 300))
+  // ⑤ 分类建议器（evolve-20261201-02）：新题/新题解落库前先问"这题归哪类"。
+  //    Host 桥接 + 置信度分级 + 零命中时的六步法新增子类提示。
+  const taxSuggest = await byName['ctf-taxonomy'].handler({
+    rawInput: 'suggest widget 被篡改，控件防护校验失败，渲染管线注入',
+  })
+  check('taxonomy suggest: 新题面文本给出子类建议与置信度',
+    taxSuggest.kind === 'success' &&
+      /suggestion: test-sec\/widget-guard/.test(String(taxSuggest.text || '')) &&
+      /confidence=/.test(String(taxSuggest.text || '')),
+    String(taxSuggest.text || '').slice(0, 240))
+  const taxSuggestMiss = await byName['ctf-taxonomy'].handler({
+    rawInput: 'suggest 卫星轨道六根数摄动模型开普勒方程迭代求解',
+  })
+  check('taxonomy suggest: 零命中提示按 KNOWLEDGE-OPS §6 六步法新增子类',
+    /六步法/.test(String(taxSuggestMiss.text || '')) &&
+      /taxonomy\.json/.test(String(taxSuggestMiss.text || '')),
+    String(taxSuggestMiss.text || '').slice(0, 240))
+  // ⑥ 标签迁移器（evolve-20261201-02）：错归类题的"优化标签"闭环——
+  //    dry-run 预览 → 实迁（challenges+lessons 同步）→ recall 立即按新类召回；
+  //    未注册目标题型必须拒绝（防迁移制造新孤儿）。隔离副本直跑引擎 CLI（与 AI 运维同路径）。
+  const rcDry = spawnSync(PYTHON,
+    ['ctfpilot.py', 'taxonomy', 'reclassify', '--name', 'widget-guard-seed',
+     '--category', 'crypto', '--dry-run'],
+    { cwd: dst, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  check('taxonomy reclassify: dry-run 列迁移清单不写库',
+    rcDry.status === 0 && /DRY RUN/.test(String(rcDry.stdout || '')) &&
+      /dry-run: \d+ challenge rows would move/.test(String(rcDry.stdout || '')),
+    `rc=${rcDry.status} out=${String(rcDry.stdout || '').slice(0, 200)}`)
+  const rcRun = spawnSync(PYTHON,
+    ['ctfpilot.py', 'taxonomy', 'reclassify', '--name', 'widget-guard-seed',
+     '--category', 'crypto'],
+    { cwd: dst, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  check('taxonomy reclassify: 迁移执行（challenges+lessons 同步）',
+    rcRun.status === 0 &&
+      /moved \d+ challenge rows, \d+ lessons updated/.test(String(rcRun.stdout || '')),
+    `rc=${rcRun.status} out=${String(rcRun.stdout || '').slice(0, 200)}`)
+  const rcRecall = spawnSync(PYTHON,
+    ['ctfpilot.py', 'recall', '--category', 'crypto', '--query', 'widget 控件 完整性'],
+    { cwd: dst, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  check('taxonomy reclassify: 迁移后 recall 立即按新类召回',
+    rcRecall.status === 0 &&
+      /widget-guard-seed|控件完整性校验/.test(String(rcRecall.stdout || '')),
+    `rc=${rcRecall.status} out=${String(rcRecall.stdout || '').slice(0, 220)}`)
+  const rcUnknown = spawnSync(PYTHON,
+    ['ctfpilot.py', 'taxonomy', 'reclassify', '--name', 'widget-guard-seed',
+     '--category', 'not-registered-cat'],
+    { cwd: dst, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  check('taxonomy reclassify: 未注册目标题型拒绝并列出可选',
+    rcUnknown.status === 2 && /unknown category/.test(String(rcUnknown.stdout || '')),
+    `rc=${rcUnknown.status} out=${String(rcUnknown.stdout || '').slice(0, 200)}`)
   prog('phase:taxonomy done')
 
   console.log(`\ncommand bridge smoke：${passed} 通过，${failed} 失败`)

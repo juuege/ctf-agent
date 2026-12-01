@@ -3293,17 +3293,26 @@ async function registerCtfpilot(ctx, config = {}) {
 
   registerCommand({
     name: 'ctf-taxonomy',
-    description: 'Knowledge taxonomy (领域→题型) ops: `list` full tree, `audit` health check (patterns compile, no orphan categories). Data-driven ops entry for adding future domains (AI-security etc.) with zero code.',
-    input: { hint: '[list|audit]' },
+    description: 'Knowledge taxonomy (领域→题型) ops: `list` full tree, `audit` health check, `suggest <题面文本>` classify-advisor for new challenges/writeups (pattern vote + signal match; hints new-category via KNOWLEDGE-OPS §6 when nothing hits). Data-driven ops entry for adding future domains (AI-security etc.) with zero code. Engine-side `taxonomy reclassify --name X --category Y` migrates mis-tagged ledger rows.',
+    input: { hint: '[list|audit|suggest <题面文本>]' },
     handler: async ({ rawInput, signal }) => {
-      const action = /^\s*audit\b/.test(String(rawInput || '')) ? 'audit' : 'list'
+      const raw = String(rawInput || '').trim()
+      const action = /^audit\b/.test(raw) ? 'audit' : /^suggest\b/.test(raw) ? 'suggest' : 'list'
+      let engineArgs = ['taxonomy', action]
+      if (action === 'suggest') {
+        const text = raw.replace(/^suggest\s*/, '')
+        if (!text) {
+          return { kind: 'error', text: 'ctf-taxonomy suggest 用法：`/ctf-taxonomy suggest <题面或新题解描述文本>`——对文本跑全部路由正则投票+信号匹配，输出 top 建议子类与置信度；零命中时会提示按 KNOWLEDGE-OPS §6 六步法新增子类。' }
+        }
+        engineArgs = ['taxonomy', 'suggest', '--text', text]
+      }
       try {
         const dir = engineRoot()
         const python = config.python || resolvePython(dir)
-        const { stdout, code } = await runEngine(['taxonomy', action], {
+        const { stdout, code } = await runEngine(engineArgs, {
           python, engineDir: dir, timeoutMs: 30000, maxOutputChars: 60000, signal,
         })
-        if (code !== 0 && !/\[taxonomy\] audit:/m.test(String(stdout || ''))) {
+        if (code !== 0 && !/\[taxonomy\]/m.test(String(stdout || ''))) {
           return { kind: 'error', text: `CTFPilot 知识体系命令失败：${String(stdout || '').trim().slice(0, 400)}` }
         }
         return { kind: 'success', text: String(stdout || '').trim() }

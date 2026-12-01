@@ -14,6 +14,16 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## 0.4.9 知识库标签闭环：suggest 分类建议器 + reclassify 标签迁移器 + 龙健杯数据安全三题重归类（2026-12-01）
+
+用户两项指示：①「原有题库中也有数据安全类题目但仅被归到 ctf，如数信杯」②「插件能否满足：做一道新题目或读新题解时，能够发现并优化标签、新增数据安全类的某个子类」。评估结论：**做新题/读新题解时缺"该归哪类"的前置建议，发现错标签后缺"迁移修复"工具，新子类六步法虽有但缺零命中显式提示**——本版本补齐闭环：
+
+- **`taxonomy suggest`（分类建议器，evolve-20261201-02）**：`ctfpilot.py taxonomy suggest --text "<题面/题解描述>"`（或 `--file <path>`）——对文本跑全部路由正则投票（每命中×2 分）+ 各题型 signals 词面匹配（每命中×1 分），输出 top-3 候选、建议子类与 confidence（strong=得分≥2 且领先次名一倍；weak=平分或低分，提示人工复核落库时显式写 `- 题型:`）；**零命中时显式提示**「现有题型都不匹配——若确属新知识域按 KNOWLEDGE-OPS §6 六步法登记 taxonomy.json 后再落库」。Host 命令同步支持：`/ctf-taxonomy suggest <题面文本>`。
+- **`taxonomy reclassify`（标签迁移器）**：`ctfpilot.py taxonomy reclassify --name <题名> --category <新题型> [--dry-run]`——把题名匹配的**全部账本行**（challenges 做题行 + writeup: 学习行）及其 lessons 卡迁到新题型：目标类必须已注册（否则拒绝并列出全部可选，防迁移制造新孤儿）；同技术链在新类下已有卡则旧行自动并入去重；learned/*.json 同名卡同步；迁移后 recall 立即生效（直接读账本）；`--dry-run` 先看清单。写操作走引擎 CLI（面板不暴露按钮防误触）。
+- **learn-writeup 落库提示增强**：category 推断（writeup 未声明 `- 题型:`）时输出 `[learn][hint]`——audit 会标 inferred、预检/改标签可用 suggest 与 reclassify。
+- **历史错归类治理（首个实战案例）**：2025 龙健杯决赛数据安全赛道三题——数据安全1（API 未授权批量遍历泄露取证）forensics→**api-datasec**、数据安全2（SMTP 批量外发凭证取证）forensics→**data-leak-dlp**、数据安全4（乱序文本四类敏感数据识别）misc/forensics→**sensitive-discovery**：三题源 writeup md 已丢失（0.4.6 前机制只落账本卡），从 lessons 卡素材重建三张带正确题型声明的 writeup + learn 进 cases（知识库 188→191 案例，solved 101→103），再 reclassify 迁移 8 条历史账本行（做题行+学习行）+ lessons 卡同步（含 1 处重复卡自动合并）。引擎 suggest 对三题重写 md 的投票（如数据安全4 → sensitive-discovery strong score=7）与人工归类判断互相印证。数信杯（sjaq=数据安全赛区）各题经逐题审阅技术实质为传统 CTF 技术（IDN 仿冒=web、hprof 取证=forensics、LCG/BabyRSA=crypto、IQ 解调=ics），按"技术实质而非赛事主题"的归类标准保留 ctf 域，仅 writeup 文本保留"数信杯/数据安全赛区"词面供 recall 命中。
+- **测试**：verify-commands 191（+6：suggest 建议与置信度、零命中六步法提示、reclassify dry-run/迁移/召回生效/未注册拒绝）；全链路验证 cases=191、audit 无孤儿、三类 recall top1 命中。
+
 ## 0.4.8 第三届强基杯数据安全专项 12 题复盘落库：实战 SOLVED + 未解出题一手材料复盘（2026-12-01）
 
 用户指示：「数据安全领域的题目——没有把 DSH 对话里的题落库。那些是第三届强基杯的题目，可以去搜题解」。考古确认：2026-11-27 DSH 对话实跑 12 道强基杯题，仅「数据共享越权」解出（已在账本，flag 在案），其余 11 题未解出且因当时插件未修复未进账本；网上无公开 writeup（企业内部赛事、独立实例动态 flag），改用一手材料复盘落库（题面+格式手册+解题现场真实痕迹，不编造解法）：

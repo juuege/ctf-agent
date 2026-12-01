@@ -1,0 +1,21 @@
+{
+  "name": "2025-LongjianCup-Finals__数据安全1",
+  "category": "api-datasec",
+  "technique": "ID 枚举遍历还原请求序",
+  "when_to_use": "17MB pcapng 单附件、单端口 10000 条 GET /api/v1/user/N、响应 JSON 含 idcard/username/age、API 未授权、暴力轮询、敏感数据导出排查、越权遍历、时间序拼接 md5",
+  "commands": [],
+  "signals": "17MB pcapng 单附件、单端口 10000 条 GET /api/v1/user/N、响应 JSON 含 idcard/username/age、API 未授权、暴力轮询、敏感数据导出排查、越权遍历、时间序拼接 md5",
+  "effective": "",
+  "failure_paths": "pcapng linktype=0 按以太网头解析得 0 条流；7890 代理 CONNECT+TLS 流量占大头，易被当成主体",
+  "limits": "纯标准库解析（无 tshark 环境可复用脚本骨架）",
+  "untested": "",
+  "tags": {
+    "识别信号": "17MB pcapng 单附件、单端口 10000 条 GET /api/v1/user/N、响应 JSON 含 idcard/username/age、API 未授权、暴力轮询、敏感数据导出排查、越权遍历、时间序拼接 md5",
+    "陷阱类型": "NULL 链路 pcapng 解析误用以太网头、代理 CONNECT+TLS 噪音流淹没主体、时间序取错一列全错",
+    "可迁移模式": "批量越权/遍历类题先按 Host:Port 过滤目标 API 流，再验唯一性/校验位/四种时间序（首包时间/响应时间/序号/字节序）一致，最后顺序拼接取 md5",
+    "变体预测": "API 响应加密/分页、遍历参数换 uuid、泄露字段换手机号+银行卡"
+  },
+  "fixable": "",
+  "version": 1,
+  "created_at": 1796130539.1821003
+}

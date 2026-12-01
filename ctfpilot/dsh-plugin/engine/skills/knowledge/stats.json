@@ -1,11 +1,11 @@
 {
-  "cases": 188,
-  "solved": 101,
-  "with_signals": 64,
-  "with_pitfalls": 32,
-  "with_transferable": 63,
-  "with_failure": 148,
-  "generated": "2026-12-01 20:42:33",
+  "cases": 191,
+  "solved": 103,
+  "with_signals": 67,
+  "with_pitfalls": 35,
+  "with_transferable": 66,
+  "with_failure": 151,
+  "generated": "2026-12-01 21:09:33",
   "writeups_dir": "C:\\dsh-plugins\\dsh-ctfpilot\\engine\\writeups",
   "mode": "production",
   "excluded": 0
