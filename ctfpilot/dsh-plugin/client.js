@@ -340,6 +340,8 @@ window.__ModuleLoader__.load({
       'toolsActUpdate': '更新',
       'toolsActUninstall': '卸载',
       'toolsBusy': '处理中…',
+      'toolsProbing': '正在检测缺装工具（首次探测约数秒）…',
+      'toolsInjecting': '正在把安装请求注入新对话…',
       'toolsResult': '最近结果：',
       'toolsAllOk': '全部工具就绪。',
       'toolsStatusDone': '快检完成。',
@@ -638,6 +640,8 @@ window.__ModuleLoader__.load({
       'toolsActInstall': 'Install',
       'toolsActUpdate': 'Update',
       'toolsActUninstall': 'Uninstall',
+      'toolsProbing': 'Probing missing tools (first probe takes a few seconds)…',
+      'toolsInjecting': 'Injecting the install request into a new conversation…',
       'toolsBusy': 'Working…',
       'toolsResult': 'last result: ',
       'toolsAllOk': 'All tools ready.',
@@ -1311,6 +1315,16 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     const panelCache = readPersistedPanels()
     /** 各 key 在途请求防重入。 */
     const panelInFlight = new Set()
+    /** 工具动作跨挂载状态（2026-12-01 交付问题②）：busy/回执原本是
+     *  ToolsPanel 的组件 state，切到其他标签即卸载丢失，按钮复位可再点
+     *  （实锤冲突路——Host 侧另有在途锁兜底）。提升模块级：在途集合 +
+     *  最近一次回执 + 完成广播；挂载实例订阅变更，切回时按钮仍禁用直到
+     *  完成，回执也不丢。 */
+    const toolActionState = { inflight: new Set(), last: null }
+    let toolActionListeners = []
+    function notifyToolActionChanged() {
+      for (const fn of [...toolActionListeners]) fn()
+    }
     /** 面板缓存订阅者：主面板标签角标（运行中/缺装/考核/待审）据此即时刷新。 */
     let panelCacheListeners = []
     function notifyPanelCacheChanged() {
@@ -4642,10 +4656,20 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
       const [rows, setRows] = useState(null)
       const [status, setStatus] = useState('loading') // loading | error | ok | empty
-      const [msg, setMsg] = useState('')
-      const [msgKind, setMsgKind] = useState('')
-      const [busy, setBusy] = useState(false)
+      // 跨挂载恢复（2026-12-01 交付问题②）：重挂载时从模块级 toolActionState
+      // 读回在途态与最近回执——切标签后按钮不再复位可重复点，回执不再丢失。
+      const [msg, setMsg] = useState(() => (toolActionState.last ? toolActionState.last.text : ''))
+      const [msgKind, setMsgKind] = useState(() => (toolActionState.last ? toolActionState.last.kind : ''))
+      const [busy, setBusy] = useState(() => toolActionState.inflight.size > 0)
       const busyRef = useRef(false)
+      // 订阅模块级在途变化：动作完成时由广播驱动重挂后的实例刷新 busy
+      //（初始化只读一次，后续依赖通知——否则完成后重挂实例永久 stale）。
+      useEffect(() => {
+        const sync = () => { setBusy(toolActionState.inflight.size > 0) }
+        sync()
+        toolActionListeners.push(sync)
+        return () => { toolActionListeners = toolActionListeners.filter((x) => x !== sync) }
+      }, [])
 
       async function loadStatus(force) {
         // 缓存命中：立即上屏旧快检行并修状态面，后台静默校验。
@@ -4688,20 +4712,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       /** 装更卸动作共用链（单工具 act 与一键安装 installAll 同路）：
        * 新开 CTF-worker 对话 → 命令路由到新会话 → Host 注入该对话的 agent。 */
       async function runToolAction(cmdLine) {
+        // 模块级在途标记（跨挂载存活）：Host 侧也有同款锁（双保险——UI 状态
+        // 丢失时第二个请求会被 Host 拒并以文案显形，而不是真的双注入）。
+        const actionKey = String(cmdLine || '')
+        if (toolActionState.inflight.has(actionKey)) return
+        toolActionState.inflight.add(actionKey)
         busyRef.current = true
         setBusy(true)
-        setMsg('')
+        setMsg(t('toolsProbing'))
         setMsgKind('')
         try {
-          // 2026-11-20 用户方案：点装/更/卸 → 自动开新对话（与「开始解题」
-          // 同款三层链，固定 CTF-worker 工作区）→ /ctf-tools <verb> <id> 路由到
-          // 新会话 → Host 把安装请求注入该对话的 agent 代跑包管理器。
-          // agent 能看真实输出、自适应处理（winget GUI 卸载器、PATH 快照
-          // 过期等坑），错误天然显示在对话里。跳转推迟到命令成功后——失败
-          // 时 banner 停在本面板可读（solve 表单同款纪律）。
-          // 2026-11-24 一键安装同链路：/ctf-tools install-all 由 Host 实探
-          // 全部工具，把「所有未装工具」的安装请求合并成一条注入这**一个**
-          // 新对话，agent 按清单串行装完——不再每个工具各开一个对话。
+          // 两阶段进度：先探测（Host 快检缺装集）再注入（新开对话交给 agent）。
           let targetSid = ''
           let wsNote = ''
           try {
@@ -4709,17 +4730,18 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             targetSid = ensured.sid
             wsNote = ensured.note
           } catch (e2) {
-            // ensureSolveSession 内部各层自带降级 note，正常不抛；真抛出（代码
-            // 缺陷）时如实带出，命令退到当前会话路由（不静默吞错）。
             targetSid = ''
             wsNote = t('formWsFallback', { err: String((e2 && e2.message) || e2).slice(0, 120) })
           }
+          setMsg(t('toolsInjecting'))
           const routeSid = isNonEmptyString(targetSid) ? targetSid : currentSessionId
           const out = await panelDataFetch(cmdLine, { method: 'POST', sid: routeSid })
           const oc = remoteOutcome(out)
           if (oc.ok) {
-            setMsg(wsNote ? `${oc.text}\n（新建会话降级备注：${wsNote}）` : oc.text)
+            const text = wsNote ? `${oc.text}\n（新建会话降级备注：${wsNote}）` : oc.text
+            setMsg(text)
             setMsgKind(wsNote ? 'bad' : 'ok')
+            toolActionState.last = { text, kind: wsNote ? 'bad' : 'ok' }
             // 成功才跳新对话页——agent 正在那里执行安装。
             if (isNonEmptyString(targetSid) && targetSid !== currentSessionId) {
               currentSessionId = targetSid
@@ -4727,13 +4749,19 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               void openTargetSession(targetSid)
             }
           } else {
-            setMsg(oc.text || t('toolsResult'))
+            const text = oc.text || t('toolsResult')
+            setMsg(text)
             setMsgKind('bad')
+            toolActionState.last = { text, kind: 'bad' }
           }
         } catch (_err) {
-          setMsg(t('toolsResult'))
+          const text = t('toolsResult')
+          setMsg(text)
           setMsgKind('bad')
+          toolActionState.last = { text, kind: 'bad' }
         } finally {
+          toolActionState.inflight.delete(actionKey)
+          notifyToolActionChanged()
           busyRef.current = false
           setBusy(false)
           void loadStatus(true)

@@ -739,9 +739,9 @@ async function main() {
       Array.isArray(toolMsg.content) && toolMsg.content[0] && toolMsg.content[0].type === 'text',
     JSON.stringify(toolMsg && { id: toolMsg.id, source: toolMsg.source }))
   const reqText = String((toolMsg && toolMsg.content[0] && toolMsg.content[0].text) || '')
-  check('ctf-tools: 请求文本自包含闭环（工具名/通道实测/建议命令/验证/等效复检/止损）',
+  check('ctf-tools: 请求文本自包含闭环（工具名/通道实测/建议命令/验证/等效复检/止损，choco/winget 通道自适应）',
     /nmap/.test(reqText) && /本机通道实测/.test(reqText) && /建议执行/.test(reqText) &&
-      /Insecure\.Nmap/.test(reqText) && /where\.exe nmap/.test(reqText) &&
+      (/Insecure\.Nmap/.test(reqText) || /choco install nmap/.test(reqText)) && /where\.exe nmap/.test(reqText) &&
       /常见安装位置/.test(reqText) && /等效复检/.test(reqText) && /止损纪律/.test(reqText) && /认证边界/.test(reqText),
     reqText.slice(0, 200))
   check('ctf-tools: 请求文本不再派发会话内不可达的 GUI 斜杠命令（session-8f0176a7 实锤回归）',
@@ -1066,6 +1066,34 @@ async function main() {
   check('install-all: 「install all」两词误用 → 未知 id 错误带一键安装指引',
     iaTwoWords.kind === 'error' && /install-all/.test(String(iaTwoWords.text || '')),
     String(iaTwoWords.text || '').slice(0, 120))
+
+  // ---- install-all 交付问题②（2026-12-01）：在途锁 + 快照复用 + host-python 探测 ----
+  // 在途锁：锁的 add 在 handler 任何 await 之前完成，第二个并发请求（同 tick
+  // 排队、在第一个探测的 await 窗口内执行）必然撞锁——这是「面板切标签丢
+  // busy 态后按钮复位可再点」的 Host 侧兜底，双注入从机制上不可能。
+  const lockFirst = byName['ctf-tools'].handler({ agent: iaAgent, rawInput: 'install-all' })
+  const lockSecond = await byName['ctf-tools'].handler({ agent: iaAgent, rawInput: 'install-all' })
+  check('install-all 在途锁: 第一个请求在途时第二个被拒并显形（防双注入）',
+    lockSecond.kind === 'error' && /仍在进行/.test(String(lockSecond.text || '')),
+    String(lockSecond.text || '').slice(0, 160))
+  await lockFirst
+  const lockThird = await byName['ctf-tools'].handler({ agent: iaAgent, rawInput: 'install-all' })
+  check('install-all 在途锁: 第一个完成后锁释放（顺序再次调用不再报「仍在进行」）',
+    !(lockThird.kind === 'error' && /仍在进行/.test(String(lockThird.text || ''))),
+    String(lockThird.text || '').slice(0, 160))
+  // 快照复用：status --fresh 真探写快照后 30s 内的 install-all 复用快照，不再
+  // 全量重探（旧实现每次全量探 14 项 = 面板转圈十秒级的直接原因）。
+  const opsAllText = (() => {
+    try { return readFileSync(path.join(dst, 'ctfpilot-ops.log'), 'utf8') } catch { return '' }
+  })()
+  check('install-all 快检复用 30s 快照（ops 日志落 tools-snapshot-reuse，不再重复全量探测）',
+    /tools-snapshot-reuse/.test(opsAllText), opsAllText.slice(-300))
+  // host-python 探测路径：cpython3 行不再走 pwsh 裸 python（Store 桩慢源），
+  // 走 resolvePython 候选链——本机有 Python 时行态 ok 且 detail 带具体解释器。
+  const cpRow = iaStatusJson.find((r) => r && r.id === 'cpython3')
+  check('install-all/host-python: cpython3 走 Host 候选链探测（ok 且 detail 带版本号，形态＝命令名/路径 + （Python x.y.z））',
+    Boolean(cpRow) && cpRow.ok === true && /Python 3\.\d+/.test(String(cpRow.detail || '')),
+    JSON.stringify(cpRow))
 
   // ---- ctf-tools ①②：「装了但漏检」根修复（2026-11-20）----
   // ① 注册表 PATH 合并：注入假 pull 断言合并语义（前置、去重、added 计数、

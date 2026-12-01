@@ -1056,11 +1056,13 @@ function shellRun(line, { timeoutMs = 30000 } = {}) {
 //            python 但 Scripts 目录不在 PATH 时 where.exe 永远找不到）。
 const TOOLS = [
   // 引擎运行时置顶（2026-12-01）：无 Python 机器上引擎侧所有命令全灭，
-  // 这是「工具管理」面板里最优先该补的缺口。probe 用版本断言——PATH 上
-  // 的 Microsoft Store 桩会以非 0 退出（或静默无输出），不会被误判为已装；
-  // paths 的 ~/ 前缀按用户主目录展开（toolsStatusRow 支持），跨机器可移植，
-  // 与 resolvePython 的 well-known / 宿主 runtime 兜底同一套落点。
-  { id: 'cpython3', name: 'Python 3.10+（解题引擎运行时）', kind: 'mirror', via: 'winget', wingetId: 'Python.Python.3.12', probe: 'python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"', paths: ['~/AppData/Local/Programs/Python/Python313/python.exe', '~/AppData/Local/Programs/Python/Python312/python.exe', '~/AppData/Local/Programs/Python/Python311/python.exe', '~/AppData/Local/Programs/Python/Python310/python.exe', '~/.local/share/TeleAgent/runtimes/python/python.exe'], install: 'choco install python312 -y', update: 'choco upgrade python312 -y', uninstall: 'choco uninstall python312 -y' },
+  // 这是「工具管理」面板里最优先该补的缺口。probeVia='host-python'：
+  // 探测不走 pwsh + 裸 python 命令（PATH 上若只有 Microsoft Store 桩，
+  // 每次探测要等桩退出，最坏 15s——install-all 转圈十秒级的实测慢源
+  // 之一），改走 Host 的 resolvePython 候选链（进程内正缓存 + 15s 负
+  // 缓存 + 五层候选），首次 ≤一次探测、后续毫秒级。paths 的 ~/ 前缀按
+  // 用户主目录展开（toolsStatusRow 支持），跨机器可移植。
+  { id: 'cpython3', name: 'Python 3.10+（解题引擎运行时）', kind: 'mirror', via: 'winget', wingetId: 'Python.Python.3.12', probeVia: 'host-python', probe: 'python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"', paths: ['~/AppData/Local/Programs/Python/Python313/python.exe', '~/AppData/Local/Programs/Python/Python312/python.exe', '~/AppData/Local/Programs/Python/Python311/python.exe', '~/AppData/Local/Programs/Python/Python310/python.exe', '~/.local/share/TeleAgent/runtimes/python/python.exe'], install: 'choco install python312 -y', update: 'choco upgrade python312 -y', uninstall: 'choco uninstall python312 -y' },
   { id: 'nmap', name: 'nmap（端口扫描，Kali 式镜像）', kind: 'mirror', via: 'choco', wingetId: 'Insecure.Nmap', probe: 'where.exe nmap', paths: ['C:\\Program Files (x86)\\Nmap\\nmap.exe', 'C:\\Program Files\\Nmap\\nmap.exe', 'C:\\ProgramData\\chocolatey\\bin\\nmap.exe'], install: 'choco install nmap -y', update: 'choco upgrade nmap -y', uninstall: 'choco uninstall nmap -y' },
   { id: 'tshark', name: 'tshark（pcap 流量分析，Wireshark CLI）', kind: 'mirror', via: 'choco', wingetId: 'WiresharkFoundation.Wireshark', probe: 'where.exe tshark', paths: ['C:\\Program Files\\Wireshark\\tshark.exe', 'C:\\Program Files (x86)\\Wireshark\\tshark.exe', 'C:\\ProgramData\\chocolatey\\bin\\tshark.exe'], install: 'choco install wireshark -y', update: 'choco upgrade wireshark -y', uninstall: 'choco uninstall wireshark -y' },
   { id: 'scapy', name: 'scapy（数据包构造与解析）', kind: 'mirror', via: 'pip', wingetId: '', probe: 'python -c "import scapy"', install: 'python -m pip install scapy', update: 'python -m pip install --upgrade scapy', uninstall: 'python -m pip uninstall scapy -y' },
@@ -1363,11 +1365,37 @@ function buildToolsInstallAllText(missing, pm, { okNames = [], missingMcp = [] }
  *   3) alt 备用命令（binwalk 的 python import 形态）——pip 装进 python 但
  *      Scripts 目录不在 PATH 时 where.exe 永远找不到，import 才是真话。
  *   全链未命中 → ok:false + 主 probe 的消毒输出。
+ * probeVia='host-python'（2026-12-01 交付问题②）：解释器工具不走 pwsh +
+ * 裸命令名（PATH 上只有 Microsoft Store 桩时每次要等桩退出，install-all
+ * 转圈十秒级的实测慢源），走 Host resolvePython 候选链。
  */
+// host-python 探测的版本串缓存：resolvePython 已缓存解释器路径；版本探一次
+// 存住（解释器不会自己变版本），后续快检零 spawn。
+let pythonVersionCache = { path: '', version: '' }
 async function toolsStatusRow(tool) {
   if (tool.kind === 'mcp') {
     const dir = process.env.PROTOCOLMCP_DIR
     return { id: tool.id, name: tool.name, kind: tool.kind, ok: Boolean(dir), detail: dir ? `配置目录：${dir}` : '未配置（在 MCP Manager 中添加 protocol-mcp）' }
+  }
+  // probeVia='host-python'：解释器探测走 Host 候选链（正缓存+负缓存），
+  // 不再 spawn pwsh + 裸 python（Store 桩慢源，见 TOOLS 注册处注释）。
+  if (tool.probeVia === 'host-python') {
+    try {
+      const found = resolvePython('')
+      if (pythonVersionCache.path === found && pythonVersionCache.version) {
+        return { id: tool.id, name: tool.name, kind: tool.kind, ok: true, detail: `${found}（Python ${pythonVersionCache.version}）` }
+      }
+      const r = await shellRun(`"${found}" -c "import sys; print(sys.version.split()[0])"`, { timeoutMs: 15000 })
+      if (r.code === 0) {
+        const ver = String(r.out).trim() || ''
+        if (ver) pythonVersionCache = { path: found, version: ver }
+        return { id: tool.id, name: tool.name, kind: tool.kind, ok: true, detail: ver ? `${found}（Python ${ver}）` : found }
+      }
+      return { id: tool.id, name: tool.name, kind: tool.kind, ok: true, detail: found }
+    } catch (err) {
+      const probe = String((err && err.message) || err).split('\n').slice(0, 3).join('；')
+      return { id: tool.id, name: tool.name, kind: tool.kind, ok: false, detail: probe || '未找到可用 Python 3.10+' }
+    }
   }
   const r = await shellRun(tool.probe, { timeoutMs: 15000 })
   if (r.code === 0) {
@@ -3606,6 +3634,44 @@ async function registerCtfpilot(ctx, config = {}) {
   // 成功后作废——agent 复检必须拿新状态，否则刚装完复检命中旧快照会误报。
   let toolsStatusSnapshot = null // { atMs: number, text: string }
   const TOOLS_STATUS_TTL_MS = 30_000
+  // 装更卸动作在途锁（2026-12-01 交付问题②）：注入类操作不幂等（双注入 =
+  // agent 收到两条安装请求装两遍）。客户端 busy 是组件 state，切标签卸载
+  // 即丢、按钮复位可再点（实锤）——锁必须在 Host 侧，与 UI 生命周期无关。
+  const toolActionInFlight = new Set() // 'install-all' | 'install:nmap' | ...
+  /** 从快照文本里解析快检 rows（status 输出头部两行非 JSON）。 */
+  function parseSnapshotRows(text) {
+    try {
+      const idx = String(text).indexOf('[')
+      const rows = idx >= 0 ? JSON.parse(String(text).slice(idx)) : null
+      return Array.isArray(rows) ? rows : null
+    } catch { return null }
+  }
+  /** 快检 rows 统一获取（2026-12-01）：status 与 install-all 共用一条路——
+   *  30s TTL 内快照复用（install-all 旧实现每次全量重探 14 项，面板点一下
+   *  转圈十秒级的直接原因）；快照缺失/过期才真探并回写。fresh 强制重探。 */
+  async function probeToolsRows({ fresh = false, logDir = '' } = {}) {
+    if (!fresh && toolsStatusSnapshot !== null && Date.now() - toolsStatusSnapshot.atMs < TOOLS_STATUS_TTL_MS) {
+      const rows = parseSnapshotRows(toolsStatusSnapshot.text)
+      if (rows && rows.length) {
+        if (logDir) writeOpsLog(logDir, { level: 'info', event: 'tools-snapshot-reuse', rows: rows.length, consumer: 'install-all' })
+        return { rows, merged: { ok: true, added: 0 }, reused: true, text: toolsStatusSnapshot.text }
+      }
+    }
+    const merged = mergeRegistryPath()
+    const rowPromises = []
+    for (const t of TOOLS) rowPromises.push(toolsStatusRow(t))
+    const rows = await Promise.all(rowPromises)
+    const pm = resolvePkgManager()
+    const pmLine = pm === 'choco' ? 'choco'
+      : pm === 'winget' ? 'winget（未检测到 choco；nmap/tshark(Wireshark)/exiftool 有 winget 包，sqlmap/john/hashcat/binwalk/radare2 无包，点装会给指引）'
+      : '未检测到（choco/winget 都不在 PATH；点安装会给指引）'
+    const pathLine = merged.ok
+      ? `PATH 合并：注册表并入 ${merged.added} 条新条目`
+      : `PATH 合并失败：${merged.error}（探测沿用进程旧快照）`
+    const text = `安装通道：${pmLine}\n${pathLine}\n工具快检（共 ${rows.length} 项）：\n` + JSON.stringify(rows, null, 2)
+    toolsStatusSnapshot = { atMs: Date.now(), text }
+    return { rows, merged, reused: false, text }
+  }
   // ------------------------------------------------------------------
   registerCommand({
     name: 'ctf-tools',
@@ -3624,27 +3690,9 @@ async function registerCtfpilot(ctx, config = {}) {
             Date.now() - toolsStatusSnapshot.atMs < TOOLS_STATUS_TTL_MS) {
           return { kind: 'success', text: toolsStatusSnapshot.text }
         }
-        // 12 项探针并行（串行 spawnSync 最坏 12×15s，面板标签会卡死）。
-        // spawnSync 本身同步阻塞事件循环，并行化受限于其实现；每项
-        // 15s 超时上限仍在，最坏总耗时 = 最慢一项而非累加。
+        // 14 项探针并行（toolsStatusRow 内部为异步 spawn，最坏 = 最慢单项）。
         try {
-          // ① 注册表 PATH 合并（「装了但漏检」根修复）：安装器只写注册表，
-          // Host 进程是启动快照——不合并，新装工具永远探测不到。必须在
-          // 探针与包管理器判定之前执行（node 子进程继承 env，实测立即生效）。
-          const merged = mergeRegistryPath()
-          const rows = []
-          for (const t of TOOLS) rows.push(toolsStatusRow(t))
-          const settled = await Promise.all(rows)
-          // 头部带安装通道行（client 从首个 '[' 起解析 JSON，此行不影响解析）。
-          const pm = resolvePkgManager()
-          const pmLine = pm === 'choco' ? 'choco'
-            : pm === 'winget' ? 'winget（未检测到 choco；nmap/tshark(Wireshark)/exiftool 有 winget 包，sqlmap/john/hashcat/binwalk/radare2 无包，点装会给指引）'
-            : '未检测到（choco/winget 都不在 PATH；点安装会给指引）'
-          const pathLine = merged.ok
-            ? `PATH 合并：注册表并入 ${merged.added} 条新条目`
-            : `PATH 合并失败：${merged.error}（探测沿用进程旧快照）`
-          const text = `安装通道：${pmLine}\n${pathLine}\n工具快检（共 ${settled.length} 项）：\n` + JSON.stringify(settled, null, 2)
-          toolsStatusSnapshot = { atMs: Date.now(), text }
+          const { text } = await probeToolsRows({ fresh })
           return { kind: 'success', text }
         } catch (err) {
           return { kind: 'error', text: `工具快检失败：${err.message || err}` }
@@ -3663,10 +3711,17 @@ async function registerCtfpilot(ctx, config = {}) {
         if (extras.length) {
           return { kind: 'error', text: 'install-all 不接受工具 id：它自动安装全部未安装的工具；要装单个工具请用 `/ctf-tools install <id>`。' }
         }
+        // 在途锁：面板 busy 态在切标签后丢失（组件重挂 state 重置，实锤
+        // 「转圈消失可再点」），双注入 = agent 装两遍。锁在 Host，UI 无关。
+        if (toolActionInFlight.has('install-all')) {
+          return { kind: 'error', text: '上一轮「一键安装」仍在进行（面板转圈消失只是 UI 状态丢了，操作本身还挂着）——请等它完成后再点。可切到对话者安装进展。' }
+        }
+        toolActionInFlight.add('install-all')
         try {
-          mergeRegistryPath()
-          const probeRows = TOOLS.map((t) => toolsStatusRow(t))
-          const settled = await Promise.all(probeRows)
+          // 快检走统一路（TTL 内快照复用）：30s 内刚开过工具页/刚刷过状态时
+          // 这里零探测成本，秒回；旧实现每次全量重探 14 项，是「点一下转圈
+          // 十秒级」的直接原因（2026-12-01 交付问题②实测根因）。
+          const { rows: settled } = await probeToolsRows({ logDir: engineRoot() })
           const { missing, missingMcp, okNames } = resolveInstallAllTargets(settled)
           if (missing.length === 0) {
             const mcpNote = missingMcp.length
@@ -3691,6 +3746,8 @@ async function registerCtfpilot(ctx, config = {}) {
           return { kind: 'success', text: `✓ 已在当前对话请求 agent 一键安装 ${missing.length} 个工具（${missing.map((t) => t.id).join('、')}，通道：${pm}）。请切到对话查看执行进展；agent 会做等效复检（where.exe / 绝对路径 / 版本命令），官方 /ctf-tools status 快检由你在工具管理面板点「快检」完成。\n注入内容（供核对或手动重发）：\n${requestText}` }
         } catch (err) {
           return { kind: 'error', text: `一键安装快检失败：${err.message || err}` }
+        } finally {
+          toolActionInFlight.delete('install-all')
         }
       }
       // 可选 id 清单动态生成（2026-12-01：新增 cpython3 后硬编码清单又漏——改为由 TOOLS 派生，永不再同步遗漏）
@@ -3706,6 +3763,13 @@ async function registerCtfpilot(ctx, config = {}) {
       if (tool.kind === 'mcp') {
         return { kind: 'success', text: `${tool.name} 为 MCP 类工具，请在 MCP Manager 页面${verb === 'install' ? '添加' : verb === 'update' ? '重配' : '移除'} protocol-mcp 服务器；本命令不代为操作。` }
       }
+      // 单工具装/更/卸同款在途锁（同 id 双击/多面板双开都不二次注入）。
+      const actionKey = `${verb}:${tool ? '' : ''}${idWord}`
+      if (toolActionInFlight.has(actionKey)) {
+        return { kind: 'error', text: `上一轮对 ${idWord} 的${TOOL_VERB_ZH[verb]}请求仍在进行（面板转圈消失只是 UI 状态丢了）——请等它完成后再点。` }
+      }
+      toolActionInFlight.add(actionKey)
+      try {
       // 注入模式：构造自包含请求文本（通道实测 + 建议命令 + 验证 + 复检闭环），
       // followup 交给会话 agent 代跑（与 ctf-solve-start 同链路）。
       // ① 先合并注册表 PATH 再判通道：用户按指引刚装好 choco（只写了注册表），
@@ -3728,6 +3792,9 @@ async function registerCtfpilot(ctx, config = {}) {
       // 面板点击完成（会话内无法代跑）。命中旧快照会把刚装好的工具误报为未装。
       toolsStatusSnapshot = null
       return { kind: 'success', text: `✓ 已在当前对话请求 agent ${TOOL_VERB_ZH[verb]} ${tool.name}（通道：${pm}）。请切到对话查看执行进展；agent 会做等效复检（where.exe / 绝对路径 / 版本命令），官方 /ctf-tools status 快检由你在工具管理面板点「快检」完成。\n注入内容（供核对或手动重发）：\n${requestText}` }
+      } finally {
+        toolActionInFlight.delete(actionKey)
+      }
     },
   })
 

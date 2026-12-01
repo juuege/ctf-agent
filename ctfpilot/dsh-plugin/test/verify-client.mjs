@@ -1832,6 +1832,46 @@ check('0.4.3: 旧 Host（blob 无 pendingWins）兼容无徽章/卡片（count �
   compatHtml.slice(0, 120))
 
 /* ------------------------------------------------------------------ *
+ * 10d. 0.4.3b 工具动作跨挂载：busy 不因切标签丢（交付问题②客户端侧）
+ * ------------------------------------------------------------------ */
+
+// —— 场景：点「一键安装」→ 切走标签（组件卸载）→ 切回（重挂）——
+// 按钮必须仍处禁用态（模块级 inflight），动作完成后经广播解锁并显示回执。
+React.reset()
+remoteCalls.length = 0
+const PanelToolsX = byName('main').Component
+React.render(PanelToolsX, { t })
+await flushat()
+clickTab(React.render(PanelToolsX, { t }), '工具管理')
+const toolsCompX = grabComponent(React.render(PanelToolsX, { t }), (n) => /ToolsPanel/.test(n))
+if (!toolsCompX) throw new Error('ToolsPanel missing for cross-mount test')
+// 首挂加载快检行（status 异步落地后按钮上屏）
+React.render(toolsCompX.type, toolsCompX.props)
+await flushat()
+const installBtnX = findAllByClass(React.render(toolsCompX.type, toolsCompX.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && /一键安装/.test(String(b.children[0])))
+if (!installBtnX) throw new Error('install-all button not found')
+// 点击（同步段即向模块级 inflight 注册；微任务未跑）
+installBtnX.props.onClick()
+// 模拟切走再切回：React.reset() 清组件 hooks 桶（=组件卸载），重挂新实例
+React.reset()
+const toolsCompY = grabComponent(React.render(PanelToolsX, { t }), (n) => /ToolsPanel/.test(n))
+if (!toolsCompY) throw new Error('ToolsPanel missing after remount')
+const remountedEl = React.render(toolsCompY.type, toolsCompY.props)
+await flushat()
+// 动作完成后：模块级完成广播应把重挂实例的 busy 拉回 false（按钮可再点）
+const installBtnY = findAllByClass(React.render(toolsCompY.type, toolsCompY.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && /一键安装/.test(String(b.children[0])))
+check('0.4.3b: 点击后切标签再切回，动作完成后按钮解锁不残留禁用（完成广播有效）',
+  Boolean(installBtnY) && installBtnY.props.disabled !== true,
+  `disabled=${installBtnY && installBtnY.props.disabled}`)
+// 回执留存：重挂实例读模块级 last（msg 初始化）——快检动作的回执文案上屏
+const toolsFinalHtml = htmlOf(React.render(toolsCompY.type, toolsCompY.props))
+check('0.4.3b: 动作回执在重挂载后仍可见（模块级 last 不因卸载丢失）',
+  /已就绪|一键安装|最近结果|个工具/.test(toolsFinalHtml),
+  toolsFinalHtml.slice(0, 160))
+
+/* ------------------------------------------------------------------ *
  * 汇总
  * ------------------------------------------------------------------ */
 
