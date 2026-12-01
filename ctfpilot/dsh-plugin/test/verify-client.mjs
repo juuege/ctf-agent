@@ -776,8 +776,20 @@ check('面板: 题型选项显示中文标签 + id + 计数（脱敏 · desensit
   ledgerHtml.includes('密码学 · crypto（40/80）'))
 check('面板: 未注册题型归入「未归入领域」分组（weird-cat 不炸）',
   ledgerHtml.includes('未归入领域') && ledgerHtml.includes('weird-cat'))
-check('面板: 未注册题型归入「未归入领域」分组（weird-cat 不炸）',
-  ledgerHtml.includes('未归入领域') && ledgerHtml.includes('weird-cat'))
+
+// —— 界面给人看，功能给 AI 看（evolve-20261201-03）：数据层 id（desensitization/
+//    api-datasec）是引擎/路由/导出的通用语言；界面徽章与经验卡显示中文标签，
+//    英文 id 退到 title 悬停对照；未注册的 id 原样显示（孤儿显形不掩盖）。 ——
+const zhBadge = findAllByClass(panelLedger, 'ctfp-badge')
+  .find((b) => String(b.props && b.props.title || '').includes('desensitization'))
+check('面板: 台账题型徽章显示中文（数据脱敏与去标识化），id 退到 title（desens-quiz 行）',
+  Boolean(zhBadge) && String(zhBadge.children[0]) === '数据脱敏与去标识化' &&
+    String(zhBadge.props.title).includes('desensitization'),
+  zhBadge ? `badge=${zhBadge.children[0]} title=${zhBadge.props.title}` : 'no badge')
+check('面板: 已注册题型不再裸显英文 id（desensitization 徽章文本消失）',
+  !/>desensitization</.test(ledgerHtml))
+check('面板: 未注册题型 id 原样显示（weird-cat 徽章孤儿显形，不翻译）',
+  findAllByClass(panelLedger, 'ctfp-badge').some((b) => String(b.children[0]) === 'weird-cat'))
 
 // —— 导出 CSV（0.4.5 运维补齐）：下载不可用环境必须给出可行动回退，不静默 ——
 const csvBtn = findAllByClass(React.render(Panel, { t }), 'ctfp-btn')

@@ -1364,7 +1364,35 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             ),
           }
         : null
+      refreshTaxLabelMap(taxonomy)
       return { stats, bycat, challs, lessons, detectors, modes, errors, pendingWins, taxonomy }
+    }
+
+    /* ===== 界面层题型翻译器（evolve-20261201-03：「界面给人看，功能给 AI 看」）
+     * 数据层/引擎接口统一用高效 id（api-datasec——AI 读得快、路由/过滤/导出
+     * 都是它），界面渲染时人看到中文标签（接口与 API 数据安全）；英文 id 退到
+     * title 悬停对照。未注册/孤儿的 id 原样返回——让问题显形，不是掩盖。 */
+    const TAX_LABEL_MAP = new Map()
+    function refreshTaxLabelMap(taxonomy) {
+      TAX_LABEL_MAP.clear()
+      if (!taxonomy || !taxonomy.domains) return
+      for (const d of Object.values(taxonomy.domains)) {
+        for (const [cId, c] of Object.entries(d.categories || {})) {
+          if (c && c.label && (c.label.zh || c.label.en)) TAX_LABEL_MAP.set(cId, c.label)
+        }
+      }
+    }
+    /** 界面显示文本：中文标签优先，无 label 的 id 原样返回。 */
+    function catDisp(cat) {
+      if (!cat) return ''
+      const lab = TAX_LABEL_MAP.get(cat)
+      if (!lab) return cat
+      return lab[currentPanelLang] || lab.zh || lab.en || cat
+    }
+    /** 悬停对照：中文（id）双呈现，供需要 id 的场景（导出/排查）对照。 */
+    function catTitle(cat) {
+      const disp = catDisp(cat)
+      return disp === cat ? cat : `${disp}（${cat}）`
     }
 
     /** 台账搜索串缓存：每行 name/cat/mode/flag 只小写拼接一次，输入时纯
@@ -1373,7 +1401,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function challSearchText(c) {
       let s = challSearchCache.get(c)
       if (s === undefined) {
-        s = [c.name, c.cat, c.mode, c.flag].join('\n').toLowerCase()
+        // 混合 id 与中文标签：显示层中文、数据层 id（双语都能搜到）。
+        s = [c.name, c.cat, catDisp(c.cat), c.mode, c.flag].join('\n').toLowerCase()
         challSearchCache.set(c, s)
       }
       return s
@@ -1384,7 +1413,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function lessonSearchText(les) {
       let s = lessonSearchCache.get(les)
       if (s === undefined) {
-        s = [les.cat, les.tech, les.src, les.snippet].join('\n').toLowerCase()
+        // 同台账：id 与中文标签都进搜索串（显示层是人可读的中文）。
+        s = [les.cat, catDisp(les.cat), les.tech, les.src, les.snippet].join('\n').toLowerCase()
         lessonSearchCache.set(les, s)
       }
       return s
@@ -1591,7 +1621,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           { className: 'ctfp-rowtop' },
           h('span', { className: ch.solved ? 'ctfp-dot ctfp-dot--ok' : 'ctfp-dot', 'aria-label': ch.solved ? t('solved') : t('unsolvedMark') }),
           h('span', { className: 'ctfp-rownm', title: ch.name }, ch.name),
-          ch.cat ? h('span', { className: 'ctfp-badge', title: t('colCat') }, ch.cat) : null,
+          ch.cat ? h('span', { className: 'ctfp-badge', title: `${t('colCat')}: ${catTitle(ch.cat)}` }, catDisp(ch.cat)) : null,
           ch.mode ? h('span', { className: 'ctfp-badge ctfp-badge--mode', title: t('colMode') }, ch.mode) : null,
           ch.kind === 'learn' ? h('span', { className: 'ctfp-badge ctfp-badge--learn', title: t('learnOnlyTitle') }, t('learnBadge')) : null,
         ),
@@ -1627,7 +1657,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const les = props.les
       const t = props.t
       const clickable = typeof props.onClick === 'function' && String(les.id || '') !== ''
-      const head = [les.cat, les.tech].filter(Boolean).join(' · ') || les.src || '—'
+      const head = [catDisp(les.cat) || null, les.tech].filter(Boolean).join(' · ') || les.src || '—'
       const detail = [les.src, les.time].filter(Boolean).join(' · ')
       return h(
         'div',
@@ -1886,7 +1916,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           h(
             'div',
             { className: 'ctfp-detail__meta' },
-            rec.category ? h('span', { className: 'ctfp-badge', title: t('colCat') }, rec.category) : null,
+            rec.category ? h('span', { className: 'ctfp-badge', title: `${t('colCat')}: ${catTitle(rec.category)}` }, catDisp(rec.category)) : null,
             rec.mode ? h('span', { className: 'ctfp-badge ctfp-badge--mode' }, `${t('detailModeLabel')}: ${rec.mode}`) : null,
             rec.createdAt ? h('span', null, t('detailMeta', { t: rec.createdAt })) : null,
             rec.solved ? h('span', { className: 'ctfp-chipok' }, `✓ ${t('solved')}`) : null,
@@ -2919,7 +2949,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                   { className: 'ctfp-arena-rows' },
                   rows.map((r) =>
                     h('div', { key: `ar-${r.category}`, className: 'ctfp-arena-row' }, [
-                      h('b', null, r.category),
+                      h('b', null, catDisp(r.category)),
                       h('span', null, `${num(r.solved, 0)}/${num(r.attempted, 0)}`),
                       h('span', null, fmtPercent(r.rate)),
                       h('span', null, `${num(r.easy,0)}/${num(r.normal,0)}/${num(r.hard,0)}`),
@@ -3032,10 +3062,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           const s = String(v == null ? '' : v)
           return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s
         }
-        const head = ['名称', '分类', '通道', '已解出', 'flag', '最近时间', '学习题']
+        const head = ['名称', '分类', '题型（中文）', '通道', '已解出', 'flag', '最近时间', '学习题']
         const lines = [head.join(',')]
         for (const c of rows || []) {
-          lines.push([c.name, c.cat, c.mode, c.solved ? '是' : '否', c.flag, c.time, c.kind === 'learn' ? '是' : '否'].map(esc).join(','))
+          lines.push([c.name, c.cat, catDisp(c.cat), c.mode, c.solved ? '是' : '否', c.flag, c.time, c.kind === 'learn' ? '是' : '否'].map(esc).join(','))
         }
         const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' })
         const url = URL.createObjectURL(blob)

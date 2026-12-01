@@ -738,8 +738,27 @@ def do_learn_writeup(args, cfg):
         wtu = parsed.get("signals") or "challenge looks like %s; recall from writeup '%s'" % (cat, name)
         store.add_lesson(cid, cat, tech, wtu, evidence, tags=tags_json)
 
-    log("[learn] category=%s%s" % (parsed["category"],
-         " (domain=%s)" % parsed["domain"] if parsed.get("domain") else ""))
+    # 界面给人看，数据给 AI 看：id 是通用语言，输出附中文标签供人读（孤儿 id 无标签）。
+    _tdi = writeup_learner.taxonomy_def()
+    def _zh(cat_or_dom, is_dom=False):
+        tax = _tdi.get("tax")
+        if not tax:
+            return ""
+        if is_dom:
+            lab = (tax["domains"].get(cat_or_dom) or {}).get("label") or {}
+        else:
+            for _d in tax["domains"].values():
+                _c = (_d.get("categories") or {}).get(cat_or_dom)
+                if _c:
+                    lab = _c.get("label") or {}
+                    break
+            else:
+                return ""
+        return " [%s]" % (lab.get("zh") or lab.get("en") or "") if (lab.get("zh") or lab.get("en")) else ""
+
+    log("[learn] category=%s%s%s" % (parsed["category"],
+         " (domain=%s)" % parsed["domain"] if parsed.get("domain") else "",
+         _zh(parsed["category"]) + _zh(parsed.get("domain"), is_dom=True) if parsed.get("domain") else _zh(parsed["category"])))
     if parsed.get("category_inferred"):
         log("[learn][hint] category was INFERRED (writeup 未声明 '- 题型:') -- "
             "audit 会标 inferred；预检/改标签可用 `taxonomy suggest` 与 "
@@ -770,7 +789,10 @@ def do_recall(args, cfg):
         dom = (_td["tax"] or {}).get("domains", {}).get(dom_id, {})
         recall_cats = list((dom.get("categories") or {}).keys())
         domain_of_call = dom_id
-        cat = "%s (domain=%s)" % ("/", dom_id)
+        _d_lab = dom.get("label") or {}
+        _d_zh = " [%s]" % (_d_lab.get("zh") or _d_lab.get("en")) \
+            if (_d_lab.get("zh") or _d_lab.get("en")) else ""
+        cat = "%s (domain=%s)%s" % ("/", dom_id, _d_zh)
         if getattr(args, "category", None):
             # domain+category 同时给：domain 归属校验后收窄到单 category
             narrowed = _WL.resolve_stated_category(args.category)
@@ -809,8 +831,18 @@ def do_recall(args, cfg):
         lessons = store.recall_lessons_multi(recall_cats, 20, query_tokens=qtokens)
     else:
         lessons = store.recall_lessons(cat, 20, query_tokens=qtokens)
-    print("== lessons for %s%s ==" %
-          (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else ""))
+    # 界面给人看，数据给 AI 看：id 主导 + 中文标签括注（孤儿/未注册 id 无括注）。
+    _zh_rc = ""
+    if _td.get("tax"):
+        for _d in _td["tax"]["domains"].values():
+            _c = (_d.get("categories") or {}).get(cat)
+            if _c:
+                _l = _c.get("label") or {}
+                if _l.get("zh") or _l.get("en"):
+                    _zh_rc = " [%s]" % (_l.get("zh") or _l.get("en"))
+                break
+    print("== lessons for %s%s%s ==" %
+          (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else "", _zh_rc))
     if not lessons:
         print("  (no writeup-quality lessons yet; bare auto solve records are "
               "excluded from recall -- count them with `fixations`)")
@@ -1058,11 +1090,16 @@ def do_taxonomy(args, cfg):
         top_cat, top_score = ranked[0]
         second = ranked[1][1] if len(ranked) > 1 else 0
         conf = "strong" if (top_score >= 2 and top_score >= second * 2) else "weak"
+        _zh_sug = {}
+        for _dom_id2, _dom2 in td["tax"]["domains"].items():
+            for _cid2, _c2 in (_dom2.get("categories") or {}).items():
+                _l2 = (_c2.get("label") or {})
+                _zh_sug[_cid2] = " [%s]" % (_l2.get("zh") or _l2.get("en")) if (_l2.get("zh") or _l2.get("en")) else ""
         for _cid, _sc in ranked:
-            log("[taxonomy][suggest]   candidate %-24s domain=%-10s score=%d"
-                % (_cid, _dom_of.get(_cid, "?"), _sc))
-        log("[taxonomy][suggest] suggestion: %s/%s (confidence=%s)"
-            % (_dom_of.get(top_cat, "?"), top_cat, conf))
+            log("[taxonomy][suggest]   candidate %-24s domain=%-10s score=%d%s"
+                % (_cid, _dom_of.get(_cid, "?"), _sc, _zh_sug.get(_cid, "")))
+        log("[taxonomy][suggest] suggestion: %s/%s (confidence=%s)%s"
+            % (_dom_of.get(top_cat, "?"), top_cat, conf, _zh_sug.get(top_cat, "")))
         for _cat, _name, _frag in matched[:6]:
             log("[taxonomy][suggest]   evidence: [%s] %s <- %r"
                 % (_cat, _name, _frag))
@@ -1099,8 +1136,15 @@ def do_taxonomy(args, cfg):
             con.close()
             return 1
         dry = bool(getattr(args, "dry_run", False))
-        log("[taxonomy][reclassify] target: %s (domain=%s)%s"
-            % (new_cat, td["domain_of"].get(new_cat, "?"),
+        _zh_rc = ""
+        _d_of = td["tax"]["domains"].get(td["domain_of"].get(new_cat, "")) or {}
+        for _cid3, _c3 in (_d_of.get("categories") or {}).items():
+            if _cid3 == new_cat:
+                _l3 = _c3.get("label") or {}
+                _zh_rc = " [%s]" % (_l3.get("zh") or _l3.get("en")) if (_l3.get("zh") or _l3.get("en")) else ""
+                break
+        log("[taxonomy][reclassify] target: %s (domain=%s)%s%s"
+            % (new_cat, td["domain_of"].get(new_cat, "?"), _zh_rc,
                " -- DRY RUN" if dry else ""))
         n_rows = n_lessons = n_merged = 0
         for cid, cname, old_cat in rows:
@@ -2392,8 +2436,8 @@ display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .legend{display:flex;flex-wrap:wrap;gap:10px 14px;justify-content:center;font-size:11.2px;color:var(--muted)}
 .legend i{width:7px;height:7px;border-radius:2px;display:inline-block;margin-right:4px;vertical-align:1px}
 .bars{display:flex;flex-direction:column;gap:10px;margin-top:3px}
-.bar-row{display:grid;grid-template-columns:56px 1fr 70px;align-items:center;gap:9px}
-.bar-name{font-size:11.6px;color:#3b506e}
+.bar-row{display:grid;grid-template-columns:108px 1fr 70px;align-items:center;gap:9px}
+.bar-name{font-size:11.6px;color:#3b506e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar-track{height:9px;border-radius:999px;background:#f2f7fd;overflow:hidden;position:relative}
 .bar-total,.bar-fill{position:absolute;left:0;top:0;height:100%;border-radius:999px}
 .bar-total{background:#dcebfb}
@@ -2494,7 +2538,7 @@ color:#7c8da4;font-size:11px;margin-top:24px}
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:12px">
         <span class="chip">#ctfpilot</span>
         <span class="chip" style="background:var(--green-s);border-color:#c9efdf;color:#0b7a53">轨迹记忆 v2</span>
-        <span class="chip"><span class="cat misc">misc</span><span class="cat reverse">reverse</span><span class="cat crypto">crypto</span><span class="cat forensics">forensics</span><span class="cat pwn">pwn</span></span>
+        <span class="chip" id="heroCats" style="gap:4px;flex-wrap:wrap"></span>
       </div>
     </div>
     <div class="hero-side">
@@ -2612,6 +2656,19 @@ const DATA = __DATA_JSON__;
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// 界面给人看，数据给 AI 看（evolve-20261201-03）：题型 id（api-datasec）是引擎
+// 与路由的通用语言；界面渲染中文标签（接口与API数据安全），id 退到 title 悬停
+// 对照；未注册/孤儿的 id 原样返回——问题显形而不是掩盖。
+const TAX_LBL = new Map();
+(() => { const tx = DATA.taxonomy; if (!tx || !tx.domains) return;
+  for (const d of Object.values(tx.domains)) {
+    // blob 里 categories[cid] 的值本身就是双语 label 字典 {zh,en}（引擎
+    // taxonomy_view 无嵌套 .label 键——宿主 client.js 归一化时会补嵌套，
+    // 本模板直接消费原始形状）。
+    for (const [cid, ct] of Object.entries(d.categories || {})) TAX_LBL.set(cid, ct || null);
+  } })();
+const catZh = c => { const l = TAX_LBL.get(c); return (l && (l.zh || l.en)) || c; };
+const catTip = c => { const z = catZh(c); return z === c ? c : z + '（' + c + '）'; };
 const fmt = n => Number(n).toLocaleString('zh-CN');
 
 $('#footTime').textContent = DATA.meta.generated;
@@ -2656,7 +2713,7 @@ const maxCat = Math.max(...DATA.bycat.map(x=>x.total),1);
 $('#catBars').innerHTML = DATA.bycat.map(c=>{
   const wT = Math.max(3,Math.round(c.total/maxCat*100));
   const wS = c.total?Math.round((c.solved||0)/maxCat*100):0;
-  return `<div class="bar-row"><div class="bar-name">${esc(c.cat)}</div>
+  return `<div class="bar-row"><div class="bar-name" title="${esc(catTip(c.cat))}">${esc(catZh(c.cat))}</div>
     <div class="bar-track"><span class="bar-total" style="width:${wT}%"></span><span class="bar-fill ${toneMap[c.cat]||''}" style="width:${wS}%"></span></div>
     <div class="bar-val"><b>${(c.solved||0)}</b>/${c.total}</div></div>`;
 }).join('');
@@ -2666,10 +2723,20 @@ const totM = DATA.modes.reduce((a,b)=>a+b.count,1);
 $('#modeStack').innerHTML = DATA.modes.map(m=>`<span style="width:${(m.count/totM*100).toFixed(1)}%;background:${mTone[m.mode]||'#dbe8f7'}" title="${m.mode} ${m.count}"></span>`).join('');
 $('#modeLegend').innerHTML = DATA.modes.map(m=>`<span><i style="background:${mTone[m.mode]||'#dbe8f7'}"></i>${esc(m.mode)} <b>${m.count}</b></span>`).join('');
 
+// hero 装饰徽章动态化（evolve-20261201-03）：题量 top-5 题型的中文标签，
+// 取代旧静态英文 id（曾误导用户以为是筛选项）。
+$('#heroCats').innerHTML = DATA.bycat.slice(0,5).map(c=>
+  `<span class="cat ${c.cat}" title="${esc(catTip(c.cat))}">${esc(catZh(c.cat))}</span>`).join('');
+
+// hero 装饰徽章动态化（evolve-20261201-03）：展示题量 top-5 题型的中文标签，
+// 取代旧静态英文 id（曾经误导用户以为是筛选项）。
+$('#heroCats').innerHTML = DATA.bycat.slice(0,5).map(c=>
+  `<span class="cat ${c.cat}" title="${esc(catTip(c.cat))}">${esc(catZh(c.cat))}</span>`).join('');
+
 const recent = DATA.challs.slice(0,8);
 $('#recentList').innerHTML = recent.map(c=>`
   <div class="lesson">
-    <span class="cat ${c.cat}">${esc(c.cat)}</span>
+    <span class="cat ${c.cat}" title="${esc(catTip(c.cat))}">${esc(catZh(c.cat))}</span>
     <div><div style="font-size:12px;color:#33465f">${esc(c.name)}</div>
     <div class="src">${c.solved?'✓ 已解出':'未解'} · ${esc(c.time||'')}</div></div>
   </div>`).join('') || '<div style="padding:16px;text-align:center;color:#7c8da4;font-size:12px">暂无记录</div>';
@@ -2684,7 +2751,7 @@ tabsEl.forEach(t=>t.addEventListener('click',()=>showTab(t.dataset.target)));
 
 const state={cat:'all',q:''};
 const cats=['all'].concat([...new Set(DATA.bycat.map(c=>c.cat))]);
-$('#catFilters').innerHTML = cats.map(c=>`<button class="fbtn ${c==='all'?'on':''}" data-cat="${c}">${c==='all'?'全部':c}</button>`).join('');
+$('#catFilters').innerHTML = cats.map(c=>`<button class="fbtn ${c==='all'?'on':''}" data-cat="${c}" title="${c==='all'?'' : esc(catTip(c))}">${c==='all'?'全部':esc(catZh(c))}</button>`).join('');
 $$('#catFilters .fbtn').forEach(b=>b.addEventListener('click',()=>{
   state.cat=b.dataset.cat;$$('#catFilters .fbtn').forEach(x=>x.classList.toggle('on',x===b));renderLedger();
 }));
@@ -2693,11 +2760,11 @@ $('#q').addEventListener('input',e=>{state.q=e.target.value.trim().toLowerCase()
 function renderLedger(){
   let rows = DATA.challs.slice();
   if(state.cat!=='all') rows=rows.filter(r=>r.cat===state.cat);
-  if(state.q) rows=rows.filter(r=>(r.name+r.cat).toLowerCase().includes(state.q));
+  if(state.q) rows=rows.filter(r=>(r.name+r.cat+catZh(r.cat)).toLowerCase().includes(state.q));
   $('#ledgerBody').innerHTML = rows.map(r=>`
     <tr data-name="${esc(r.name)}">
       <td><span class="name-cell">${esc(r.name)}</span></td>
-      <td><span class="cat ${r.cat}">${esc(r.cat)}</span></td>
+      <td><span class="cat ${r.cat}" title="${esc(catTip(r.cat))}">${esc(catZh(r.cat))}</span></td>
       <td><span class="pill ${r.solved?'ok':'no'}">${r.solved?'已解出':'未解'}</span></td>
       <td><span class="badge ${r.mode||'gray'}">${esc(r.mode||'')}</span></td>
       <td class="right muted">${r.flag?`<span style="font-family:Cascadia Code,Consolas,monospace;font-size:11px;color:#1b4d87">${esc(r.flag)}</span>`:'—'}</td>
@@ -2715,7 +2782,7 @@ function openDetail(name){
   const flag = rs.find(c=>c.solved&&c.flag)?.flag || '';
   $('#detailSub').textContent = latest.name;
   $('#detailGrid').innerHTML = `
-    <dt style="color:var(--muted)">题型</dt><dd><span class="cat ${latest.cat}">${esc(latest.cat)}</span></dd>
+    <dt style="color:var(--muted)">题型</dt><dd><span class="cat ${latest.cat}" title="${esc(catTip(latest.cat))}">${esc(catZh(latest.cat))}</span></dd>
     <dt style="color:var(--muted)">结果</dt><dd>${solved?'<span class="pill ok">已解出</span>':'<span class="pill no">未解</span>'}</dd>
     <dt style="color:var(--muted)">运行次数</dt><dd>${rs.length} 次</dd>
     <dt style="color:var(--muted)">模式</dt><dd><span class="badge ${latest.mode||'gray'}">${esc(latest.mode||'')}</span></dd>
@@ -2747,7 +2814,7 @@ $('#deepDetectors').innerHTML = detRowsHtml(DATA.detectors.filter(d=>d.phase!=='
 $('#lessonSummary').textContent = `${DATA.lessons.length} 条经验 · 覆盖 ${new Set(DATA.lessons.map(l=>l.cat)).size} 类题型`;
 $('#lessonList').innerHTML = DATA.lessons.map(l=>`
   <div class="lesson">
-    <span class="cat ${l.cat}">${esc(l.cat)}</span>
+    <span class="cat ${l.cat}" title="${esc(catTip(l.cat))}">${esc(catZh(l.cat))}</span>
     <div><div style="color:#33465f">${esc(l.tech)}</div>
     <div class="src">${esc(l.src||'')} · ${esc((l.snippet||'').slice(0,80))}</div></div>
   </div>`).join('') || '<div style="padding:16px;text-align:center;color:#7c8da4;font-size:12px">暂无经验</div>';
