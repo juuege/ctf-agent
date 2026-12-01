@@ -249,6 +249,8 @@ let toolsActionBroken = false // /ctf-tools install 注入失败模拟（错误 
 let continueBroken = false // /ctf-continue 注入失败模拟（未解出续攻必须显式上屏）
 let gateway404 = false // 网关路由未挂模拟（旧 Host + 新 client 版本偏斜 → HTTP 404）
 let dashboardEmpty = false // 空账本模拟（新装/清库：看板全零，操作屏必须仍可达）
+let dashboardPending = false // 待补战绩模拟（0.4.3：blob 附带 pendingWins 字段）
+let dashboardBroken = false // 看板拉取失败模拟（0.4.3：引擎状态徽章 ✗ 路径）
 let redrillStatusBlob = null // /ctf-redrill-status 测试响应（null → {}；设对象 → 原样 JSON）
 
 
@@ -324,14 +326,29 @@ function fakeRemoteExecute(sessionId, line) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'service: reachable\nresolve(ctf-quick): ok\nresolve(ctf-deep): ok\nresolve(ctf-redrill): ok' } } })
   }
   if (String(line).startsWith('/ctf-dashboard')) {
+    if (dashboardBroken) {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: 'CTFPilot 数据读取失败：no usable Python 3.10+ found' } } })
+    }
+    let payload = engineJson
     if (dashboardEmpty) {
-      const emptyJson = {
+      payload = {
         stats: { total: 0, solved: 0, rate: 0, checkpoints: 0, lessons: 0, attempts: 0, distinct: 0, challs: 0 },
         bycat: [], modes: [], challs: [], lessons: [], detectors: [], errors: [],
       }
-      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(emptyJson) } } })
     }
-    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(engineJson) } } })
+    if (dashboardPending) {
+      payload = { ...payload, pendingWins: {
+        count: 2,
+        items: [
+          { ts: '2026-12-01T03:31:50.000Z', name: '数据共享越权', category: 'web', flag: 'flag{7297cbee51c9277b5881378904b9dcc4}', attempts: 0, stuck: false },
+          { ts: '2026-12-01T03:12:04.000Z', name: '双生档案', category: 'crypto', flag: 'flag{twin}', attempts: 3, stuck: false },
+        ],
+      } }
+    }
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(payload) } } })
+  }
+  if (String(line).startsWith('/ctf-eval-suite')) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: '[eval-suite]六维回归门禁\n  smoke floor    : PASS\n  knowledge      : PASS\n  RESULT   : PASS (all gates met)' } } })
   }
   if (String(line).startsWith('/ctf-challenge-detail')) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(detailJson) } } })
@@ -1665,6 +1682,154 @@ const emptyToolsHtml = htmlOf(openEmptyTools())
 check('空账本: 工具管理屏可进入并渲染（缓存命中或重新拉取均可，不依赖台账）',
   emptyToolsHtml.includes('CTF 工具管理'),
   `html=${emptyToolsHtml.slice(0, 200)}`)
+
+/* ------------------------------------------------------------------ *
+ * 10c. 0.4.3 可发现性交付：引擎状态徽章 / 待补战绩卡 / 命令速查浮层 /
+ *     回归门禁按钮（驱动力：引擎全灭 4 天无感知 + 24 命令无速查入口）
+ * ------------------------------------------------------------------ */
+
+// —— 场景一：引擎健康 + 待补战绩可见（dashboard 正常，队列非空）——
+dashboardBroken = false
+dashboardEmpty = false
+dashboardPending = true
+lsStore.delete('ctfpilot.dashboard.v1')
+loaded.length = 0
+new Function(fs.readFileSync(CLIENT, 'utf8'))()
+const pluginPw = loaded[0].factory(requireShim)
+slotRegistrations.length = 0
+pluginPw.apply(ctx)
+React.reset()
+remoteCalls.length = 0
+const PanelPw = byName('main').Component
+React.render(PanelPw, { t })
+await flushat()
+const pwPanel1 = React.render(PanelPw, { t })
+const pwHtml1 = htmlOf(pwPanel1)
+check('0.4.3: 头部常显引擎健康徽章（引擎 ✓ pill）',
+  classesOf(pwPanel1).has('ctfp-pill--ok') && pwHtml1.includes('引擎 ✓'),
+  pwHtml1.slice(0, 160))
+check('0.4.3: 头部常显待补战绩徽章（待补 2，点击可达解题 tab）',
+  pwHtml1.includes('待补 2') && classesOf(pwPanel1).has('ctfp-pill--warn'),
+  pwHtml1.slice(0, 160))
+check('0.4.3: 头部有帮助按钮（命令速查入口）',
+  pwHtml1.includes('帮助'), `html=${pwHtml1.slice(0, 160)}`)
+
+// —— 命令速查浮层：点帮助 → 全命令对照表；三出口可用 ——
+const helpBtn = findAllByClass(pwPanel1, 'ctfp-btn').find((b) => b.type === 'button' && String(b.children[0]) === '帮助')
+if (!helpBtn) throw new Error('help button not found')
+helpBtn.props.onClick()
+const helpOpenRaw = React.render(PanelPw, { t })
+const helpComp = grabComponent(helpOpenRaw, (n) => /Cheatsheet/.test(n))
+if (!helpComp) throw new Error('CheatsheetOverlayHost missing after help click')
+const helpHtml = htmlOf(React.render(helpComp.type, helpComp.props))
+check('0.4.3: 帮助浮层渲染（标题/三列表头/关闭按钮）',
+  helpHtml.includes('操作与命令速查') && helpHtml.includes('你要做什么') && helpHtml.includes('面板哪里点') && helpHtml.includes('对话框命令') && helpHtml.includes('关闭'),
+  helpHtml.slice(0, 200))
+check('0.4.3: 速查表含四组场景（解题/精炼/演进/Host 内部）',
+  helpHtml.includes('解题流程') && helpHtml.includes('题库精炼与考核') && helpHtml.includes('系统演进与运维') && helpHtml.includes('Host 内部命令'))
+check('0.4.3: 速查表覆盖全部 24 个命令名（抽查含唯一零 UI 命令与新面板链）',
+  ['/ctf-solve-start', '/ctf-record-win', '/ctf-writeup', '/ctf-continue', '/ctf-eval-suite', '/ctf-redrill-diag', '/ctf-solving-state', '/ctf-ensure-workspace', '/ctf-tools', '/ctf-doctor']
+    .every((c) => helpHtml.includes(c)),
+  helpHtml.slice(0, 300))
+// 关闭按钮出口
+const closeBtn = findAllByClass(React.render(helpComp.type, helpComp.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '关闭')
+if (!closeBtn) throw new Error('help close button not found')
+closeBtn.props.onClick()
+const helpClosedHtml = htmlOf(React.render(PanelPw, { t }))
+check('0.4.3: 帮助浮层可关闭（关闭按钮出口）',
+  !helpClosedHtml.includes('你要做什么'),
+  helpClosedHtml.slice(0, 120))
+
+// —— 待补战绩卡：切到「正在解题」tab → 卡片全量可见 ——
+clickTab(React.render(PanelPw, { t }), '正在解题')
+const solveBoardComp = grabComponent(React.render(PanelPw, { t }), (n) => /SolvingBoard/.test(n))
+if (!solveBoardComp) throw new Error('SolvingBoard missing on solving tab')
+// SolvingBoard 是函数组件：先执行其渲染体，PendingWinsCard 元素才出现在树里。
+const solvingTree = React.render(solveBoardComp.type, solveBoardComp.props)
+const pendingCardComp = grabComponent(solvingTree, (n) => /PendingWins/.test(n))
+if (!pendingCardComp) throw new Error('PendingWinsCard missing on solving tab')
+const pendingCardHtml = htmlOf(React.render(pendingCardComp.type, pendingCardComp.props))
+check('0.4.3: 待补战绩卡渲染（条目名/分类/flag/引擎已恢复说明）',
+  pendingCardHtml.includes('待补战绩（2 条）') && pendingCardHtml.includes('数据共享越权') && pendingCardHtml.includes('web') && pendingCardHtml.includes('flag{7297cbee51c9277b5881378904b9dcc4}'),
+  pendingCardHtml.slice(0, 240))
+check('0.4.3: 待补卡片带重试元数据与「立即补记账」按钮',
+  pendingCardHtml.includes('已重试 3 次') && pendingCardHtml.includes('立即补记账'),
+  pendingCardHtml.slice(0, 240))
+// 点「立即补记账」→ POST /ctf-dashboard（drain 触发链）
+remoteCalls.length = 0
+const pwRetryBtn = findAllByClass(React.render(pendingCardComp.type, pendingCardComp.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '立即补记账')
+if (!pwRetryBtn) throw new Error('pending retry button not found')
+pwRetryBtn.props.onClick()
+await flushat()
+check('0.4.3: 「立即补记账」触发 POST /ctf-dashboard（Host drain 通道）+ 强制刷新',
+  remoteCalls.some((c) => c.line === '/ctf-dashboard' && c.method === 'POST'),
+  JSON.stringify(remoteCalls.slice(-4)))
+
+// —— 场景二：引擎不可用（dashboard error）→ 徽章翻 ✗ + 头部去体检直达 ——
+dashboardPending = false
+dashboardBroken = true
+lsStore.delete('ctfpilot.dashboard.v1')
+loaded.length = 0
+new Function(fs.readFileSync(CLIENT, 'utf8'))()
+const pluginBroken = loaded[0].factory(requireShim)
+slotRegistrations.length = 0
+pluginBroken.apply(ctx)
+React.reset()
+remoteCalls.length = 0
+const PanelBroken = byName('main').Component
+React.render(PanelBroken, { t })
+await flushat()
+const badPanel = React.render(PanelBroken, { t })
+const badHtml = htmlOf(badPanel)
+check('0.4.3: 引擎不可用 → 头部徽章翻 ✗（任何 tab 可见，不再只藏在知识库横幅）',
+  classesOf(badPanel).has('ctfp-pill--bad') && badHtml.includes('引擎 ✗'),
+  badHtml.slice(0, 160))
+check('0.4.3: 引擎不可用时仍可进工具/精炼/演进（六标签与帮助入口不依赖账本）',
+  ['工具管理', '题库精炼', '系统演进', '帮助'].every((l) => badHtml.includes(l)),
+  badHtml.slice(0, 200))
+dashboardBroken = false
+
+// —— 题库精炼：回归门禁按钮（/ctf-eval-suite 唯一零 UI 命令的补齐）——
+React.reset()
+const PanelEv = byName('main').Component
+React.render(PanelEv, { t })
+await flushat()
+clickTab(React.render(PanelEv, { t }), ['题库精炼', '训练场'])
+const arenaComp2 = grabComponent(React.render(PanelEv, { t }), (n) => /Arena/.test(n))
+if (!arenaComp2) throw new Error('ArenaPanel missing for eval-suite test')
+// 首帧 loading/缓存校验：effect 发起 stats 后 flushat 落地，再取数据帧找按钮。
+React.render(arenaComp2.type, arenaComp2.props)
+await flushat()
+await flushat()
+remoteCalls.length = 0
+const evalBtn = findAllByClass(React.render(arenaComp2.type, arenaComp2.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '回归门禁')
+if (!evalBtn) throw new Error('regression-gate button missing')
+evalBtn.props.onClick()
+await flushat()
+await flushat()
+const evalHtml = htmlOf(React.render(arenaComp2.type, arenaComp2.props))
+check('0.4.3: 题库精炼有「回归门禁」按钮 → POST /ctf-eval-suite → RESULT 上屏',
+  remoteCalls.some((c) => c.line === '/ctf-eval-suite' && c.method === 'POST') &&
+    evalHtml.includes('回归门禁') && /RESULT\s*:\s*PASS/.test(evalHtml),
+  `calls=${JSON.stringify(remoteCalls.slice(-4))} html=${evalHtml.slice(0, 200)}`)
+
+// —— 旧 Host 兼容：dashboard 无 pendingWins 字段 → 归一化零值，无 pending 徽章/卡片 ——
+dashboardPending = false
+lsStore.delete('ctfpilot.dashboard.v1')
+React.reset()
+remoteCalls.length = 0
+React.render(PanelEv, { t })
+await flushat()
+const compatPanel = React.render(PanelEv, { t })
+const compatHtml = htmlOf(compatPanel)
+check('0.4.3: 旧 Host（blob 无 pendingWins）兼容无徽章/卡片（count 归零，不炸）',
+  // 口径：查结构信号（warn pill 类）与动态文本（「待补战绩（N 条）」）——
+  // STYLE_TEXT 的 CSS 注释里合法含有「待补战绩卡」字样，不能作为断言面。
+  !classesOf(compatPanel).has('ctfp-pill--warn') && !/待补战绩（\d/.test(compatHtml),
+  compatHtml.slice(0, 120))
 
 /* ------------------------------------------------------------------ *
  * 汇总

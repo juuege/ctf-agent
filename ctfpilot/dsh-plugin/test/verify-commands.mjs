@@ -923,6 +923,16 @@ async function main() {
   check('record-win wa: 连点确认入口去重（队列仍 1 条且文案说明未重复入队）',
     /未重复入队/.test(String(rwBad2.text)) && PI.parsePendingWins(readFileSync(pendFile, 'utf8')).length === 1,
     String(rwBad2.text).slice(0, 160))
+  // dashboard 附带 pendingWins 字段（0.4.3 面板数据源）：入队后（缓存已作废）
+  // 引擎活着时拉一次看板，count=1 且条目字段齐——注意 attach 在 tryDrain 之前
+  // 读文件，首调返回必含队列快照（drain 异步在其后）。
+  const dashPendPre = await byName['ctf-dashboard'].handler({})
+  const dashPendJson = dashPendPre.kind === 'success' ? JSON.parse(String(dashPendPre.text)) : null
+  check('record-win wa: dashboard 附带 pendingWins 视图（count=1 + 条目名/分类/flag）',
+    Boolean(dashPendJson && dashPendJson.pendingWins) && dashPendJson.pendingWins.count === 1 &&
+      /wa-smoke/.test(JSON.stringify(dashPendJson.pendingWins.items || [])) &&
+      /flag\{wa-smoke-1\}/.test(JSON.stringify(dashPendJson.pendingWins.items || [])),
+    JSON.stringify(dashPendJson && dashPendJson.pendingWins).slice(0, 200))
   const rwGood = byName['ctf-record-win']
   const rwOk = await rwGood.handler({ rawInput: '--name wa-good --category misc --flag flag{wa-good-1}' })
   check('record-win wa: 引擎可用 → 记账成功',
@@ -946,6 +956,29 @@ async function main() {
   const dashNames = dashJson ? JSON.stringify(dashJson).slice(0, 5000) : ''
   check('record-win wa: 补记账与直记都真实落引擎账本（wa-smoke / wa-good 可见）',
     /wa-smoke/.test(dashNames) && /wa-good/.test(dashNames), String(dashNames).slice(0, 160))
+  check('record-win wa: drain 后 dashboard pendingWins 归零（摘除即作废缓存）',
+    dashJson && dashJson.pendingWins && dashJson.pendingWins.count === 0,
+    JSON.stringify(dashJson && dashJson.pendingWins))
+
+  // ---- 0.4.3 可发现性机制门：命令速查矩阵（COMMAND_CHEATSHEET ⊇ Host 命令全集）——
+  // 之后任何人往 Host 加 ctf-* 命令而不更新 client 速查表，本断言必红——
+  // 「面板按钮可发现」不再是文案承诺，而是测试锁死的交付纪律。
+  {
+    const clientSrc = readFileSync(path.join(ROOT, 'client.js'), 'utf8')
+    const cheatStart = clientSrc.indexOf('COMMAND_CHEATSHEET = [')
+    const cheatEnd = clientSrc.indexOf('function cheatsheetLang')
+    check('cheatsheet: client.js 含 COMMAND_CHEATSHEET 数据（速查表存在）',
+      cheatStart >= 0 && cheatEnd > cheatStart, `start=${cheatStart} end=${cheatEnd}`)
+    if (cheatStart >= 0 && cheatEnd > cheatStart) {
+      const cheatBlock = clientSrc.slice(cheatStart, cheatEnd)
+      const hostNames = commands.map((c) => c.name).filter((n) => /^ctf-/.test(n))
+      const covered = hostNames.filter((n) => cheatBlock.includes(`'/${n}'`))
+      const missing = hostNames.filter((n) => !covered.includes(n))
+      check(`cheatsheet: 速查表覆盖全部 ${hostNames.length} 个 Host 命令（不更新必红）`,
+        missing.length === 0,
+        `missing: ${missing.join(', ')} | covered ${covered.length}/${hostNames.length}`)
+    }
+  }
 
   // —— vendored runtime 端到端（2026-12-01 第二轮交付：裸机零依赖场景）。
   //  实锤驱动：别人从 GitHub 下载、裸 Windows、无 Python/TeleAgent——四层

@@ -2063,6 +2063,19 @@ async function registerCtfpilot(ctx, config = {}) {
   // 引擎恢复后自动补记账。写入 tmp+rename 原子替换；入口 name+flag 去重。
   // ------------------------------------------------------------------
   const pendingWinsFile = (dir) => path.join(dir, PENDING_WINS_NAME)
+  /** 面板用的待补战绩视图（网关 dashboard 附加字段）：每次现读队列文件
+   *  （微秒级 fs），不走签名缓存——入队/摘除都作废看板缓存，这里的值
+   *  与缓存快照同拍。条目截断 8 条防毒丸刷屏，flag 截新 64 字符。 */
+  function readPendingWinsView(dir) {
+    try {
+      const f = pendingWinsFile(dir)
+      if (!existsSync(f)) return { count: 0, items: [] }
+      const items = parsePendingWins(readFileSync(f, 'utf8'))
+        .filter((r) => !r.bad && r.entry && r.entry.name)
+        .map((r) => ({ ts: r.entry.ts || '', name: r.entry.name, category: r.entry.category || '', flag: String(r.entry.flag || '').slice(0, 64), attempts: Number(r.entry.attempts) || 0, stuck: !!r.entry.stuck }))
+      return { count: items.length, items: items.slice(0, 8) }
+    } catch { return { count: 0, items: [] } }
+  }
   function countPendingWins(dir) {
     try {
       const f = pendingWinsFile(dir)
@@ -2142,7 +2155,7 @@ async function registerCtfpilot(ctx, config = {}) {
           const tmp = file + '.tmp'
           writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '', 'utf8')
           renameSync(tmp, file)
-          if (done > 0) invalidateDashboardSnapshot()
+          if (done > 0 || kept.length !== items.length) invalidateDashboardSnapshot()
         }
       } catch (e) {
         try { logError(engineDir, 'pending-win', new Error(`queue rewrite failed: ${String((e && e.message) || e)}`), 'drain') } catch { /* 二次失败不吞原流程 */ }
@@ -2199,6 +2212,9 @@ async function registerCtfpilot(ctx, config = {}) {
       throw new Error('engine dashboard JSON parse failed')
     }
     cacheSet('dashboard', sig, blob)
+    // 待补战绩队列（write-ahead）：每次现读——入队/摘除都作废看板缓存，
+    // 面板从任一 tab 的 header 徽章与「正在解题」卡片都能看到（0.4.3）。
+    blob.pendingWins = readPendingWinsView(dir)
     // dashboard 走通 = 引擎链路健康 → 顺手补账（write-ahead 队列；内部有
     // 防重入与空队列快退，看板高频轮询下近零成本；失败静默留存下轮再试）。
     tryDrainPendingWins()
@@ -2272,6 +2288,7 @@ async function registerCtfpilot(ctx, config = {}) {
       const queueIt = (reason) => {
         const q = queuePendingWin(engineDir, { name, category: cat, flag, mode, summary })
         writeOpsLog(engineDir, { level: 'warn', event: 'record-win-queued', name: name.slice(0, 80), reason: String(reason).slice(0, 120), queued: q.queued, deduped: q.deduped })
+        if (q.queued) invalidateDashboardSnapshot()
         const where = q.deduped
           ? '与队列中已有条目一致，未重复入队。'
           : q.queued

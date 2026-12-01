@@ -275,6 +275,40 @@ window.__ModuleLoader__.load({
       'formClipboardFail': '剪贴板不可用：请手动复制上方文本发送。',
       'solvingTab': '正在解题',
       'solvingTabSub': '各会话的解题状态快照；点卡片跳转到对应对话',
+      // —— 引擎健康与待补战绩（0.4.3 可发现性整改）——
+      'statusEngineOk': '引擎 ✓',
+      'statusEngineBad': '引擎 ✗',
+      'statusEngineWait': '引擎…',
+      'statusEngineTitle': '本地引擎与 Python 运行时：✗ = 引擎链路不可用（看板拉不到数据）。点击去系统演进 → 工装体检看逐项诊断。',
+      'statusPendingBadge': '待补 {n}',
+      'statusPendingTitle': '{n} 条已确认战绩在引擎不可用期间安全暂存，引擎恢复后自动补记账。点击查看「正在解题」标签。',
+      'helpBtn': '帮助',
+      'helpTitle': '操作与命令速查',
+      'helpSub': '每个功能都有面板按钮；斜杠命令是对话框里的等效入口（输入 / 触发联想）。',
+      'helpClose': '关闭',
+      'helpColScene': '你要做什么',
+      'helpColWhere': '面板哪里点',
+      'helpColCmd': '对话框命令（等效）',
+      'helpGroupSolving': '解题流程',
+      'helpGroupSolvingSub': '从发起一题到战绩落账的完整闭环，全部有按钮',
+      'helpGroupRefinery': '题库精炼与考核（题库资产侧）',
+      'helpGroupEvolution': '系统演进与运维（插装/运行时侧）',
+      'helpGroupHost': 'Host 内部命令（面板自动调用，无需手敲）',
+      'helpLangProbe': 'zh',
+      // —— 待补战绩卡片（正在解题 tab）——
+      'pwTitle': '待补战绩（{n} 条）',
+      'pwSubOk': '引擎已恢复，正在自动补记账——本条结束后战绩计入台账，请勿重复记录。',
+      'pwSubBad': '引擎暂不可用期间你确认的战绩已安全暂存（一条不丢），引擎恢复后自动补记账；修复指引见「系统演进 → 工装体检」。',
+      'pwItemStuck': '已达重试上限，需人工重放',
+      'pwItemAttempts': '已重试 {n} 次',
+      'pwRetryNow': '立即补记账',
+      'pwRetryBusy': '补记账中…',
+      'pwGoDoctor': '去体检',
+      'pwNone': '暂无待补战绩。',
+      // —— 题库精炼：回归门禁按钮（0.4.3 唯一零 UI 命令补齐）——
+      'arenaEvalBtn': '回归门禁',
+      'arenaEvalBusy': '门禁运行中…',
+      'arenaEvalHint': '改动知识库/探测器后运行的六维回归门禁（预计 1~3 分钟，结果在下方回执区显示；PASS 才算改没改坏）',
       'solvingRefresh': '刷新快照',
       'solvingEmpty': '暂无在解题的会话：用主面板的「开始解题」标签发起一题即可。',
       'solvingRunning': '运行中',
@@ -542,6 +576,38 @@ window.__ModuleLoader__.load({
       'formClipboardFail': 'Clipboard unavailable: copy the text above and send manually.',
       'solvingTab': 'Solving',
       'solvingTabSub': 'Live status per conversation; click a card to jump to that conversation',
+      // —— Engine health & pending wins (0.4.3 discoverability) ——
+      'statusEngineOk': 'Engine ✓',
+      'statusEngineBad': 'Engine ✗',
+      'statusEngineWait': 'Engine…',
+      'statusEngineTitle': 'Local engine + Python runtime: ✗ means the engine chain is down (dashboard fetch fails). Click to open System Evolution → health check.',
+      'statusPendingBadge': 'Pending {n}',
+      'statusPendingTitle': '{n} confirmed solves are safely queued while the engine was unavailable; they replay automatically once it recovers. Click to open the Solving tab.',
+      'helpBtn': 'Help',
+      'helpTitle': 'Commands & where to click',
+      'helpSub': 'Every feature has a panel button; slash commands are equivalent conversation inputs (type / for autocomplete).',
+      'helpClose': 'Close',
+      'helpColScene': 'What you want',
+      'helpColWhere': 'Where to click',
+      'helpColCmd': 'Slash command (equivalent)',
+      'helpGroupSolving': 'Solving flow',
+      'helpGroupSolvingSub': 'Full loop from launching a challenge to ledger credit — all button-driven',
+      'helpGroupRefinery': 'Library refinery & exams (knowledge assets)',
+      'helpGroupEvolution': 'System evolution & ops (plugin/runtime)',
+      'helpGroupHost': 'Host-internal commands (panel invokes them; never type by hand)',
+      'helpLangProbe': 'en',
+      'pwTitle': 'Pending ledger entries ({n})',
+      'pwSubOk': 'Engine recovered — replaying automatically; solves land in the ledger when it finishes. Do not re-record.',
+      'pwSubBad': 'Solves confirmed while the engine was down are queued safely (nothing is lost) and replay automatically on recovery; fix guidance: System Evolution → health check.',
+      'pwItemStuck': 'retry cap reached, needs manual replay',
+      'pwItemAttempts': '{n} retries so far',
+      'pwRetryNow': 'Replay now',
+      'pwRetryBusy': 'Replaying…',
+      'pwGoDoctor': 'Health check',
+      'pwNone': 'Nothing pending.',
+      'arenaEvalBtn': 'Regression gate',
+      'arenaEvalBusy': 'Gate running…',
+      'arenaEvalHint': 'Six-dimension regression gate after changing knowledge/detectors (usually 1-3 minutes; verdict appears below; only PASS means the change is safe)',
       'solvingRefresh': 'Refresh snapshot',
       'solvingEmpty': 'No snapshot yet: launch a challenge via the Start-Solving tab above',
       'solvingRunning': 'running',
@@ -597,6 +663,64 @@ window.__ModuleLoader__.load({
       de: enCopy,
       ru: enCopy,
       pt: enCopy,
+    }
+
+    /* ============================================================
+     * 命令速查表（0.4.3 可发现性整改）——主叙事：每个功能都先有按钮，
+     * 斜杠命令只是对话输入框里的等效入口。分组按用户场景组织（而非按
+     * 命令字母序）：左列「你要做什么」→ 中列「面板哪里点」→ 右列等效命令。
+     * 覆盖纪律由测试强制：verify-commands.mjs 断言 Host 注册的每一个
+     * ctf-* 命令名都出现在本表里——将来新增命令不更新速查表，测试必红。
+     * ============================================================ */
+    const COMMAND_CHEATSHEET = [
+      {
+        groupKey: 'helpGroupSolving', subKey: 'helpGroupSolvingSub',
+        rows: [
+          { scene: { zh: '开始解一道新题（自动开新对话并注入题面）', en: 'Start a new challenge (new conversation, task injected)' }, where: { zh: '「开始解题」标签 → 表单', en: 'Start Solving tab → form' }, cmd: '/ctf-solve-start' },
+          { scene: { zh: '模型报出答案后，确认战绩落引擎账本', en: 'Confirm a reported flag into the engine ledger' }, where: { zh: '对话尾部的「确认提交」卡片（自动出现）', en: 'Submit-confirmation card at the conversation tail (automatic)' }, cmd: '/ctf-record-win' },
+          { scene: { zh: '已解出：停止本轮回合同步请求 writeup 归档', en: 'Solved: stop the round and request a writeup' }, where: { zh: '「正在解题」标签 → 卡片「标记已解出」', en: 'Solving tab → card action Mark solved' }, cmd: '/ctf-writeup' },
+          { scene: { zh: '未解出：同会话续攻（上下文全保留）', en: 'Not solved: keep attacking in the same conversation' }, where: { zh: '「正在解题」标签 → 卡片「标记未解出」', en: 'Solving tab → card action Mark not-solved' }, cmd: '/ctf-continue' },
+          { scene: { zh: '看某道题的完整解题时间线与本题经验', en: 'Inspect a challenge timeline and its lessons' }, where: { zh: '「知识库」标签 → 点题目行', en: 'Knowledge tab → click a challenge row' }, cmd: '/ctf-challenge-detail' },
+          { scene: { zh: '总览 KPI / 分类进度 / 台账 / 经验卡', en: 'Overview KPIs, category progress, ledger, lessons' }, where: { zh: '「知识库」标签（打开面板即拉取）', en: 'Knowledge tab (auto-loaded)' }, cmd: '/ctf-dashboard' },
+          { scene: { zh: '只要一行引擎统计摘要', en: 'Just the one-line engine stats' }, where: { zh: '「知识库」标签 KPI 区等效', en: 'Equivalent: Knowledge tab KPI block' }, cmd: '/ctf-stats' },
+        ],
+      },
+      {
+        groupKey: 'helpGroupRefinery', subKey: null,
+        rows: [
+          { scene: { zh: '手工记一次练兵（胜/败/秒解）', en: 'Manually log one arena attempt' }, where: { zh: '「题库精炼」标签 → 手工记练表单', en: 'Library Refinery tab → manual form' }, cmd: '/ctf-arena' },
+          { scene: { zh: '把台账已解题整批交练兵（重解+自验+入库）', en: 'Batch re-solve ledger challenges with self-verify' }, where: { zh: '「题库精炼」标签 → 批量重刷按钮', en: 'Library Refinery tab → batch drill button' }, cmd: '/ctf-drill-start' },
+          { scene: { zh: '发起/恢复闭卷考核（k-fold 交叉重刷）', en: 'Start or resume the closed-book exam (k-fold)' }, where: { zh: '「题库精炼」标签 → 考核区', en: 'Library Refinery tab → exam block' }, cmd: '/ctf-redrill-start' },
+          { scene: { zh: '看考核进度（fold/题数/剩余）', en: 'Check exam progress' }, where: { zh: '「题库精炼」标签 → 考核区（自动轮询）', en: 'Library Refinery tab → exam block (auto)' }, cmd: '/ctf-redrill-status' },
+          { scene: { zh: '暂停/恢复/终止考核', en: 'Pause / resume / stop the exam' }, where: { zh: '「题库精炼」标签 → 考核控制按钮', en: 'Library Refinery tab → exam controls' }, cmd: '/ctf-redrill-control' },
+          { scene: { zh: '考核结果审计与收尾归档', en: 'Audit exam results and finalize' }, where: { zh: '「题库精炼」标签 → 审计/收尾按钮', en: 'Library Refinery tab → audit/finalize buttons' }, cmd: '/ctf-redrill-audit' },
+          { scene: { zh: '考核收尾（结算写回）', en: 'Exam finalization write-back' }, where: { zh: '「题库精炼」标签 → 收尾按钮', en: 'Library Refinery tab → finalize button' }, cmd: '/ctf-redrill-finalize' },
+          { scene: { zh: '考核链路诊断（卡住时定位）', en: 'Diagnose a stuck exam pipeline' }, where: { zh: '「题库精炼」标签 → 诊断按钮', en: 'Library Refinery tab → diagnose button' }, cmd: '/ctf-redrill-diag' },
+          { scene: { zh: '知识库六维回归门禁（改卡片/探测器后必跑）', en: 'Six-dimension retrieval regression gate' }, where: { zh: '「题库精炼」标签 → 回归门禁按钮', en: 'Library Refinery tab → regression gate button' }, cmd: '/ctf-eval-suite' },
+        ],
+      },
+      {
+        groupKey: 'helpGroupEvolution', subKey: null,
+        rows: [
+          { scene: { zh: '工具健康快检 / 单装/更/卸 / 一键全装', en: 'Tool probe / install / update / uninstall / install-all' }, where: { zh: '「工具管理」标签（未装数有角标）', en: 'Tools tab (missing count is badged)' }, cmd: '/ctf-tools' },
+          { scene: { zh: '一键体检：引擎/Python/账本/网关/预设/日志', en: 'One-shot health check: engine/Python/ledger/gateway/presets/logs' }, where: { zh: '「系统演进」标签 → 工装体检按钮', en: 'System Evolution tab → health check button' }, cmd: '/ctf-doctor' },
+          { scene: { zh: '看引擎错误日志 / ops 运维流水', en: 'Read engine error / ops logs' }, where: { zh: '「系统演进」标签 → 日志按钮', en: 'System Evolution tab → logs button' }, cmd: '/ctf-logs' },
+          { scene: { zh: '三个 CTF 预设的解析诊断', en: 'Diagnose the three CTF agent presets' }, where: { zh: '「系统演进」标签 → 预设审计按钮', en: 'System Evolution tab → preset audit button' }, cmd: '/ctf-preset-audit' },
+          { scene: { zh: '引擎自我改进提案的人审（采纳/驳回）', en: 'Human review of engine self-improvement proposals' }, where: { zh: '「系统演进」标签 → 提案卡片', en: 'System Evolution tab → proposal cards' }, cmd: '/ctf-rsi' },
+          { scene: { zh: '研究队列：添加草稿/补证据/入库', en: 'Research queue: draft, evidence, ingest' }, where: { zh: '「系统演进」标签 → 研究队列卡片', en: 'System Evolution tab → research card' }, cmd: '/ctf-research' },
+        ],
+      },
+      {
+        groupKey: 'helpGroupHost', subKey: null,
+        rows: [
+          { scene: { zh: '各解题会话运行态/flag 扫描（状态板数据源）', en: 'Per-session running state & flag scan (board source)' }, where: { zh: '「正在解题」标签自动轮询', en: 'Solving tab polls automatically' }, cmd: '/ctf-solving-state' },
+          { scene: { zh: '确保 CTF-worker 工作区存在（开对话前置）', en: 'Ensure the CTF-worker workspace exists' }, where: { zh: '面板自动调用（开始解题/工具安装链内）', en: 'Panel invokes it automatically' }, cmd: '/ctf-ensure-workspace' },
+        ],
+      },
+    ]
+    /** 速查表场景文案取词：helpLangProbe 探测宿主界面语言，未识别回英文。 */
+    function cheatsheetLang(t) {
+      try { return t('helpLangProbe') === 'zh' ? 'zh' : 'en' } catch (_e) { return 'en' }
     }
 
     /* ============================================================
@@ -809,6 +933,43 @@ window.__ModuleLoader__.load({
 .ctfp-tab__badge--run{color:#8a4b00;background:#ffe8bf;border:1px solid #e8b665}
 .ctfp-tab__badge--warn{color:var(--dsw-alias-label-secondary,#667085);background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.14));border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35))}
 .ctfp-tab__dot{display:inline-block;width:7px;height:7px;margin-left:6px;border-radius:50%;background:var(--dsw-alias-state-success-primary,#22c55e);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-success-primary,#22c55e) 18%,transparent);vertical-align:1px;animation:ctfp-pulse 2.2s ease-in-out infinite}
+/* —— 0.4.3 可发现性：头部状态行 / 命令速查浮层 / 待补战绩卡 —— */
+/* 头部动作组（帮助 + 刷新并排，窄屏自动换行） */
+.ctfp-head__acts{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 常显状态行：引擎健康 + 待补战绩两枚药丸，任何标签页一眼可见 */
+.ctfp-statusline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex-basis:100%;margin-top:2px}
+.ctfp-pill{font:inherit;font-size:11.5px;font-weight:600;cursor:pointer;border-radius:999px;padding:2px 11px;display:inline-flex;align-items:center;gap:5px;border:1px solid;font-variant-numeric:tabular-nums;transition:filter .15s ease,opacity .15s ease}
+.ctfp-pill:hover:not(:disabled){filter:brightness(1.05)}
+.ctfp-pill--ok{color:#1e7a34;background:#e2f5e7;border-color:#9fd9ae;cursor:default}
+.ctfp-pill--bad{color:#b3261e;background:#fdeceb;border-color:#e7a9a5}
+.ctfp-pill--wait{color:var(--dsw-alias-label-secondary,#667085);background:var(--dsh-alias-interactive-bg-hover,var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12)));border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.35));cursor:default}
+.ctfp-pill--warn{color:#8a4b00;background:#ffe8bf;border-color:#e8b665;box-shadow:inset 0 0 0 1px rgba(138,75,0,.12)}
+/* 命令速查浮层：遮罩 + 居中卡片（overflow 内滚），Escape 可达 */
+.ctfp-helpmask{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,#000 42%,transparent);padding:28px}
+.ctfp-helpbox{background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--ctfp-radius-lg);box-shadow:0 18px 44px rgba(0,0,0,.22);max-width:860px;width:100%;max-height:min(84vh,760px);display:flex;flex-direction:column;overflow:hidden}
+.ctfp-helpbox__head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
+.ctfp-helpbox__title{margin:0;font-size:15.5px;font-weight:680}
+.ctfp-helpscroll{overflow:auto;padding:14px 18px 18px;display:flex;flex-direction:column;gap:16px}
+.ctfp-helpgrp__t{margin:0 0 8px;font-size:12.5px;font-weight:680;color:var(--dsw-alias-label-primary,#1a1a1a);letter-spacing:.01em;border-left:3px solid var(--dsw-alias-state-business-primary,#3b82f6);padding-left:8px}
+.ctfp-helptbl{width:100%;border-collapse:collapse;font-size:12.5px}
+.ctfp-helptbl th{text-align:left;font-size:11.5px;font-weight:600;color:var(--dsw-alias-label-secondary,#667085);padding:4px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.3));white-space:nowrap}
+.ctfp-helptbl td{padding:7px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.16));vertical-align:top;line-height:1.5}
+.ctfp-helptbl tr:last-child td{border-bottom:none}
+.ctfp-helptbl td:last-child{white-space:nowrap}
+.ctfp-helptbl__where{color:var(--dsw-alias-label-secondary,#667085);min-width:180px}
+/* 待补战绩卡：警示容器（琥珀左边条），引擎态说明 + 条目列表 + 动作行 */
+.ctfp-pending{display:flex;flex-direction:column;gap:6px;border:1px solid #e8b665;background:#fff9ee;border-radius:var(--ctfp-radius);padding:12px 14px;margin-bottom:12px}
+[data-ds-dark-theme] .ctfp-pending{background:color-mix(in srgb,#8a4b00 14%,transparent);border-color:color-mix(in srgb,#e8b665 55%,transparent)}
+.ctfp-pending__head{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between}
+.ctfp-pending__list{display:flex;flex-direction:column;gap:5px;margin:2px 0 0;padding:0;list-style:none}
+.ctfp-pending__list li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12.5px}
+.ctfp-pending__name{font-weight:600;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctfp-pending__meta{color:var(--dsw-alias-label-secondary,#667085);font-size:11.5px;white-space:nowrap}
+.ctfp-pending__actions{display:flex;align-items:center;gap:8px;margin-top:4px}
+[data-ds-dark-theme] .ctfp-pill--ok{color:#7ee2a0}
+[data-ds-dark-theme] .ctfp-pill--bad{color:#f3a29c}
+[data-ds-dark-theme] .ctfp-pill--warn{color:#ffd39a}
+[data-ds-dark-theme] .ctfp-helpbox{background:var(--dsw-alias-bg-base,#18181b)}
 /* 知识库二级分段（不复用主标签下划线，避免两排 tab 视觉混淆） */
 .ctfp-seg{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,#eef1f6);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));align-self:flex-start;max-width:100%;flex-wrap:wrap}
 .ctfp-seg-btn{font:inherit;font-size:12.5px;font-weight:500;cursor:pointer;color:var(--dsw-alias-label-secondary,#667085);background:transparent;border:1px solid transparent;border-radius:999px;padding:4px 12px;display:inline-flex;align-items:center;gap:6px;transition:background-color .15s ease,color .15s ease,box-shadow .15s ease}
@@ -1091,7 +1252,18 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         distinct: num(rawStats.distinct, 0),
         challs: num(rawStats.challs, challs.length),
       }
-      return { stats, bycat, challs, lessons, detectors, modes, errors }
+      // 待补战绩队列（0.4.3）：write-ahead 队列的面板视图，防御性归一化——
+      // 缺失/形状不对时回 { count: 0, items: [] }（旧缓存/旧 Host 均安全）。
+      const rawPW = root.pendingWins && typeof root.pendingWins === 'object' ? root.pendingWins : null
+      const pendingWins = rawPW
+        ? {
+            count: num(rawPW.count, 0),
+            items: (Array.isArray(rawPW.items) ? rawPW.items : [])
+              .filter((p) => p && typeof p === 'object')
+              .map((p) => ({ ts: str(p.ts, ''), name: str(p.name, ''), category: str(p.category, ''), flag: str(p.flag, ''), attempts: num(p.attempts, 0), stuck: truthy(p.stuck) })),
+          }
+        : { count: 0, items: [] }
+      return { stats, bycat, challs, lessons, detectors, modes, errors, pendingWins }
     }
 
     /** 台账搜索串缓存：每行 name/cat/mode/flag 只小写拼接一次，输入时纯
@@ -2100,6 +2272,34 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
       }
 
+      /** 回归门禁（0.4.3）：/ctf-eval-suite 唯一零 UI 命令的补齐。改知识库/
+       *  探测器/卡片后必须跑的六维门禁——agent 侧纪律里早写死（adopt 强制
+       *  跟进），但用户手动触发只能手敲命令。此处与批量重刷共回执区。 */
+      async function runEvalSuite() {
+        if (busyRef.current) return
+        busyRef.current = true
+        setBusy(true)
+        setDrillMsg('')
+        setDrillKind('')
+        try {
+          const out = await panelDataFetch('/ctf-eval-suite', { method: 'POST' })
+          const oc = remoteOutcome(out)
+          if (oc.ok) {
+            setDrillMsg(oc.text)
+            setDrillKind(/RESULT\s*:\s*PASS/.test(oc.text) ? 'ok' : 'bad')
+          } else {
+            setDrillMsg(oc.text || t('arenaDrillFailed'))
+            setDrillKind('bad')
+          }
+        } catch (_err) {
+          setDrillMsg(String((_err && _err.message) || _err))
+          setDrillKind('bad')
+        } finally {
+          busyRef.current = false
+          setBusy(false)
+        }
+      }
+
       /** 面板动作（审计/收尾）：独立命令，不经 control。 */
       async function redrillMisc(cmd, label) {
         if (rdBusyRef.current) return
@@ -2330,6 +2530,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           disabled: busy,
           title: t('arenaDrillHint'),
         }, busy ? t('arenaDrillBusy') : t('arenaDrillBtn')),
+        // 回归门禁（0.4.3）：唯一直到这版还要手敲的面向用户命令，补上面板按钮。
+        h('button', {
+          className: 'ctfp-btn',
+          type: 'button',
+          onClick: () => { void runEvalSuite() },
+          disabled: busy,
+          title: t('arenaEvalHint'),
+        }, busy ? t('arenaEvalBusy') : t('arenaEvalBtn')),
         drillMsg
           ? h('div', {
               className: drillKind === 'ok' ? 'ctfc-status ctfc-status--ok' : 'ctfc-status ctfc-status--bad',
@@ -2778,6 +2986,106 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       )
     }
 
+    /* ============================================================
+     * UI-0a：命令速查浮层（0.4.3 可发现性整改）。
+     * 「功能都有按钮、命令是等效入口」的对照表——数据来自
+     * COMMAND_CHEATSHEET；覆盖完整性由 verify-commands 断言兜底。
+     * 出口三个：右上关闭按钮 / 遮罩点击 / Escape。
+     * ============================================================ */
+    /** 速查表双语字段取词（供浮层渲染共用）。 */
+    function cheatsheetPick(lang, v) {
+      return v && typeof v === 'object' ? String(v[lang] || v.en || v.zh || '') : String(v || '')
+    }
+
+    function CheatsheetOverlayHost(props) {
+      const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
+      const onClose = typeof props.onClose === 'function' ? props.onClose : null
+      return h('div', {
+        className: 'ctfp-helpmask',
+        role: 'dialog',
+        tabIndex: -1,
+        onClick: () => { if (onClose) onClose() },
+        onKeyDown: (e) => { if (e && (e.key === 'Escape' || e.key === 'Esc') && onClose) onClose() },
+      },
+      h('div', { className: 'ctfp-helpbox', onClick: (e) => { e.stopPropagation() } },
+        h('div', { className: 'ctfp-helpbox__head' },
+          h('div', null,
+            h('h2', { className: 'ctfp-helpbox__title' }, t('helpTitle')),
+            h('p', { className: 'ctfp-sub', style: { margin: '2px 0 0' } }, t('helpSub'))),
+          h('button', { className: 'ctfp-btn', type: 'button', onClick: () => { if (onClose) onClose() } }, t('helpClose'))),
+        h('div', { className: 'ctfp-helpscroll' },
+          COMMAND_CHEATSHEET.map((grp) =>
+            h('section', { key: 'help-grp-' + grp.groupKey, className: 'ctfp-helpgrp' },
+              h('h3', { className: 'ctfp-helpgrp__t' }, t(grp.groupKey)),
+              grp.subKey ? h('p', { className: 'ctfp-sub', style: { margin: '2px 0 6px' } }, t(grp.subKey)) : null,
+              h('table', { className: 'ctfp-helptbl' },
+                h('thead', null, h('tr', null,
+                  h('th', null, t('helpColScene')),
+                  h('th', null, t('helpColWhere')),
+                  h('th', null, t('helpColCmd')))),
+                h('tbody', null, grp.rows.map((row, i) =>
+                  h('tr', { key: 'help-row-' + grp.groupKey + '-' + i },
+                    h('td', null, cheatsheetPick(cheatsheetLang(t), row.scene)),
+                    h('td', { className: 'ctfp-helptbl__where' }, cheatsheetPick(cheatsheetLang(t), row.where)),
+                    h('td', null, h('code', { className: 'ctfp-sflag' }, row.cmd)))))))))))
+    }
+
+    /* ============================================================
+     * UI-0b：待补战绩卡（「正在解题」tab 顶部，0.4.3）。
+     * write-ahead 队列的面板投影：引擎不可用期间确认的战绩在此全量
+     * 可见（引擎状态、条目、重试次数），并提供「立即补记账」与「去体检」。
+     * 数据源：dashboard blob 的 pendingWins 字段（Host 侧每次现读队列
+     * 文件，入队/摘除均作废看板缓存，同拍一致）。
+     * ============================================================ */
+    function PendingWinsCard(props) {
+      const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
+      const pendingWins = props && props.pendingWins && typeof props.pendingWins === 'object'
+        ? props.pendingWins : { count: 0, items: [] }
+      const engineOk = Boolean(props && props.engineOk)
+      const onRetry = typeof props.onRetry === 'function' ? props.onRetry : null
+      const onDoctor = typeof props.onDoctor === 'function' ? props.onDoctor : null
+      const [busy, setBusy] = useState(false)
+      const [msg, setMsg] = useState('')
+      const busyRef = useRef(false)
+      if (!pendingWins || num(pendingWins.count, 0) <= 0) return null
+      const items = Array.isArray(pendingWins.items) ? pendingWins.items : []
+      const doRetry = async () => {
+        if (busyRef.current) return
+        busyRef.current = true
+        setBusy(true)
+        setMsg('')
+        try {
+          if (onRetry) await onRetry()
+        } catch (_e) { /* 轮询链路失败静默：下拍自动补账兜底 */ }
+        finally { busyRef.current = false; setBusy(false) }
+      }
+      return h('div', { className: 'ctfp-pending', role: 'status' },
+        h('div', { className: 'ctfp-pending__head' },
+          h('strong', null, t('pwTitle', { n: pendingWins.count })),
+          engineOk
+            ? h('span', { className: 'ctfp-runstate' }, t('statusEngineOk'))
+            : h('button', { className: 'ctfp-btn', type: 'button', onClick: () => { if (onDoctor) onDoctor() } }, t('pwGoDoctor'))),
+        h('p', { className: 'ctfp-sub', style: { margin: '4px 0 6px', whiteSpace: 'normal' } },
+          engineOk ? t('pwSubOk') : t('pwSubBad')),
+        items.length
+          ? h('ul', { className: 'ctfp-pending__list' },
+              items.map((p, i) => h('li', { key: 'pw-' + i },
+                h('span', { className: 'ctfp-pending__name' }, String(p.name || '')),
+                p.category ? h('span', { className: 'ctfp-badge' }, String(p.category)) : null,
+                p.flag ? h('code', { className: 'ctfp-sflag' }, String(p.flag)) : null,
+                p.stuck
+                  ? h('span', { className: 'ctfp-pending__meta', role: 'alert' }, t('pwItemStuck'))
+                  : (num(p.attempts, 0) > 0 ? h('span', { className: 'ctfp-pending__meta' }, t('pwItemAttempts', { n: p.attempts })) : null),
+                p.ts ? h('span', { className: 'ctfp-pending__meta' }, String(p.ts).replace('T', ' ').slice(0, 19)) : null)))
+          : null,
+        (onRetry && !engineOk) || (onRetry && engineOk)
+          ? h('div', { className: 'ctfp-pending__actions' },
+              h('button', { className: 'ctfp-btn', type: 'button', disabled: busy, onClick: () => { void doRetry() } },
+                busy ? t('pwRetryBusy') : t('pwRetryNow')),
+              msg ? h('span', { className: 'ctfp-catcount' }, msg) : null)
+          : null)
+    }
+
     /**
      * 主面板：标签顺序按日常动线固定——
      *   开始解题 → 正在解题 → 工具管理 → 知识库 → 题库精炼 → 系统演进。
@@ -2803,6 +3111,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [lessonQuery, setLessonQuery] = useState('')
       /** 主标签：solve | solving | tools | knowledge | refinery | evolution；首访默认开始解题。 */
       const [tab, setTabRaw] = useState(() => readPersistedTab())
+      /** 命令速查浮层开关（头部「帮助」按钮，0.4.3）。 */
+      const [helpOpen, setHelpOpen] = useState(false)
       /** 模块级订阅（看板缓存/解题板）驱动的角标刷新计数。 */
       const [, setBadgeTick] = useState(0)
 
@@ -2913,6 +3223,44 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         [h('span', null, '↻'), h('span', null, t('refresh'))],
       )
 
+      // —— 引擎健康 + 待补战绩常显徽章（0.4.3 可发现性整改）——
+      // 实锤驱动：引擎因解释器缺失自 11-27 起全灭 4 天，用户只在解出错题
+      // 点记账时才撞见——状态只在知识库 tab 的横幅里隐性存在。现在把它升到
+      // 面板头部，任何 tab 一眼可见：✓ = 引擎链路活着；✗ = 引擎不可用，
+      // 点击直达系统演进体检；待补 N = write-ahead 队列里安全暂存的战绩，
+      // 点击直达「正在解题」卡片。数据零额外请求：引擎态看 dashboard 拉取
+      // 成败，待补数随 blob 一起回。
+      const engineOk = status === 'ok' || status === 'empty'
+      const pendingData = blob && blob.pendingWins ? blob.pendingWins : null
+      const pendingCount = pendingData ? num(pendingData.count, 0) : 0
+      const enginePill = h(
+        'button',
+        {
+          className: 'ctfp-pill ctfp-pill--' + (engineOk ? 'ok' : status === 'error' ? 'bad' : 'wait'),
+          type: 'button',
+          title: t('statusEngineTitle'),
+          onClick: () => { if (!engineOk) selectTab('evolution') },
+        },
+        engineOk ? t('statusEngineOk') : status === 'error' ? t('statusEngineBad') : t('statusEngineWait'),
+      )
+      const pendingPill = pendingCount > 0
+        ? h(
+            'button',
+            {
+              className: 'ctfp-pill ctfp-pill--warn',
+              type: 'button',
+              title: t('statusPendingTitle', { n: pendingCount }),
+              onClick: () => { selectTab('solving') },
+            },
+            t('statusPendingBadge', { n: pendingCount }),
+          )
+        : null
+      const helpButton = h(
+        'button',
+        { className: 'ctfp-btn', type: 'button', onClick: () => { setHelpOpen(true) }, 'aria-label': t('helpTitle') },
+        t('helpBtn'),
+      )
+
       // —— 标签角标：只读模块级缓存，不额外发请求 ——
       const board = readSolveBoard()
       let runningCount = 0
@@ -2957,8 +3305,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                 'header',
                 { className: 'ctfp-head' },
                 h('div', null, h('h1', { className: 'ctfp-title' }, t('panelTitle')), h('p', { className: 'ctfp-sub' }, t('panelSub'))),
-                refreshButton,
+                h('div', { className: 'ctfp-head__acts' }, helpButton, refreshButton),
+                // 常显状态行：引擎健康 + 待补战绩（任何 tab 一眼可见，0.4.3）。
+                h('div', { className: 'ctfp-statusline' }, enginePill, pendingPill),
               ),
+
+              // 命令速查浮层（头部「帮助」按钮唤起，0.4.3）：Escape/遮罩/关闭钮三出口。
+              helpOpen ? h(CheatsheetOverlayHost, { t, onClose: () => { setHelpOpen(false) } }) : null,
 
               // 状态面：失败时全局横幅（带重试）。加载/空态不再霸占整屏——
               // 工具管理/题库精炼/系统演进不依赖账本数据，账本为空或读取失败
@@ -3017,7 +3370,20 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                 tab === 'refinery' ? h(ArenaPanel, { t }) : null,
                 // —— 系统演进：工装体检 + RSI 提案 + 研究队列（只动插件/预设）——
                 tab === 'evolution' ? h(SelfEvoPanel, { t }) : null,
-                tab === 'solving' ? h(SolvingBoard, { t }) : null,
+                tab === 'solving'
+                  ? h(SolvingBoard, {
+                      t,
+                      // 待补战绩卡（0.4.3）：数据随 dashboard blob 回传；引擎态同步给卡片；
+                      // 「立即补记账」= POST dashboard（成功路径 Host 自动 drain）+ 强刷。
+                      pendingWins: blob ? blob.pendingWins : null,
+                      engineOk,
+                      onRetry: async () => {
+                        await panelDataFetch('/ctf-dashboard', { method: 'POST' })
+                        void loadPanel({ force: true })
+                      },
+                      onDoctor: () => { selectTab('evolution') },
+                    })
+                  : null,
                 tab === 'solve' ? h(SolveFormPanel, { t }) : null,
                 tab === 'tools' ? h(ToolsPanel, { t }) : null,
               ),
@@ -4184,6 +4550,12 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function SolvingBoard(props) {
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
       const [sessions, setSessions] = useState(() => readSolveBoard())
+      // 待补战绩卡（0.4.3）：write-ahead 队列在面板里的常驻投影——引擎不可用
+      // 期间确认的战绩在顶部件全量可见，不再需要命令或读文件才能知道。
+      const pendingWins = props && props.pendingWins && typeof props.pendingWins === 'object' ? props.pendingWins : null
+      const engineOk = Boolean(props && props.engineOk)
+      const onRetry = typeof (props && props.onRetry) === 'function' ? props.onRetry : null
+      const onDoctor = typeof (props && props.onDoctor) === 'function' ? props.onDoctor : null
 
       useEffect(() => {
         const unsub = subscribeSolveBoard(() => { setSessions(readSolveBoard()) })
@@ -4228,6 +4600,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         { className: 'ctfp-section' },
         h('h2', null, t('solvingTab')),
         h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('solvingTabSub')),
+        // 待补战绩卡：count=0 时组件自返回 null（零噪音）。
+        h(PendingWinsCard, { t, pendingWins: pendingWins || { count: 0, items: [] }, engineOk, onRetry, onDoctor }),
         h(
           'div',
           { className: 'ctfp-toolbar' }, [
