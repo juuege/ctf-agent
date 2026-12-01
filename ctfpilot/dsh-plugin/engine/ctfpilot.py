@@ -25,6 +25,7 @@ import argparse
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import time
@@ -1002,7 +1003,7 @@ rowkind AS (
     """).fetchall()
 
     lesson_rows = conn.execute("""
-        SELECT category, technique, when_to_use, snippet,
+        SELECT id, category, technique, when_to_use, snippet,
                datetime(ts, 'unixepoch', 'localtime') AS ts_str
         FROM lessons ORDER BY id DESC LIMIT 50
     """).fetchall()
@@ -1043,10 +1044,10 @@ rowkind AS (
                "flag": r["flag"] or "", "time": r["ts_str"] or "",
                "kind": r["kind"]
               } for r in chall_rows]
-    lessons = [{"cat": r["category"], "tech": r["technique"],
-               "src": r["when_to_use"], "snippet": (r["snippet"] or "")[:300],
-               "time": r["ts_str"] or ""
-              } for r in lesson_rows]
+    lessons = [{"id": r["id"], "cat": r["category"], "tech": r["technique"],
+                "src": r["when_to_use"], "snippet": (r["snippet"] or "")[:300],
+                "time": r["ts_str"] or ""
+               } for r in lesson_rows]
     detectors = [{"phase": r["phase"], "detector": r["detector"],
                   "attempts": r["attempts"], "hits": r["hits"] or 0
                  } for r in det_rows]
@@ -1611,6 +1612,102 @@ def do_challenge_detail(args, cfg):
             for r in les_rows
         ],
         "attempt_count": len(att_rows),
+    }
+    sys.stdout.write(json.dumps(record, ensure_ascii=False))
+    return 0
+
+
+def _writeup_for_lesson(cfg, when_to_use):
+    """Parse the writeup title in a when_to_use/src field and locate the local body file.
+
+    Returns (title, abs_path_or_None). learn-writeup generated when_to_use in the form
+    "challenge looks like X; recall from writeup '<title>'"; non-writeup rows (worked on '…')
+    have no title → ('', None).
+    """
+    m = re.search(r"recall from writeup '((?:[^']|\\')+)'", when_to_use or "")
+    if not m:
+        return "", None
+    title = m.group(1)
+    wu_dir = path_under_project(os.path.join("writeups"))
+    cand = os.path.join(wu_dir, title + ".md")
+    if os.path.isfile(cand):
+        return title, os.path.abspath(cand)
+    # Date directory distribution (writeups/2026-11-17/xxx.md): title basename is only
+    # the last segment after splitting on '/', so search across date directories.
+    base = os.path.basename(title)
+    try:
+        for entry in sorted(os.listdir(wu_dir)):
+            p = os.path.join(wu_dir, entry, base + ".md")
+            if os.path.isfile(p):
+                return title, os.path.abspath(p)
+    except OSError:
+        pass
+    return title, None
+
+
+def do_lesson_detail(args, cfg):
+    """Full entry for a single lesson card: all library fields + linked challenge + writeup body.
+
+    The snippet returned by dashboard is truncated at 300 characters and cannot be expanded —
+    this is the sole source for the sidebar card "click to view details":
+      - lessons full row (when_to_use / snippet full text / tags / hit_count / success_count / last_used)
+      - LEFT JOIN challenges to get the source challenge (name/solved/mode)
+      - writeup body: when a when_to_use contains `recall from writeup '<title>'`, attempt to read
+        writeups/<title>.md (first 32KB); if no body file exists, set body to None
+        (remote-source lessons only have a summary). JSON output to stdout.
+    """
+    import sqlite3
+    import datetime as _dt
+    db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("""
+        SELECT l.id, l.category, l.technique, l.when_to_use, l.snippet, l.tags,
+               l.hit_count, l.success_count, l.last_used, l.challenge_id,
+               datetime(l.ts, 'unixepoch', 'localtime') AS ts_str,
+               c.name AS chall_name, c.solved AS chall_solved, c.mode AS chall_mode
+        FROM lessons l LEFT JOIN challenges c ON c.id = l.challenge_id
+        WHERE l.id = ?""", (int(args.id),)).fetchone()
+    if row is None:
+        log("[error] lesson not found (pass --id N; see dashboard lessons[].id)")
+        return 2
+
+    def _ts(v):
+        try:
+            f = float(v or 0)
+            return _dt.datetime.fromtimestamp(f).strftime("%Y-%m-%d %H:%M:%S") if f > 0 else ""
+        except (TypeError, ValueError, OSError):
+            return ""
+
+    writeup = {"title": "", "path": None, "bytes": 0, "body": None}
+    title, wu_path = _writeup_for_lesson(cfg, row["when_to_use"] or "")
+    writeup["title"] = title
+    if title:
+        if wu_path:
+            writeup["path"] = wu_path
+            try:
+                with open(wu_path, "r", encoding="utf-8", errors="replace") as f:
+                    body = f.read(32768)
+                writeup["bytes"] = os.path.getsize(wu_path)
+                writeup["body"] = body
+            except OSError:
+                writeup["path"] = None
+
+    record = {
+        "id": row["id"],
+        "cat": row["category"] or "",
+        "tech": row["technique"] or "",
+        "when_to_use": row["when_to_use"] or "",
+        "snippet": row["snippet"] or "",
+        "tags": row["tags"] or "",
+        "hit_count": int(row["hit_count"] or 0),
+        "success_count": int(row["success_count"] or 0),
+        "last_used": _ts(row["last_used"]),
+        "time": row["ts_str"] or "",
+        "challenge": {"id": row["challenge_id"], "name": row["chall_name"] or "",
+                      "solved": bool(row["chall_solved"]), "mode": row["chall_mode"] or ""}
+                     if row["challenge_id"] else None,
+        "writeup": writeup,
     }
     sys.stdout.write(json.dumps(record, ensure_ascii=False))
     return 0
@@ -8691,6 +8788,10 @@ def main():
     p.add_argument("--id", type=int, default=None, help="challenge ledger id")
     p.add_argument("--name", default=None, help="challenge name (latest record)")
 
+    p = sub.add_parser("lesson-detail")
+    p.add_argument("--id", type=int, required=True,
+                   help="lesson id (dashboard lessons[].id)")
+
 
     p = sub.add_parser("eval-suite")
     p.add_argument("--save-baseline", action="store_true",
@@ -8822,6 +8923,8 @@ def main():
         sys.exit(do_adjudicate_db(args, cfg))
     elif args.cmd == "challenge-detail":
         sys.exit(do_challenge_detail(args, cfg))
+    elif args.cmd == "lesson-detail":
+        sys.exit(do_lesson_detail(args, cfg))
     elif args.cmd == "eval-suite":
         sys.exit(do_eval_suite(args, cfg))
     elif args.cmd == "rsi":

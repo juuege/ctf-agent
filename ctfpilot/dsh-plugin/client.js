@@ -138,6 +138,22 @@ window.__ModuleLoader__.load({
       // —— 经验卡 ——
       'lessonsTitle': '经验卡',
       'noLessons': '暂无经验卡',
+      'lessonDetailHint': '点击展开整卡详情：适用时机、经验全文、召回统计与 writeup 本体',
+      'lessonDetailLoading': '读取经验卡详情…',
+      'lessonDetailFailed': '读取经验卡详情失败，请重试。',
+      'lessonDetailWhenToUse': '适用时机',
+      'lessonDetailSnippet': '经验原文',
+      'lessonDetailTags': '标签',
+      'lessonDetailStats': '被召回 {hits} 次 · 计功 {ok} 次',
+      'lessonDetailLastUsed': '最近使用 {t}',
+      'lessonDetailSource': '来源题',
+      'lessonDetailWriteup': 'writeup 本体',
+      'lessonDetailNoBody': '无本地本体文件（远程源，只有摘要）',
+      'lessonDetailNoWriteup': '非 writeup 来源（实战/人工确认沉淀）',
+      'lessonBodyExpand': '展开全文',
+      'lessonBodyCollapse': '收起正文',
+      'lessonCopyPath': '复制文件路径',
+      'lessonCopyPathDone': '已复制',
       // —— 题库精炼（原训练场：用存量题库做闭环演练）——
       'tabRefinery': '题库精炼',
       'refineryTitle': '题库精炼',
@@ -455,6 +471,22 @@ window.__ModuleLoader__.load({
       'noHitRate': '—',
       'lessonsTitle': 'Lesson Cards',
       'noLessons': 'No lesson cards yet',
+      'lessonDetailHint': 'Click to expand: when-to-use, full text, recall stats and the writeup body',
+      'lessonDetailLoading': 'Loading lesson detail…',
+      'lessonDetailFailed': 'Failed to load this lesson card. Please retry.',
+      'lessonDetailWhenToUse': 'When to use',
+      'lessonDetailSnippet': 'Full lesson text',
+      'lessonDetailTags': 'Tags',
+      'lessonDetailStats': 'Recalled {hits} times · {ok} successes',
+      'lessonDetailLastUsed': 'Last used {t}',
+      'lessonDetailSource': 'Source challenge',
+      'lessonDetailWriteup': 'Writeup body',
+      'lessonDetailNoBody': 'no local body file (remote source, digest only)',
+      'lessonDetailNoWriteup': 'Not from a writeup (real-solve / manual confirm)',
+      'lessonBodyExpand': 'Show full text',
+      'lessonBodyCollapse': 'Collapse body',
+      'lessonCopyPath': 'Copy file path',
+      'lessonCopyPathDone': 'Copied',
       // —— Library refinery (formerly Training: closed-loop practice over the existing library) ——
       'tabRefinery': 'Library Refinery',
       'refineryTitle': 'Library Refinery',
@@ -706,6 +738,7 @@ window.__ModuleLoader__.load({
           { scene: { zh: '已解出：停止本轮回合同步请求 writeup 归档', en: 'Solved: stop the round and request a writeup' }, where: { zh: '「正在解题」标签 → 卡片「标记已解出」', en: 'Solving tab → card action Mark solved' }, cmd: '/ctf-writeup' },
           { scene: { zh: '未解出：同会话续攻（上下文全保留）', en: 'Not solved: keep attacking in the same conversation' }, where: { zh: '「正在解题」标签 → 卡片「标记未解出」', en: 'Solving tab → card action Mark not-solved' }, cmd: '/ctf-continue' },
           { scene: { zh: '看某道题的完整解题时间线与本题经验', en: 'Inspect a challenge timeline and its lessons' }, where: { zh: '「知识库」标签 → 点题目行', en: 'Knowledge tab → click a challenge row' }, cmd: '/ctf-challenge-detail' },
+          { scene: { zh: '看单张经验卡全文与 writeup 本体', en: 'Read a lesson card in full, with its writeup body' }, where: { zh: '「知识库」→ 经验卡 → 点卡片展开', en: 'Knowledge tab → Lesson cards → click to expand' }, cmd: '/ctf-lesson-detail' },
           { scene: { zh: '总览 KPI / 分类进度 / 台账 / 经验卡', en: 'Overview KPIs, category progress, ledger, lessons' }, where: { zh: '「知识库」标签（打开面板即拉取）', en: 'Knowledge tab (auto-loaded)' }, cmd: '/ctf-dashboard' },
           { scene: { zh: '只要一行引擎统计摘要', en: 'Just the one-line engine stats' }, where: { zh: '「知识库」标签 KPI 区等效', en: 'Equivalent: Knowledge tab KPI block' }, cmd: '/ctf-stats' },
         ],
@@ -1034,6 +1067,11 @@ window.__ModuleLoader__.load({
 .ctfp-att__detail{color:var(--dsw-alias-label-primary,#1a1a1a)}
 .ctfp-att__verdict{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;align-self:flex-start;font-size:11.5px}
 .ctfp-lesson{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:8px;background:var(--dsw-alias-bg-layer-1,#f7f8fa);padding:7px 10px;font-size:12.5px;display:flex;flex-direction:column;gap:3px}
+.ctfp-lesson--click{cursor:pointer;transition:border-color .12s}
+.ctfp-lesson--click:hover,.ctfp-lesson--open{border-color:var(--dsw-alias-border-strong,#9aa2af)}
+.ctfp-lesson--open{background:var(--dsw-alias-bg-layer-2,#eef1f5)}
+.ctfp-lesson-detail{border:1px dashed var(--dsw-alias-border-l2,rgba(128,128,128,.3));border-top:none;border-radius:0 0 8px 8px;margin-bottom:6px;padding:8px 10px;display:flex;flex-direction:column;gap:6px;font-size:12px;background:var(--dsw-alias-bg-base,#fff)}
+[data-ds-dark-theme] .ctfp-lesson-detail{background:var(--dsw-alias-bg-base,#18181b)}
 .ctfp-lesson b{font-weight:600}
 .ctfp-tagbox{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .ctfp-tags{display:inline-flex;gap:5px;flex-wrap:wrap}
@@ -1227,6 +1265,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         ? root.lessons
             .filter((l) => l && typeof l === 'object')
             .map((l) => ({
+              id: str(l.id, ''),
               cat: str(l.cat, ''),
               tech: str(l.tech, ''),
               src: str(l.src, ''),
@@ -1549,14 +1588,114 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
     function LessonItem(props) {
       const les = props.les
+      const t = props.t
+      const clickable = typeof props.onClick === 'function' && String(les.id || '') !== ''
       const head = [les.cat, les.tech].filter(Boolean).join(' · ') || les.src || '—'
       const detail = [les.src, les.time].filter(Boolean).join(' · ')
       return h(
         'div',
-        { className: 'ctfp-lesson' },
-        h('div', null, h('b', null, head)),
+        {
+          className: 'ctfp-lesson' + (clickable ? ' ctfp-lesson--click' : '') + (props.expanded ? ' ctfp-lesson--open' : ''),
+          onClick: clickable ? () => { props.onClick(les) } : undefined,
+          role: clickable ? 'button' : undefined,
+          tabIndex: clickable ? 0 : undefined,
+          title: clickable ? t('lessonDetailHint') : undefined,
+          onKeyDown: clickable
+            ? (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); props.onClick(les) } }
+            : undefined,
+        },
+        h('div', null, h('b', null, head),
+          props.expanded === true ? h('span', { className: 'ctfp-catcount' }, '▾') : h('span', { className: 'ctfp-catcount' }, '▸')),
         detail ? h('div', { className: 'ctfp-lesson-dim' }, detail) : null,
         les.snippet ? h('div', { className: 'ctfp-lesson-dim' }, les.snippet) : null,
+      )
+    }
+
+    /* ============================================================
+     * 经验卡详情展开块（0.4.6 交付整改：经验卡只能看 300 字截断简摘，
+     * 无法看全文与 writeup 本体）。数据来自 /ctf-lesson-detail --id N；
+     * 正文分两段折叠：默认前 60 行 + 「展开全文」；writeup 无本地本体
+     * 文件时显式占位（远程源只有摘要），有则附绝对路径一键复制。
+     * ============================================================ */
+    function normalizeLessonDetail(raw) {
+      const root = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}
+      const wu = root.writeup && typeof root.writeup === 'object' ? root.writeup : {}
+      const ch = root.challenge && typeof root.challenge === 'object' ? root.challenge : null
+      return {
+        id: str(root.id, ''),
+        cat: str(root.cat, ''),
+        tech: str(root.tech, ''),
+        whenToUse: str(root.when_to_use, ''),
+        snippet: str(root.snippet, ''),
+        tags: str(root.tags, ''),
+        hitCount: num(root.hit_count, 0),
+        successCount: num(root.success_count, 0),
+        lastUsed: str(root.last_used, ''),
+        time: str(root.time, ''),
+        challenge: ch
+          ? { id: str(ch.id, ''), name: str(ch.name, ''), solved: truthy(ch.solved), mode: str(ch.mode, '') }
+          : null,
+        writeup: {
+          title: str(wu.title, ''),
+          path: str(wu.path, ''),
+          bytes: num(wu.bytes, 0),
+          body: str(wu.body, ''),
+        },
+      }
+    }
+
+    function LessonDetailCard(props) {
+      const t = props.t
+      const rec = props.record
+      const status = props.status
+      const bodyFull = props.bodyFull === true
+      if (status === 'loading') {
+        return h('div', { className: 'ctfp-lesson-detail' }, h('span', { className: 'ctfp-lesson-dim', role: 'status' }, t('lessonDetailLoading')))
+      }
+      if (status === 'error' || !rec) {
+        return h('div', { className: 'ctfp-lesson-detail' }, h('span', { className: 'ctfp-lesson-dim', role: 'alert' }, t('lessonDetailFailed')))
+      }
+      const statLine = t('lessonDetailStats', { hits: rec.hitCount, ok: rec.successCount }) +
+        (rec.lastUsed ? ' · ' + t('lessonDetailLastUsed', { t: rec.lastUsed }) : '')
+      const bodyLines = rec.writeup.body ? rec.writeup.body.split('\n') : []
+      const shown = bodyFull ? bodyLines : bodyLines.slice(0, 60)
+      return h(
+        'div',
+        { className: 'ctfp-lesson-detail' },
+        // 适用时机（何时该召回这张卡）
+        rec.whenToUse ? h('div', null, h('b', null, t('lessonDetailWhenToUse')), h('div', { className: 'ctfp-lesson-dim', style: { whiteSpace: 'normal' } }, rec.whenToUse)) : null,
+        // 经验原文（库内 snippet 全文，不再 300 字截断）
+        rec.snippet ? h('div', null, h('b', null, t('lessonDetailSnippet')), h('div', { className: 'ctfp-lesson-dim', style: { whiteSpace: 'normal' } }, rec.snippet)) : null,
+        // 标签
+        rec.tags ? h('div', null, h('b', null, t('lessonDetailTags')), ' ', h('span', { className: 'ctfp-badge' }, rec.tags)) : null,
+        // 召回统计
+        h('div', { className: 'ctfp-lesson-dim' }, statLine),
+        // 来源题
+        rec.challenge && rec.challenge.name
+          ? h('div', { className: 'ctfp-lesson-dim' }, t('lessonDetailSource') + '：' + rec.challenge.name + (rec.challenge.solved ? '（' + t('solved') + '）' : ''))
+          : null,
+        // writeup 本体
+        h('div', null,
+          h('b', null, t('lessonDetailWriteup')),
+          rec.writeup.path
+            ? h('span', { className: 'ctfp-lesson-dim', style: { marginLeft: '6px', whiteSpace: 'normal' } },
+                `${rec.writeup.title} · ${(rec.writeup.bytes / 1024).toFixed(1)}KB`,
+                h('button', {
+                  className: 'ctfp-btn', type: 'button',
+                  style: { marginLeft: '6px' },
+                  title: rec.writeup.path,
+                  onClick: () => { void props.onCopyPath(rec.writeup.path) },
+                }, props.pathCopied ? t('lessonCopyPathDone') : t('lessonCopyPath')))
+            : h('span', { className: 'ctfp-lesson-dim', style: { marginLeft: '6px' } },
+                rec.writeup.title ? `${rec.writeup.title} · ` + t('lessonDetailNoBody') : t('lessonDetailNoWriteup'))),
+        bodyLines.length
+          ? h('div', null,
+              h('pre', { className: 'ctfp-pre', style: { maxHeight: bodyFull ? 'none' : '260px', overflow: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, shown.join('\n') + (bodyFull || bodyLines.length <= 60 ? '' : '\n…')),
+              bodyLines.length > 60
+            ? h('button', { className: 'ctfp-btn', type: 'button', onClick: () => { props.onToggleBody() } },
+                bodyFull ? t('lessonBodyCollapse') : t('lessonBodyExpand') + `（${bodyLines.length} 行）`)
+            : null)
+          : null,
       )
     }
 
@@ -1635,7 +1774,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             const cmd = isNonEmptyString(ch.id)
               ? `/ctf-challenge-detail --id ${ch.id}`
               : `/ctf-challenge-detail --name "${String(ch.name || '').replace(/"/g, '')}"`
-            const out = await panelDataFetch(cmd)
+            const out = await panelDataFetch(cmd, { method: 'GET' })
             if (!alive) return
             const value = out && out.ok === true && out.value && typeof out.value === 'object' ? out.value : null
             const result = value && value.result && typeof value.result === 'object' ? value.result : null
@@ -1917,7 +2056,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         setOpsCopied(false)
         try {
           // 带当前会话：预设审计能读到 turnBoundary 锁定态；doctor/logs 无副作用。
-          const out = await panelDataFetch(cmd, { sid: currentSessionId })
+          const out = await panelDataFetch(cmd, { sid: currentSessionId, method: 'GET' })
           const oc = remoteOutcome(out)
           if (oc.ok) {
             setOpsText(String(oc.text || '(no output)'))
@@ -1962,7 +2101,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         if (panelInFlight.has(key)) return cached !== null ? cached.data : []
         panelInFlight.add(key)
         try {
-          const out = await panelDataFetch(cmd)
+          const out = await panelDataFetch(cmd, { method: 'POST' })
           const value = out && out.ok === true && out.value && typeof out.value === 'object' ? out.value : null
           const result = value && value.result && typeof value.result === 'object' ? value.result : null
           // 非 success 视为拉取失败：无缓存时该卡内联报错，绝不静默清空另一卡的数据。
@@ -2943,6 +3082,53 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [csvMsg, setCsvMsg] = useState('')
       const [diagText, setDiagText] = useState('')
       const [diagCopied, setDiagCopied] = useState(false)
+      // 经验卡详情展开（0.4.6）：同时只展开一张；行数可变数据不走 hooks，
+      // 展开态/正文折叠/复制回执全部收在这三个固定顺序的 state 里。
+      const [lessonOpen, setLessonOpen] = useState(null) // { id, record, status } | null
+      const [lessonBodyFull, setLessonBodyFull] = useState(false)
+      const [lessonPathCopied, setLessonPathCopied] = useState(false)
+
+      async function openLesson(les) {
+        const id = les && les.id != null ? String(les.id) : ''
+        if (lessonOpen && String(lessonOpen.id) === id) { setLessonOpen(null); return } // 再点收起
+        if (!id) {
+          // 旧 Host/旧缓存无 lessons[].id：卡不可点（LessonItem 已判），防御性兑底。
+          setLessonOpen({ id: '', record: null, status: 'error' })
+          return
+        }
+        setLessonBodyFull(false)
+        setLessonPathCopied(false)
+        const cacheKey = 'lesson-detail:' + id
+        const cached = panelCacheGet(cacheKey)
+        if (cached !== null && Date.now() - cached.at < PANEL_REVALIDATE_MS) {
+          setLessonOpen({ id, record: cached.data, status: 'ok' })
+          return
+        }
+        if (cached !== null) setLessonOpen({ id, record: cached.data, status: 'ok' })
+        else setLessonOpen({ id, record: null, status: 'loading' })
+        try {
+          const out = await panelDataFetch(`/ctf-lesson-detail --id ${id}`, { method: 'GET' })
+          const text = resultTextOf(out)
+          if (text === undefined) throw new Error('lesson-detail call failed')
+          const rec = normalizeLessonDetail(JSON.parse(text))
+          panelCacheSet(cacheKey, rec)
+          setLessonOpen((cur) => (cur && String(cur.id) === id ? { id, record: rec, status: 'ok' } : cur))
+        } catch (err) {
+          // 有缓存：保留旧详情上屏（后台校验失败不打断显示）；无缓存：显式错误。
+          if (cached === null) setLessonOpen((cur) => (cur && String(cur.id) === id ? { id, record: null, status: 'error' } : cur))
+          else { try { console.error('[ctfpilot] lesson-detail revalidate failed:', err) } catch (_c) { /* console 不可用 */ } }
+        }
+      }
+
+      async function copyLessonPath(p) {
+        try {
+          if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+            await navigator.clipboard.writeText(p)
+            setLessonPathCopied(true)
+            setTimeout(() => { try { setLessonPathCopied(false) } catch (_e) { /* 已卸载 */ } }, 2000)
+          }
+        } catch (_e) { /* 剪贴板不可用：路径仍在 title 悬停里可手动选 */ }
+      }
 
       const segBtn = (key, label, count) =>
         h('button', {
@@ -3082,9 +3268,30 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             : h(
                 'div',
                 { className: 'ctfp-lessons' },
-                lessonFiltered.slice(0, 60).map((les) =>
-                  h(LessonItem, { key: `les-${les.cat}:${les.tech}:${les.time}`, les, t }),
-                ),
+                lessonFiltered.slice(0, 60).map((les) => {
+                  const open = lessonOpen && String(lessonOpen.id) === String(les.id != null ? les.id : '')
+                  return h(
+                    React.Fragment,
+                    { key: `les-${les.id != null && les.id !== '' ? les.id : `${les.cat}:${les.tech}:${les.time}`}` },
+                    h(LessonItem, {
+                      les,
+                      t,
+                      expanded: Boolean(open),
+                      onClick: (l) => { void openLesson(l) },
+                    }),
+                    open
+                      ? h(LessonDetailCard, {
+                          record: lessonOpen.record,
+                          status: lessonOpen.status,
+                          t,
+                          bodyFull: lessonBodyFull,
+                          onToggleBody: () => { setLessonBodyFull((v) => !v) },
+                          onCopyPath: (p) => { void copyLessonPath(p) },
+                          pathCopied: lessonPathCopied,
+                        })
+                      : null,
+                  )
+                }),
               ),
         ),
 
@@ -3358,7 +3565,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         if (dashboardInFlight) return
         dashboardInFlight = true
         try {
-          const out = await panelDataFetch('/ctf-dashboard')
+          const out = await panelDataFetch('/ctf-dashboard', { method: 'GET' })
           const text = resultTextOf(out)
           if (text === undefined) throw new Error('dashboard call failed')
           const normalized = normalizeBlob(JSON.parse(text))
@@ -3995,6 +4202,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
      * GET 走 ?args=（URL 编码）；POST 走请求体（题面正文/含反斜杠路径
      * 零转码）。会话作用域命令（solve-start/writeup/record-win）带 ?sid=，
      * Host 侧经 ctx.agents 解析 agent——与命令通道同源语义。
+     *
+     * 【默认 POST（0.4.6 事故修复）】本函数默认 method 曾是 GET，而 Host 网关
+     * 只对 GATEWAY_GET 白名单（纯读命令）放行 GET——ctf-rsi / ctf-research
+     * 因同命令名下有写子动作而整体不在白名单，系统演进两卡全部 405 变成
+     * 「self-evolution call failed」。机制修复：默认改 POST（对任何命令合法），
+     * 纯读调用点显式传 GET 保留可缓存语义；漏传 method 的新调用点不再可能撞 405。
+     * 回归门：verify-client 桩镜像 Host 白名单，非白名单 GET 直接 405。
      * ============================================================ */
     async function panelDataFetch(command, opts) {
       const o = opts || {}
@@ -4003,7 +4217,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const head = (sp < 0 ? line : line.slice(0, sp)).replace(/^\//, '')
       const args = sp < 0 ? '' : line.slice(sp + 1).trim()
       if (!head) throw new Error('数据网关：空命令')
-      const method = o.method === 'POST' ? 'POST' : 'GET'
+      const method = o.method === 'GET' ? 'GET' : 'POST'
       const qs = []
       if (isNonEmptyString(o.sid)) qs.push('sid=' + encodeURIComponent(String(o.sid)))
       if (method === 'GET' && args) qs.push('args=' + encodeURIComponent(args))
@@ -4774,7 +4988,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         async function poll() {
           try {
             const known = Object.keys(readSolveBoard())
-            const out = await panelDataFetch('/ctf-solving-state' + (known.length ? ' ' + known.join(',') : ''))
+            const out = await panelDataFetch('/ctf-solving-state' + (known.length ? ' ' + known.join(',') : ''), { method: 'GET' })
             const oc = remoteOutcome(out)
             if (!oc.ok || !oc.text) return
             const snap = asSolveSnap(JSON.parse(oc.text))

@@ -81,7 +81,7 @@ function nextRid(prefix = 'req') {
 }
 
 /** 高频轮询命令：成功不写 ops 日志（防刷盘），失败/慢调用照记。 */
-const OPS_QUIET = new Set(['ctf-solving-state', 'ctf-redrill-status', 'ctf-dashboard', 'ctf-challenge-detail'])
+  const OPS_QUIET = new Set(['ctf-solving-state', 'ctf-redrill-status', 'ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail'])
 //#endregion
 
 //#region redrill ops log（2026-11-26 用户令：交付可运维，关键事件留痕）
@@ -2402,6 +2402,45 @@ async function registerCtfpilot(ctx, config = {}) {
     },
   })
 
+  // 单张经验卡详情（0.4.6 交付整改：经验卡只能看 300 字截断简摘，无法看
+  // 全文与本件本体）：全库字段 + 关联题 + writeup 本体（有则带 32KB 正文
+  // 与绝对路径）。签名缓存同 challenge-detail（同一账本数据源）。纯读。
+  registerCommand({
+    name: 'ctf-lesson-detail',
+    description: "Load one lesson card's full record (when-to-use, full snippet, tags, link stats, source challenge, writeup body) as JSON.",
+    handler: async ({ rawInput, signal }) => {
+      const line = String(rawInput || '').trim()
+      const idM = line.match(/--id\s+(\d+)/)
+      if (!idM) {
+        return { kind: 'error', text: 'ctf-lesson-detail 需要 --id N（看板 lessons[].id）' }
+      }
+      try {
+        const dir = engineRoot()
+        const sig = ledgerSig(dir)
+        const cacheKey = `lesson-detail:${idM[1]}`
+        const hit = cacheGet(cacheKey, sig)
+        if (hit !== undefined) return { kind: 'success', text: hit }
+        const python = config.python || resolvePython(dir)
+        const argv = ['lesson-detail', '--id', idM[1]]
+        const { code, stdout, stderr } = await runEngine(argv, {
+          python, engineDir: dir, timeoutMs: 15000, maxOutputChars: 200000, signal,
+        })
+        // not-found 走引擎 stdout 的 [error] 行 + exit 2（log() 写 stdout）；
+        // 崩溃/超时才走 stderr。两者都不透传成 success——客户端拿到的
+        // 必须是可渲染的 error 文本。
+        const so = String(stdout || '')
+        if (/^\[error\]/m.test(so) || !so.trim()) {
+          const detail = /error\]/.test(so) || so.trim().length ? so.trim() : String(stderr || `引擎退出码 ${code}，无输出`)
+          return { kind: 'error', text: `CTFPilot 经验卡详情读取失败：${detail.slice(0, 400)}` }
+        }
+        cacheSet(cacheKey, sig, stdout)
+        return { kind: 'success', text: stdout }
+      } catch (err) {
+        return { kind: 'error', text: `CTFPilot 经验卡详情读取失败：${err.message || err}` }
+      }
+    },
+  })
+
   registerCommand({
     name: 'ctf-stats',
     description: 'Show compact CTFPilot engine statistics.',
@@ -3813,7 +3852,7 @@ async function registerCtfpilot(ctx, config = {}) {
   // 命令卡片从此只来自用户手敲。
   // GET 白名单 = 纯读命令；其余（写账本/装工具/解题动作）一律 POST。
   // ------------------------------------------------------------------
-  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor'])
+  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor'])
   const GATEWAY_BODY_LIMIT = 1024 * 1024
   if (typeof ctx.inject === 'function') {
     ctx.inject(['webServer', 'connection', 'agents', 'sessions'], (webCtx) => {

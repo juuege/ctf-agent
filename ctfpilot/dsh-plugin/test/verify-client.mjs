@@ -163,7 +163,7 @@ const engineJson = {
     { id: 823, name: 'unf', cat: 'misc', mode: 'fast', flag: '', solved: false, time: '' },
     { id: 824, name: 'learnonly-mock', cat: 'crypto', mode: 'learn', solved: false, flag: '', time: '', kind: 'learn' },
   ],
-  lessons: [{ cat: 'crypto', tech: 'base64', src: 'juuege/ctf-agent', snippet: 'aGVsbG8=', time: '2026-11-13 11:00' }],
+  lessons: [{ id: 9001, cat: 'crypto', tech: 'base64', src: 'juuege/ctf-agent', snippet: 'aGVsbG8=', time: '2026-11-13 11:00' }],
   detectors: [{ phase: 'fast', detector: 'base64-chain', attempts: 34110, hits: 10 }],
   errors: [
     { class: 'semantic:no-progress', count: 128, ok: 0 },
@@ -253,6 +253,28 @@ let dashboardPending = false // 待补战绩模拟（0.4.3：blob 附带 pending
 let dashboardBroken = false // 看板拉取失败模拟（0.4.3：引擎状态徽章 ✗ 路径）
 let redrillStatusBlob = null // /ctf-redrill-status 测试响应（null → {}；设对象 → 原样 JSON）
 
+
+/** /ctf-lesson-detail 单卡详情的引擎输出形态（当 0.4.6：字段与 do_lesson_detail 一致）。
+ *  writeup body 造 80 行（> 60 触发正文折叠与新「展开全文」按钮）。 */
+const lessonDetailJson = {
+  id: 9001,
+  cat: 'crypto',
+  tech: 'base64',
+  when_to_use: "challenge looks like crypto; recall from writeup 'base64-chain-doc'",
+  snippet: 'base64 长链逐层解码：先识别尾部 padding 形态，循环 b64decode 直到无 padding；遇到非 b64 字符立即停止。',
+  tags: 'encoding,decode',
+  hit_count: 3,
+  success_count: 2,
+  last_used: '2026-11-20 10:00:00',
+  time: '2026-11-13 11:00',
+  challenge: { id: 822, name: 'b64chain', solved: true, mode: 'auto' },
+  writeup: {
+    title: 'base64-chain-doc',
+    path: 'C:/mock/engine/writeups/base64-chain-doc.md',
+    bytes: 4096,
+    body: Array.from({ length: 80 }, (_, i) => `writeup-line-${i}`).join('\n'),
+  },
+}
 
 /** /ctf-research list 与 /ctf-rsi list 的引擎 stdout 形态（当前引擎 do_research/do_rsi 行格式）。 */
 const researchListText = [
@@ -353,6 +375,9 @@ function fakeRemoteExecute(sessionId, line) {
   if (String(line).startsWith('/ctf-challenge-detail')) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(detailJson) } } })
   }
+  if (String(line).startsWith('/ctf-lesson-detail')) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(lessonDetailJson) } } })
+  }
   if (String(line).startsWith('/ctf-ensure-workspace')) {
     if (ensureWorkspaceBroken) {
       return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: '[error] ensure-workspace boom' } } })
@@ -392,6 +417,18 @@ function fakeRemoteExecute(sessionId, line) {
   return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: '已记入引擎账本' } } })
 }
 
+/** Host GATEWAY_GET 白名单镜像（0.4.6 事故回归门）：从 lib/index.js 源码
+ *  提取真实集合——测试环境与真实环境同一张名单，任何客户端调用点对非白名单
+ *  命令误用 GET 立即在这里 405，复现真实网关行为（生产事故正是桩未模拟
+ *  405 而漏网：系统演进两卡 GET ctf-rsi/ctf-research 全灭成
+ *  「self-evolution call failed」）。 */
+const GATEWAY_GET_MIRROR = (() => {
+  const hostSrc = fs.readFileSync(path.resolve(import.meta.dirname, '..', 'lib', 'index.js'), 'utf8')
+  const m = /const GATEWAY_GET = new Set\(\[([^\]]*)\]\)/.exec(hostSrc)
+  if (!m) return new Set()
+  return new Set([...m[1].matchAll(/'([^']+)'/g)].map((x) => x[1]))
+})()
+
 /** HTTP 数据网关桩（与 Host 侧 /ctfpilot/data 同形协议）：解析
  *  GET ?args= / POST body / ?sid=，重构旧 {sessionId, line, method}
  *  记录形状供既有断言复用；响应体 = CommandResult JSON。 */
@@ -410,6 +447,14 @@ async function fakeFetch(input, init) {
   remoteCalls.push({ sessionId: sid, line, method, url: String(input) })
   if (gateway404) {
     return { ok: false, status: 404, json: async () => ({ kind: 'error', text: 'gateway: 路由未挂载（模拟旧 Host）' }) }
+  }
+  // 只读白名单镜像（与真实网关同语义）：非白名单命令走 GET 直接 405。
+  if (method === 'GET' && !GATEWAY_GET_MIRROR.has(cmd)) {
+    return {
+      ok: false,
+      status: 405,
+      json: async () => ({ kind: 'error', text: `gateway: '${cmd}' 是写/动作类命令，请用 POST` }),
+    }
   }
   const out = await fakeRemoteExecute(sid, line)
   const result = out && out.ok === true && out.value && out.value.result ? out.value.result
@@ -749,6 +794,48 @@ check('面板: 经验屏渲染经验卡（技术 / 来源）',
 check('面板: 经验卡被看板截断时给出数量说明（库内 281 张，仅返回最近 1 张）',
   lesHtml.includes('看板仅返回最近 1 张') && lesHtml.includes('库内共 281 张'))
 
+// —— 经验卡点击展开详情（0.4.6 交付整改：不能只看 300 字简摘）——
+const lessonCards = findAllByClass(panelLessons, 'ctfp-lesson--click')
+check('面板: 经验卡可点击（带 id 的卡才有入口）', lessonCards.length >= 1, `cards=${lessonCards.length}`)
+if (lessonCards.length > 0) {
+  lessonCards[0].props.onClick({ id: 9001, cat: 'crypto', tech: 'base64' })
+  await flushat()
+  const lesOpen = React.render(Panel, { t })
+  const lesOpenHtml = htmlOf(lesOpen)
+  // 先同步展开（openLesson 先设 loading），异步后回填详情——检查拉取命令已发出
+  check('经验卡: 点击触发网关 GET /ctf-lesson-detail --id 9001（只读白名单）',
+    remoteCalls.some((c) => c.line === '/ctf-lesson-detail --id 9001' && c.method === 'GET'),
+    JSON.stringify(remoteCalls.slice(-3)))
+  const detailBlocks = findAllByClass(lesOpen, 'ctfp-lesson-detail')
+  check('经验卡: 详情展开块渲染（适用时机/经验原文/召唤统计/writeup 本体四段）',
+    detailBlocks.length === 1 && lesOpenHtml.includes('适用时机') && lesOpenHtml.includes('经验原文') &&
+    lesOpenHtml.includes('被召回 3 次 · 计功 2 次') && lesOpenHtml.includes('writeup 本体'),
+    lesOpenHtml.slice(0, 300))
+  check('经验卡: writeup 正文默认前 60 行折叠（line-0 可见 / line-72 不可见）',
+    lesOpenHtml.includes('writeup-line-0') && lesOpenHtml.includes('writeup-line-59') &&
+    !lesOpenHtml.includes('writeup-line-72'))
+  check('经验卡: 复制文件路径按钮与来源题上屏（b64chain）',
+    lesOpenHtml.includes('复制文件路径') && lesOpenHtml.includes('来源题') && lesOpenHtml.includes('b64chain'))
+  // 展开全文：line-79 可见
+  const expandBtn = findAllByClass(lesOpen, 'ctfp-btn').find((b) => String(b.children[0]).startsWith('展开全文'))
+  check('经验卡: 超长正文提供「展开全文」按钮（80 行）', Boolean(expandBtn) && String(expandBtn.children[0]).includes('80'))
+  if (expandBtn) {
+    expandBtn.props.onClick()
+    const lesFull = React.render(Panel, { t })
+    const lesFullHtml = htmlOf(lesFull)
+    check('经验卡: 展开后全文上屏（line-72/line-79 可见，收起按钮就位）',
+      lesFullHtml.includes('writeup-line-72') && lesFullHtml.includes('writeup-line-79') &&
+      lesFullHtml.includes('收起正文'))
+  }
+  // 再点卡收起
+  const cardAgain = findAllByClass(React.render(Panel, { t }), 'ctfp-lesson--click')
+  if (cardAgain.length > 0) {
+    cardAgain[0].props.onClick({ id: 9001 })
+    const lesClosed = htmlOf(React.render(Panel, { t }))
+    check('经验卡: 再点同一张卡收起详情（可反复开关）', !lesClosed.includes('被召回 3 次') && !lesClosed.includes('writeup-line-0'))
+  }
+}
+
 // —— 点击题目行 → 详情页链路：客户端 → /ctf-challenge-detail --id 822 → 渲染 ——
 clickTab(React.render(Panel, { t }), ['题目台账', '知识库'])
 clickTab(React.render(Panel, { t }), ['题目'])
@@ -934,8 +1021,18 @@ await flushat()
 const sevHtml1 = htmlOf(sevMount())
 check('自进化: 标签栏含「自进化/系统演进」（第 6 个）',
   findAllByClass(React.render(Panel, { t }), 'ctfp-tab').some((b) => ['自进化', '系统演进'].includes(String(b.children[0]))))
-check('自进化: 双源远端调用（/ctf-research list 与 /ctf-rsi list）',
-  remoteCalls.some((c) => c.line === '/ctf-research list') && remoteCalls.some((c) => c.line === '/ctf-rsi list'))
+// 0.4.6 事故回归门：rsi/research 因同命令名下有写子动作而不在 GET 白名单，
+// 必须走 POST（当年默认 GET 全部 405 变「self-evolution call failed」）。
+check('白名单镜像: 从 lib/index.js 提取 GATEWAY_GET 非空且含 8 个纯读命令',
+  GATEWAY_GET_MIRROR.size >= 8 && ['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor'].every((c) => GATEWAY_GET_MIRROR.has(c)),
+  JSON.stringify([...GATEWAY_GET_MIRROR]))
+check('自进化: 双源远端调用（/ctf-research list 与 /ctf-rsi list）且均为 POST（0.4.6 修复）',
+  remoteCalls.some((c) => c.line === '/ctf-research list') && remoteCalls.some((c) => c.line === '/ctf-rsi list') &&
+  remoteCalls.filter((c) => c.line === '/ctf-research list' || c.line === '/ctf-rsi list').every((c) => c.method === 'POST'),
+  JSON.stringify(remoteCalls.filter((c) => c.line.includes('list')).map((c) => ({ m: c.method, l: c.line }))))
+check('自进化: 非白名单 GET 不再出现（405 事故不复现）',
+  !remoteCalls.some((c) => c.method === 'GET' && !GATEWAY_GET_MIRROR.has(c.line.slice(1).split(' ')[0].replace(/^\//, ''))),
+  JSON.stringify(remoteCalls.filter((c) => c.method === 'GET').map((c) => c.line)))
 check('系统演进: 工装体检卡与三键（一键体检 / 错误日志 / 预设审计）',
   sevHtml1.includes('工装体检') && ['一键体检', '错误日志', '预设审计'].every((l) => sevHtml1.includes(l)))
 remoteCalls.length = 0

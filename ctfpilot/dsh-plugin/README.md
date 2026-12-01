@@ -14,6 +14,15 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## 0.4.6 系统演进复活 + 经验卡可点开全文（2026-12-01）
+
+用户实锤两条：「系统演进多功能不可用，self-evolution call failed」「经验卡只能看简要，没办法点开看详情」：
+
+- **系统演进两卡全灭根因（机制级修复）**：RSI 提案流与研究队列卡拉取 `/ctf-rsi list`、`/ctf-research list` 时用默认 GET 调数据网关，而这两个命令因同命令名下带写子动作（cycle/adopt/add/ingest）不在 Host 的 GET 只读白名单，全部被网关 405 拒绝（ops 日志实锤 15+ 条 `gateway-reject 405`）——面板兜底文案「self-evolution call failed」。三层修复：① `panelDataFetch` 默认方法 GET→**POST**（POST 对任何命令合法：将来新增调用点漏传 method 也不可能再撞 405；纯读命令显式传 GET 保留可缓存语义）；② 两卡调用点显式 POST；③ **测试桩镜像 Host 白名单**——verify-client 从 lib/index.js 源码提取 GATEWAY_GET 集合，非白名单命令走 GET 直接复现真实 405，本次事故模式被测试锁死（当年桩没模拟 405 才漏网）。修复后工装体检三键 / RSI 提案决策 / 研究队列两卡全部恢复。
+- **经验卡点击展开全文（新能力）**：看板 lessons 只有 300 字截断简摘、且无 id 无法定位。引擎新增 `lesson-detail --id N` 子命令——单卡全量字段（适用时机 when_to_use、经验原文 snippet 全文、tags、召回/计功计数、最近使用、关联题名）+ **writeup 本体**（when_to_use 含 `recall from writeup '<title>'` 时读 `engine/writeups/<title>.md`，正文带 32KB 与绝对路径；无本地本体文件时显式标注「远程源，只有摘要」）。dashboard lessons 数组补 `id` 字段。Host 注册 `ctf-lesson-detail`（GET 白名单 + 账本签名缓存，同 challenge-detail；引擎 `[error]` 行与空输出均显式转 error 不透传）。前端经验卡可点击行内展开：适用时机 / 经验原文 / 标签 / 召回统计 / 来源题四段直读，writeup 正文默认前 60 行折叠 +「展开全文（N 行）」+「复制文件路径」；再点同卡收起。旧 Host / 旧缓存无 lessons[].id 时卡片不可点（防御性降级，不炸）。
+- **修复期间连带排雷**：引擎插入 lesson-detail 时误吞 `def do_eval_suite` 函数头（函数体变死代码、eval-suite NameError）——隔离副本复现后补回，全部 40 个顶层函数完整性校验通过。
+- 测试：verify-client 171（+10：白名单镜像与 405 回归门、双源 POST、经验卡展开/折叠/收起/复制路径、lesson-detail GET 白名单调用）；verify-commands 177（+6：lesson-detail 桥接 contract / 字段齐全 / 签名缓存 / 缺参 error / 越界 id 不透传空 success）；速查表自动覆盖新命令（纪律门既有）；workflow 45 / dist / argv / smoke 全绿。
+
 ## 0.4.5 知识库 UIUX 交付整改：黑话清零 + 数字自带口径 + 两个运维出口（2026-12-01）
 
 用户点评知识库「不如原来好看」「字样意义不明」「数字没法交付」三条实锤，逐条根治：
@@ -25,7 +34,7 @@
 - **新增运维出口**：① 题目屏「导出 CSV」——当前筛选结果一键导 Excel 友好 CSV（UTF-8 BOM + RFC4180 转义；下载不可用环境给 recall 回退提示不静默）；② 引擎观察「复制诊断摘要」——统计/解题通道/失败归因/高频探测器四段纯文本，一键复制粘贴给 AI 或维护者即可排查。
 - 测试：verify-client 161（+8：KPI 悬停口径、下拉内嵌统计、截断说明、学习题徽标、通道/失败人话、占比列、CSV 回退、诊断摘要四段）；其余套件 verify-commands 171 / workflow 45 / dist / argv 全绿不变。
 
-
+## 0.4.4 交付修复：历史题库迁移合并 + 一键安装提速与防重入（2026-12-01）
 
 两个用户实测反馈的交付问题，均根因修复：
 
@@ -123,9 +132,13 @@ ctfpilot(command, ...)
   零逻辑重复）；认证挂官方 `connection.admit`（与 `/api` 同款 Host/Origin
   栅栏 + 浏览器 owner cookie）；会话作用域命令带 `?sid=`，经 `ctx.agents.get`
   解析 agent——与命令通道同源语义。
-- 协议：GET 走 `?args=`（纯读白名单：dashboard / challenge-detail / stats /
-  solving-state / logs / preset-audit）；POST 走请求体（题面正文/含反斜杠路径
+- 协议：GET 走 `?args=`（纯读白名单：dashboard / challenge-detail / lesson-detail /
+  stats / solving-state / logs / preset-audit / doctor）；POST 走请求体（题面正文/含反斜杠路径
   零转码，1MiB 上限）。响应体 = CommandResult JSON。
+- **客户端调用纪律（0.4.6 起）**：`panelDataFetch` 默认 POST——GET 只对白名单
+  命令合法，漏传 method 的新调用点不可能再撞 405；纯读命令显式传 GET 保留
+  可缓存语义。verify-client 的桩镜像 Host GATEWAY_GET 白名单，非白名单 GET
+  在测试里同样 405（「self-evolution call failed」事故的回归门）。
 - client 侧 `panelDataFetch(cmd, {method, sid})` 返回与旧命令桥**同形信封**
   `{ok, value:{result:{kind,text}}}`，下游解包零改动；数据读取与会话完全
   解耦（零会话可拉数据，主面板 noSession 空态已拆除）。

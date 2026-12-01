@@ -579,6 +579,37 @@ async function main() {
   const det4 = await byName['ctf-challenge-detail'].handler({ rawInput: '--id 1' })
   const detT7 = Date.now() - detT6
   check('detail 缓存: 新签名下同题再次命中', detT7 < 100, `ms=${detT7}`)
+
+  // ---- lesson-detail（0.4.6 交付整改：经验卡 300 字简摘之外的单卡全文）：
+  //      record-win 已在隔离库落 confirm-gate 经验（id=1）；桥接 → JSON 字段
+  //      → 签名缓存 → 空 stdout 防护 → 缺参/越界 id 显式 error。
+  check('lesson-detail: 命令已注册', Boolean(byName['ctf-lesson-detail']),
+    'missing: ' + commands.map((c) => c.name).join(','))
+  const lesT0 = Date.now()
+  const les1 = await byName['ctf-lesson-detail'].handler({ rawInput: '--id 1' })
+  const lesT1 = Date.now() - lesT0
+  let les1Parsed = null
+  try { les1Parsed = JSON.parse(String(les1.text || '')) } catch (_e) { les1Parsed = null }
+  check('lesson-detail: 首查 success 且真跑引擎（record-win 的 confirm-gate 卡）',
+    les1.kind === 'success' && les1Parsed && les1Parsed.tech === 'confirm-gate' && lesT1 > 150,
+    `kind=${les1.kind} tech=${les1Parsed && les1Parsed.tech} ms=${lesT1}`)
+  check('lesson-detail: 字段齐全（when_to_use/challenge join/writeup 结构）',
+    les1Parsed && String(les1Parsed.when_to_use || '').includes('human-confirmed') &&
+      les1Parsed.challenge && les1Parsed.challenge.name === 'dash-cache-p1' &&
+      les1Parsed.writeup && typeof les1Parsed.writeup === 'object',
+    JSON.stringify(les1Parsed && { w: les1Parsed.when_to_use, c: les1Parsed.challenge }))
+  const lesT2 = Date.now()
+  const les2 = await byName['ctf-lesson-detail'].handler({ rawInput: '--id 1' })
+  const lesT3 = Date.now() - lesT2
+  check('lesson-detail: 同卡命中（毫秒级，签名缓存）', les2.kind === 'success' && lesT3 < 100, `ms=${lesT3}`)
+  const lesNoArg = await byName['ctf-lesson-detail'].handler({ rawInput: '' })
+  check('lesson-detail: 缺 --id 显式 error（人话指引）',
+    lesNoArg.kind === 'error' && /--id/.test(String(lesNoArg.text || '')), String(lesNoArg.text || '').slice(0, 80))
+  const les404 = await byName['ctf-lesson-detail'].handler({ rawInput: '--id 99999' })
+  check('lesson-detail: 越界 id → error（[error] 行不透传成 success）',
+    les404.kind === 'error' && /lesson not found/.test(String(les404.text || '')),
+    `kind=${les404.kind} text=${String(les404.text || '').slice(0, 120)}`)
+  prog('phase:lesson-detail done')
   prog('phase:dashboard done')
 
   // ---- ctf-drill-start：批量重刷训练场（2026-11-25 用户令：重解→自验→记练→
