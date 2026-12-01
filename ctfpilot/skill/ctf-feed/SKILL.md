@@ -52,7 +52,7 @@ gh 源鉴权：适配器自动执行 `gh auth token` 复用登录令牌（本机
 |---|---|
 | 拉题 | `ctfpilot.py bench-pull --source <local:目录\|gh-org:组织\|gh:owner/repo> --dest <目录> [--tag <标记>]`（旧写法 `--pool <目录>` 等价 local:） |
 | 解题 | `ctfpilot.py solve <题目目录> --mode auto --benchmark --json --write-trace` |
-| 学习 | `ctfpilot.py learn-writeup <writeup.md> --name <题名>`（同 md5 二次学习自动 skip，不堆卡不插行；2026-11-17 起真学习末尾自动 rebuild-knowledge，新卡即时进 cases.jsonl，无需人工补 rebuild） |
+| 学习 | `ctfpilot.py learn-writeup <writeup.md> --name <题名>`（同 md5 二次学习自动 skip，不堆卡不插行；2026-11-17 起真学习末尾自动 rebuild-knowledge，新卡即时进 cases.jsonl，无需人工补 rebuild。writeup 显式写 `- 题型:` 声明——未解出题也落 `- 结果: NOT SOLVED` 避坑卡，不编造解法） |
 | 模型入账 | `ctfpilot.py account-model <题目录> --flag <F> --time-s <秒> [--category C] [--summary S] [--dead-end 工具:秒[:备注]]`（模型通道解出/死路写进可统计轨迹；否则 RSI/arena 会把已解出的题当满罚超时；侧车 _ctfpilot_model_result.json 自动同步；同名同 flag 判重 rc=3） |
 
 ## 题源约定（2026-11-14 起支持 GitHub 源）

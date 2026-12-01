@@ -19,9 +19,8 @@ create_source: super-agent-skill-creator
 ## 前置：定位工程与 Python
 
 1. **CTFPilot 工程目录**（含 `ctfpilot.py`、`config.json`）：
-   - 默认：`%USERPROFILE%\.local\share\TeleAgent\TeleAgent的工作空间\CTFPilot-v0.1`
-   - 找不到时在"工作空间"和 `D:\` 下按 `CTFPilot*` 目录名探测。
-   - 确认目录内存在 `ctfpilot.py` 后再继续。
+   - **首选：`dsh-plugin/engine/`（v0.4.10，最新）**——含 0.4.7 起的知识库领域化体系（`taxonomy.json`、`taxonomy list/audit/suggest/reclassify`、`recall --domain`、数据安全领域）；四层探测：工作空间 `CTFPilot*` 目录 → `CTFPilot-v0.1`（v0.1 历史快照，**无 taxonomy 命令**，仅作兜底）→ 本仓库 clone 后的 `ctfpilot/dsh-plugin/engine` → 任意含 `ctfpilot.py` 的 sibling 目录。
+   - 确认目录内存在 `ctfpilot.py`；需要领域化功能时再确认 `taxonomy.json` 存在。
 2. **Python 3.10+**：本机用 `%USERPROFILE%\.local\share\TeleAgent\runtimes\python\python.exe`；探测 `python --version` 确认可用。
 3. 运行 `solve` 前设置 `$env:CTFPILOT_PYTHON=<python 路径>`（深通道沙箱用它跑生成的代码）。
 4. 所有命令在工程根目录下执行：`& $py -X utf8 .\ctfpilot.py <命令> ...`
@@ -29,7 +28,7 @@ create_source: super-agent-skill-creator
 ## 单题解题工作流（核心）
 
 1. **确认题目输入**：拿到题目目录或题目文件（编码文本、密文、压缩包等）。若只有题面文本，先在工程下建一个临时题目目录放入题面，再解题。
-2. **知识预热（先查再动手）**：`recall --category <题型> --query "<信号词>"`（信号词 = 魔数/协议名/关键文件名/技术名词，按信号相关度排序命中案例卡）+ 读相关 `references/`（信号类先读 playbook）；**案例卡带证据指针（source 指向写库原文），需要细节时下钻读原文，不要凭卡面臆测**；recall 为空或太泛时，用关键词直接检索工程 `skills\learned\*.json`；已有相似解答路径时直接套用并验证，不从零开始。
+2. **知识预热（先查再动手）**：`recall --category <题型> --query "<信号词>"`；题型拿不准属哪个领域时用 `recall --domain <领域> --query "<信号词>"` 聚合召回（如 `--domain data-sec` / `--domain 数据安全`，双域可选 ctf / data-sec）。（信号词 = 魔数/协议名/关键文件名/技术名词，按信号相关度排序命中案例卡）+ 读相关 `references/`（信号类先读 playbook）；**案例卡带证据指针（source 指向写库原文），需要细节时下钻读原文，不要凭卡面臆测**；recall 为空或太泛时，用关键词直接检索工程 `skills\learned\*.json`；已有相似解答路径时直接套用并验证，不从零开始。
 3. **定位工程 + Python**（见"前置"）。
 4. **运行解题**：
    ```powershell
@@ -39,7 +38,7 @@ create_source: super-agent-skill-creator
    - `[result] SOLVED ... FLAG: <flag>` → 成功，把 flag 回给用户。
    - `[result] NOT SOLVED ...` → 未解出，进入调优（下节）。
    - 出现 `[flagcheck] raw-echo` 提示 → flag 与原始题目文件逐字相同（题目自带的），不算解出，引擎已自动换路，不要把它记成技术经验。
-6. **默认留痕**：`--write-trace` 成功与未解出**都会**生成 `_ctfpilot_trace.json`（题型、flag、provenance、全部尝试）——失败 trace 是归因复盘的主要原料；有题解文本时用 `learn-writeup` 入库（自动解析模板字段与标签），后续 `recall` 检索。
+6. **默认留痕**：`--write-trace` 成功与未解出**都会**生成 `_ctfpilot_trace.json`（题型、flag、provenance、全部尝试）——失败 trace 是归因复盘的主要原料；有题解文本时用 `learn-writeup` 入库（自动解析模板字段与标签），后续 `recall` 检索。**未解出的题也落库**：writeup 里显式写 `- 题型:` 声明（id / 中文别名 / `领域/题型` 复合均可）与 `- 结果: NOT SOLVED (...原因与现场复盘)` ——避坑卡与成功卡同等重要，不编造解法。
 7. **复盘（成功与否都要）**：按"自主元认知与 skill 自审"一节执行，不等用户提醒。
 
 ## 命令选择
@@ -53,10 +52,25 @@ create_source: super-agent-skill-creator
 | 从一篇题解学技术/检查点（自动解析题型/信号/失败路径/标签，卡片版本化不覆盖；真学习末尾自动 rebuild-knowledge，新卡即时可检索，evolve-20261116-17） | `learn-writeup <writeup.md> --name <题名>` |
 | 从写库批量重建案例知识库（四种格式解析→cases.jsonl + 经验入库，幂等） | `rebuild-knowledge <writeups目录> [--dry-run]` |
 | 检索回归评测（改检索/卡片后必跑：top1/top3/MRR 与基线对比，降超 5pp 报 FAIL） | `eval-retrieval [--save-baseline]` |
-| 检索经验（按题面信号相关度排序，--query 传信号词） | `recall --category <crypto/...> [--query "<信号词>"]` |
+| 检索经验（按题面信号相关度排序，--query 传信号词；--domain 跨题型聚合召回；--category 与 --domain 同给时做域归属校验） | `recall --category <crypto/...> / --domain <ctf\|data-sec\|数据安全> [--query "<信号词>"]` |
+| 新题/新题解归类预检（全部路由正则投票+题型信号词面匹配 → top 建议+strong/weak 置信度；零命中=新子类信号） | `taxonomy suggest --text "<题面>"`（或 `--file <path>`） |
+| 错标签修复（--dry-run 预览后实迁：做题行+学习行+经验卡+learned 卡一处同步；未注册目标拒绝；同技术链撞卡自动并入） | `taxonomy reclassify --name <题名> --category <新题型> [--dry-run]` |
+| 看领域→题型体系全貌 / 体系健康自检（正则可编译、id 无跨域冲突、账本无孤儿题型） | `taxonomy list` / `taxonomy audit` |
+| 数据安全类题目（分类分级/敏感识别/脱敏/密钥管理/DLP/API安全/存储安全/审计溯源/合规隐私/共享隐私计算 10 题型） | `recall --domain data-sec --query "<领域信号>"` |
 | 查固化候选（哪些技术被反复取用/反复成功，频次来自轨迹库） | `fixations --min 3` |
 | 看整体统计 | `stats` |
 | 验证引擎可用（用独立记忆库，不污染生产经验） | `selftest` |
+
+## 知识体系与标签纪律（evolve-20261201，0.4.7-0.4.10）
+
+**领域→题型两级体系（`taxonomy.json` 唯一源，数据驱动）**：ctf 夺旗（web/pwn/crypto/reverse/forensics/misc/...）与 data-sec 数据安全（分类分级/敏感识别/脱敏去标识化/加密密钥管理/DLP/接口API安全/存储安全/审计溯源/合规隐私/共享隐私计算）两个领域。**id 是 AI 的语言，中文是人的语言**：数据层/CLI 用 id（api-datasec，检索/路由/导出高效），引擎输出自带中文括注（`[接口与 API 数据安全]`），面向人的界面渲染中文、id 退悬停。
+
+做题/读题解时的三个时机：
+1. **落库前（发现）**：拿不准归哪类先 `taxonomy suggest --text "<题面>"`——投票+信号匹配给 top 建议；weak/平分时人工定夺；**零命中说明现有题型都不匹配**，确属新知识域（如 AI 安全）时按 KNOWLEDGE-OPS §6 六步法在 `taxonomy.json` 登记新子类再落库（零代码：只改数据文件+写 writeup）。
+2. **落库中（声明）**：writeup 显式写 `- 题型:`（id/中文别名/`数据安全/脱敏` 复合均可）与 `- 结果: SOLVED/NOT SOLVED`；未声明会走推断并标 category_inferred（audit 可见）。
+3. **落库后（修复）**：发现历史题归错类（如数据安全题被路由到 forensics/misc），`taxonomy reclassify --name <题名> --category <新题型> --dry-run` 预览 → 实迁。源 writeup 已丢失时可从账本 lessons 卡素材重建 md 后 learn，再 reclassify 清理旧行。
+
+**归类标准：技术实质而非赛事主题**——数信杯 sjaq（数据安全赛区）的 IDN 仿冒/hprof 取证/RSA 题归 web/forensics/crypto（技术实质是传统 CTF 技术）；而龙健杯「数据安全N」的 API 未授权遍历取证/SMTP 凭证外发/敏感数据识别才归 data-sec 域。**未解出的题也值得落库**（NOT SOLVED 卡=避坑与边界参考，不当成功路径照搬）；**搜不到公开题解就跳过记录，禁止编造解法**。完整 SOP（批量补题解/领域扩展六步法/质量治理/基线重对齐）见引擎侧 `docs/KNOWLEDGE-OPS.md`。
 
 ## 模式与边界（决策点）
 
@@ -127,6 +141,7 @@ create_source: super-agent-skill-creator
 
 ## 参考
 
-- 完整 CLI 参数、返回码、题型判断速查、故障排查见 `references/ctfpilot-cli.md`，仅在需要细节时读取。
+- 完整 CLI 参数、返回码、题型判断速查、taxonomy 命令组详解、故障排查见 `references/ctfpilot-cli.md`，仅在需要细节时读取。
+- 知识库运营 SOP（批量补题解、领域扩展六步法、标签治理、eval-retrieval 基线重对齐）与引擎随包路径 `dsh-plugin/engine/docs/KNOWLEDGE-OPS.md` 同源，skill 侧入口也在 `references/ctfpilot-cli.md` 的「知识体系运维」节。
 - RSI 双环细则（落库模板、固化候选清单与 SOP、元认知复盘模板、skill 自审 checklist）见 `references/ctfpilot-rsi.md`，在解题复盘或固化评估时读取。
 - 外部检索源决策（论文/GitHub/社区的实测最快路径、对标关键词组）见 `references/ctfpilot-extsearch.md`，在"临场才学"复盘、固化前对标或修改 skill 前对标时读取。

@@ -15,13 +15,14 @@
 | `solve <题目目录>` | 解一道题 | `--mode auto/fast/deep`、`--brain auto/llm/mock`、`--name`、`--flag-regex`、`--write-trace`、`--benchmark`、`--json` |
 | `bench-pull --source <源> --dest <目录>` | 无人值守基准拉一道未见题（本地池或 GitHub 题库） | `--source local:<目录>\|gh-org:<组织>\|gh:<owner>/<repo>`、`--tag` |
 | `dedup-diff [--force]` | 判重自愈只读预览（evolve-20261117-17，rsi-085）：零写入预演 `load_index` 自愈重建（缺失索引/schema 漂移/`--force` 强制）会改什么，schema 轮先用数据描述效果、不再"先变异再手工 diff"（rsi-081 手工数 14 个污染键的税）。与写路径共用同一 `_needs_rebuild()` 谓词，预览计数与真实重建 parity 由 selftest 断言；输出 will_rebuild、reason（missing-index\|forced\|schema-drift\|schemas-current）、prior/new schema、各段 prior/new/added/purged/kept、writeups_done carried；生产索引前后 sha256 一致（零写入实弹验证） | `--force`（预演强制重建） |
-| `learn-writeup <writeup.md> --name <题名>` | 从题解学习，生成技能卡+检查点+经验（自动解析模板字段：题型/识别信号/失败路径/标签等；卡片版本化不覆盖旧卡）。真学习路径末尾自动触发 rebuild-knowledge（evolve-20261116-17）：新卡即时进 cases.jsonl/stats.json 可检索；源目录缺失/writeup 在源树外/重建异常或非零 rc 时显式落 `rebuild pending` 提示（不回滚已入库内容）；skip=duplicate 早退不触发重建 | `--name` |
+| `learn-writeup <writeup.md> --name <题名>` | 从题解学习，生成技能卡+检查点+经验（自动解析模板字段：题型/识别信号/失败路径/标签等；卡片版本化不覆盖旧卡；`- 题型:` 声明支持 id/中文别名/`数据安全/脱敏` 复合三种形式；`- 结果:` SOLVED/NOT SOLVED 如实入库；推断分类时输出 `[learn][hint]` 提示）。真学习路径末尾自动触发 rebuild-knowledge（evolve-20261116-17）：新卡即时进 cases.jsonl/stats.json 可检索；源目录缺失/writeup 在源树外/重建异常或非零 rc 时显式落 `rebuild pending` 提示（不回滚已入库内容）；skip=duplicate 早退不触发重建；输出行如 `[learn] category=api-datasec (domain=data-sec) [接口与 API 数据安全·数据安全]`（id 主导+中文括注） | `--name` |
 | `account-model <题目录>` | 模型通道结果入账：把 agent/模型通道的解出与可测死路写进可统计轨迹（否则 RSI/arena 把已解题当满罚超时）；读写题目录侧车 `_ctfpilot_model_result.json`。evolve-12 起侧车对引擎重放是 raw-echo 源：引擎扫到侧车里的旗按 raw-echo 撤回（侧车=模型答案纸，非推导产物，防假 SOLVED）；A/B 重放前先清题目录 `_ctfpilot*` 引擎副产物（result/trace 豁免保留，属诚实重放语义） | `--flag`、`--time-s`、`--category`、`--summary`、`--dead-end 工具:秒[:备注]`（可重复） |
 | `adjudicate <题目录>` | 裁决块 JSON 安全写入（evolve-20261117-05）：对 `_ctfpilot_result.json` 写人工裁决（假 SOLVED 撤回/确认）。全值经 stdlib JSON 编码（U+FFFD→`\ufffd`，杜绝 rsi-066 手写 repr `\U0000FFFD` 致整文件不可解析的事故）；先字节忠实备份 `_ctfpilot_result.pre-adjudicate-<时间戳>.json`（`_ctfpilot*` 前缀不进未来拉题）；写后重读 json.loads 验证才报成功；已损坏的结果文件直接拒绝不修。原始值默认从改写前顶层自动留档（original_solved/original_flag） | `--true-status`、`--reason`（必填）、`--by`、`--set-solved 0\|1`、`--set-flag <F>`（''清空）、`--original-solved`、`--original-flag`、`--field k=v`（可重复） |
 | `adjudicate-db --db-row <N>` | DB 行裁决面（evolve-20261117-18，rsi-087）：裁决 dir 里没有 `_ctfpilot_result.json` 的生产行（rsi-086 row-496 场景），手术纪律四件套——WAL checkpoint(TRUNCATE) → 整库字节忠实备份落 `memory/trajectories.pre-adjuddb-<行id>-<时间戳>.sqlite`（持久，sha256 打印）→ 单事务 BEGIN IMMEDIATE..COMMIT 只改该行 → 提交后读回行+重解析尾部裁决块才报成功。块格式与 dir 面/rsi-086 手工块逐字节一致（紧凑单行 JSON，original 值内嵌）；重复裁决只追加新块、original 从当前值重新捕获（审计只增不删）；attempts/lessons 永不触碰。所有拒绝路径（行不存在/缺必填/`--field` 无`=`）在任何备份写盘之前返回 rc=2，零残留。evolve-20261117-23 起另加前置健全性检查：summary 最后一个非空行若以 `{"adjudication"` 开头但 json 解析失败（或 adjudication 值不是 JSON 对象），在 checkpoint/备份/UPDATE 之前直接 rc=2 拒绝（与 dir 面对损坏结果文件的拒绝契约对齐，杜绝损坏片段被埋在新块之下）；散文提及、空 summary、合法旧块照常通过 | `--db-row <N>`（必填）、`--true-status`、`--reason`（必填）、`--by`、`--set-solved 0\|1`、`--set-flag <F>`、`--field k=v`（可重复） |
 | `rebuild-knowledge <writeups目录>` | 从写库批量重建案例知识库（四种格式解析→cases.jsonl+经验入库，幂等） | `--dry-run`、`--exclude <holdout.json>`（留出隔离构建） |
 | `eval-retrieval [writeups]` | 检索回归评测（2026-11-14 起查询仅取题面，不含同源附件/载体行，防自证泄漏） | `--save-baseline` |
-| `recall --category <题型>` | 检索历史经验与最近挑战（按题面信号相关度排序；空壳自动记录不进，见 fixations） | `--category`、`--query "<信号词>"` |
+| `recall --category <题型>` / `--domain <领域>` | 检索历史经验与最近挑战（按题面信号相关度排序；空壳自动记录不进，见 fixations）。--domain 跨题型聚合召回（ctf / data-sec / 数据安全均可）；--domain+--category 同给时做域归属校验，不属于该域直接拒绝；输出头带中文括注（如 `== lessons for api-datasec (query: ...) [接口与 API 数据安全] ==`） | `--category`、`--domain`、`--query "<信号词>"` |
+| `taxonomy list\|audit\|suggest\|reclassify` | 知识体系运维命令组（0.4.7-0.4.9，详见下文「知识体系运维」节）：list 全貌 / audit 健康门 / suggest 归类预检 / reclassify 标签迁移 | `suggest --text\|--file`；`reclassify --name --category [--dry-run]` |
 | `fixations [--min N]` | 列出 hits+successes ≥ N 的技术（固化环触发依据，频次来自轨迹库） | `--min`（默认 3） |
 | `stats` | 统计落库数据 | — |
 | `selftest` | 运行内置 6 道冒烟题（用 `.temp/selftest.sqlite` 独立记忆库，不污染生产经验） | — |
@@ -74,6 +75,43 @@
 - `--exclude lab/holdout.json`（留出隔离构建，2026-11-14）：清单内写库既不进卡也不进 lessons；产出写到 `skills/knowledge-holdout/`（产线 knowledge 不动），lessons 落隔离库 `<db>.holdout`；策展 overlay 从产线 cases.jsonl 继承后再过滤（精化 signals、人工裁决分类不丢）。生产重建永远不加 --exclude。
 - `recall` 与深通道检索按题面信号相关度排序（词法重叠打分：识别信号+链+陷阱+可迁移+载体+尝试+区别+排除），`--query` 可显式传信号词；深通道上下文自动注入 top-3 案例卡（含证据指针与四条下钻触发规则：缺细节/失败来源/冲突/动作失败），**每 4 步或连败 2 次自动重检索**（查询并入当前假设与已排除路径）。重跑 `rebuild-knowledge` 时已精化字段（signals/distinct/excludes 等）按 case id 自动保留，不会被解析器覆盖。
 - **检索回归**：改动检索打分/卡片内容后先跑 `eval-retrieval`（无参数时用 rebuild 记录的写库目录），与 `eval-baseline.json` 对比；top1 或 top3 降超 5pp 返回非零（FAIL）。改完确认变好再用 `--save-baseline` 抬高基线。当前基线为去泄漏口径（top1 62.5% / top3 81.2% / evaluable 16，2026-11-14），旧基线 75.0/89.3 含同源载体回声不可比。
+
+## 知识体系运维（taxonomy 命令组，0.4.7-0.4.9）
+
+知识体系唯一源是引擎侧 `taxonomy.json`（数据驱动，引擎/面板零代码扩展）：领域（label 双语）→ 题型（label/aliases/signals/patterns）。当前双域（ctf 夺旗 + data-sec 数据安全 10 细分题型）。**id 是 AI 的语言（检索/路由/导出），中文是人的语言**——CLI 输出 id 主导+中文括注。
+
+### taxonomy list
+体系全貌：域→题型→别名→路由正则计数。新领域登记后立即出现在此列表。
+
+### taxonomy audit（健康门，零退出码=健康）
+三查：①每条 pattern 正则可编译；②题型 id 无跨域冲突；③账本 lessons/challenges 的 category 全部在 taxonomy 注册（孤儿即报警——新题型落库却忘了登记、或拼写错都会在这里显形）。taxonomy.json 缺失时 FALLBACK MODE 提示。改任何分类数据后必跑。
+
+### taxonomy suggest（归类预检，evolve-20261201-02）
+做新题/读新题解前先问「这题归哪类」：
+```powershell
+& $py -X utf8 .\ctfpilot.py taxonomy suggest --text "<题面或题解摘要>"
+# 或 --file <path>（优先于 --text，如直接丢 writeup 全文）
+```
+对文本跑全部路由正则投票（每命中×2 分）+ 各题型 signals 词面匹配（×1 分），输出 top-3 候选（带 domain 与中文标签）、建议子类与 confidence：strong=得分≥2 且领先次名一倍；weak=平分或低分（建议人工复核，落库时显式写 `- 题型:`）。**零命中时显式提示**：现有题型都不匹配——确属新知识域（如 AI 安全）按 KNOWLEDGE-OPS §6 六步法登记 taxonomy.json 后再落库。实弹：对「乱序文本混杂 PhoneNo/IMEI/IPv4/email 提取」投票 sensitive-discovery strong score=7。
+
+### taxonomy reclassify（标签迁移，evolve-20261201-02）
+发现历史题归错类后的修复闭环：
+```powershell
+& $py -X utf8 .\ctfpilot.py taxonomy reclassify --name <题名> --category <新题型> --dry-run   # 预览清单，不写库
+& $py -X utf8 .\ctfpilot.py taxonomy reclassify --name <题名> --category <新题型>             # 实迁
+```
+把题名匹配（精确或包含）的全部账本行（challenges 做题行 + `writeup:` 学习行）及其 lessons 卡/learned json 同步迁到新题型。安全件：目标类必须已注册（否则拒绝并列出全部可选，防迁移制造新孤儿）；同技术链在新类下已有卡则旧行自动并入去重；已在新类的行自动跳过；迁移后 recall 立即生效。实弹：龙健杯数据安全 1/2/4 三题从 forensics/misc 迁至 api-datasec/data-leak-dlp/sensitive-discovery（含 1 处重复卡自动合并）。
+
+### 归类纪律（三个时机的完整 SOP）
+- **归类标准是技术实质而非赛事主题**：数信杯 sjaq（数据安全赛区）的 IDN 仿冒/hprof 取证/RSA 题归 web/forensics/crypto（技术实质是传统 CTF 技术，writeup 文本保留赛事词面供 recall 命中）；考察主体是数据安全能力的（API 未授权遍历取证、凭证批量外发、敏感数据识别提取）才归 data-sec 域。
+- **未解出题也落库**（`- 结果: NOT SOLVED (原因+现场复盘)`——避坑卡）；搜不到公开题解就跳过记录，**禁止编造解法**。
+- **新领域扩展六步法（零代码）**：①taxonomy.json 登记领域（label 双语）→ ②登记题型（label/aliases/signals/patterns 路由正则）→ ③写种子 writeup（`- 题型: 领域/题型` 复合声明）→ ④learn-writeup 落库 → ⑤`recall --domain` 验证立即生效 → ⑥`taxonomy audit` 无孤儿。引擎/面板零代码改动。
+
+### eval-retrieval 基线重对齐
+知识库扩容后 evaluable 集合会变（新卡进评测集），eval-retrieval 输出 `note: evaluable set changed (N vs M)`：这是集合变化非回归——确认无算法级回归（signal 双指标不降）后 `--save-baseline` 重对齐；旧基线与新集合不可比。
+
+### 完整运维手册
+引擎随包 `docs/KNOWLEDGE-OPS.md`（dsh-plugin/engine/docs/）：批量补题解 SOP（搜索→writeup→learn→验证）、领域扩展六步法、毒卡排查、基线治理、错标签三时机闭环。
 
 ## 基准拉题（bench-pull，无人值守环）
 

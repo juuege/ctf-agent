@@ -29,8 +29,9 @@ ctf-solve (L1, 本skill)
 ### 1. 知识预热
 ```powershell
 & $py -X utf8 .\ctfpilot.py recall --category <题型> --query "<信号词>"
+# 题型拿不准属哪个领域时：--domain <ctf | data-sec | 数据安全> 聚合召回
 ```
-- 信号词 = 魔数/协议名/关键文件名/技术名词
+- 信号词 = 魔数/协议名/关键文件名/技术名词；数据安全类题（脱敏/越权/泄露取证/DLP...）直接 `--domain data-sec`
 - 案例卡带证据指针（source→写库原文）；需要细节时**下钻读原文**
 - recall 为空时 grep `skills\learned\*.json`
 
@@ -46,7 +47,8 @@ ctf-solve (L1, 本skill)
 - `budget` attempt（detector=budget，如 `xor-single: fastpath brute budget 60s exhausted, 25/37 inputs scanned`）→ 快通道 brute 段（xor-single/xor-token/mz/png 等 O(文件×密钥) 检测器）的 60 秒共享预算（config `budget.fastpath_time_limit_s`）耗尽被截断，属预期行为，不是报错；正常 1-3 文件题永远到不了预算线，大附件目录（如 glibc 全家桶哑弹）不再烧 5-8 分钟墙钟。正常题完整搜索空间不受影响（截断只发生在文件边界）
 
 ### 4. 复盘落库
-- 成功与否都写 writeup（按 ctfpilot-rsi 模板）
+- 成功与否都写 writeup（按 ctfpilot-rsi 模板）；显式写 `- 题型:` 声明（id/中文别名/`领域/题型` 复合均可）与 `- 结果: SOLVED/NOT SOLVED`——未解出的避坑卡同样重要，不编造解法
+- 拿不准题型时先 `taxonomy suggest --file <writeup.md>` 归类预检；发现历史题归错类用 `taxonomy reclassify --dry-run` 预览后实迁
 - `learn-writeup <writeup.md> --name <题名>` 入库
 - 30 秒元认知四问（耗时/标签/修复/提醒归零）
 
