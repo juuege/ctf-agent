@@ -688,7 +688,7 @@ async function main() {
   //      30s TTL + --fresh 跳过；注入成功后作废（agent 复检必拿新状态）----
   // 交错修复：此前另有一次重复 status 调用先填了快照，导致本段「首查真跑」
   // 命中缓存毫秒返回（ms=1 假失败）——删重复调用，首查即全套件第一次 status，
-  // 其结果同时供下方 13 行快检断言复用。
+  // 其结果同时供下方 14 行快检断言复用。
   const toolsCT0 = Date.now()
   const tsOut = await byName['ctf-tools'].handler({ rawInput: 'status' })
   const toolsCT1 = Date.now() - toolsCT0
@@ -707,8 +707,8 @@ async function main() {
     `ms=${toolsCT5} prevHit=${toolsCT3}`)
   const tsText = String(tsOut.text || '')
   const tsJson = tsText.indexOf('[') >= 0 ? JSON.parse(tsText.slice(tsText.indexOf('['))) : []
-  check('ctf-tools: status 返回安装通道头部 + 13 行快检',
-    tsOut.kind === 'success' && /安装通道/.test(tsText) && tsJson.length === 13,
+  check('ctf-tools: status 返回安装通道头部 + 14 行快检（含 cpython3 置顶）',
+    tsOut.kind === 'success' && /安装通道/.test(tsText) && tsJson.length === 14 && tsJson[0] && tsJson[0].id === 'cpython3',
     `kind=${tsOut.kind} rows=${tsJson.length} text=${tsText.slice(0, 120)}`)
   const tvNoVerb = await byName['ctf-tools'].handler({ rawInput: '' })
   check('ctf-tools: 缺动词显式 error', tvNoVerb.kind === 'error' && /需要动词/.test(String(tvNoVerb.text || '')),
@@ -811,7 +811,7 @@ async function main() {
   const dsTool = TI.TOOLS.find((t) => t.id === 'dirsearch')
   const scTool = TI.TOOLS.find((t) => t.id === 'scapy')
   check('ctf-tools ③: 目录扩至 13 项（五个新 id 就位）',
-    TI.TOOLS.length === 13 && [tsTool, exTool, r2Tool, dsTool, scTool].every(Boolean),
+    TI.TOOLS.length >= 13 && [tsTool, exTool, r2Tool, dsTool, scTool].every(Boolean),
     `n=${TI.TOOLS.length} ids=${TI.TOOLS.map((t) => t.id).join(',')}`)
   const raTsWg = TI.resolveToolAction(tsTool, 'install', 'winget')
   check('ctf-tools ③: tshark 走 winget Wireshark 官方包，choco 形态是 wireshark 包名',
@@ -839,6 +839,136 @@ async function main() {
       (exTool.paths || []).some((p) => /ExifTool\\exiftool\.exe$/.test(p)) &&
       (r2Tool.paths || []).some((p) => /chocolatey\\bin\\radare2\.exe$/.test(p)),
     JSON.stringify({ ts: tsTool.paths, ex: exTool.paths, r2: r2Tool.paths }))
+
+  // ---- ctf-tools ④ + Python 探测 + record-win write-ahead（2026-12-01 整改）----
+  // 背景：本机 PATH 只有商店桩、无 py launcher、无独立 Python——引擎侧命令
+  // 全灭，用户解题成功后点记录卡片才第一次撞见「no usable Python」内部异常。
+  // 本区断言四层候选链、自证式诊断报告、Store 别名判别、write-ahead 队列
+  // 纯函数与端到端丢账防护（坏解释器入队 → 好解释器记账后自动补账）。
+  const pyTool = TI.TOOLS.find((t) => t.id === 'cpython3')
+  check('ctf-tools ④: Python 运行时置顶（winget 官方包 + probe 版本断言 + ~/ 相对路径兜底）',
+    TI.TOOLS.length >= 14 && Boolean(pyTool) && TI.TOOLS[0].id === 'cpython3' &&
+      /sys\.version_info/.test(pyTool.probe) && pyTool.wingetId === 'Python.Python.3.12' &&
+      (pyTool.paths || []).some((p) => p.startsWith('~/')),
+    `n=${TI.TOOLS.length} ids=${TI.TOOLS.map((t) => t.id).join(',')}`)
+
+  const PI = MOD.PYTHON_INTERNALS
+  check('python: 候选链四层有序（env → PATH 名 → well-known → 宿主 runtime）',
+    (() => {
+      const cand = PI.PYTHON_CANDIDATES()
+      if (process.env.CTFPILOT_PYTHON) return cand[0] === process.env.CTFPILOT_PYTHON // 显式契约永不沦落
+      const pathNames = cand.indexOf('python3')
+      const wk = cand.findIndex((c) => /Python31\d\\python\.exe$/i.test(c))
+      const host = cand.findIndex((c) => /TeleAgent[\\\/]runtimes[\\\/]python[\\\/]python\.exe$/i.test(c))
+      const vend = cand.findIndex((c) => /runtime[\\\/]python-embed[\\\/]python\.exe$/i.test(c))
+      if (process.platform === 'win32') {
+        // 五层有序：机器真实 Python（well-known/宿主）在前，随包 vendored 永远殿底
+        return pathNames === 0 && wk > 4 && host > wk && vend === cand.length - 1
+      }
+      return pathNames === 0 && host > 4 && vend === -1 // 非 win 无 well-known/vendored 层，宿主 runtime 仍在
+    })(),
+    JSON.stringify(PI.PYTHON_CANDIDATES().slice(0, 30)))
+  check('python: Store 别名判别（WindowsApps 归一化路径命中）',
+    PI.isStoreAliasPath('C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe') === true &&
+      PI.isStoreAliasPath('C:/Users/a/AppData/Local/Microsoft/WindowsApps/python3.12.exe') === true &&
+      PI.isStoreAliasPath('C:\\Python312\\python.exe') === false &&
+      PI.isStoreAliasPath('') === false)
+  const pyDiag = PI.buildNoPythonError(['  - python -> C:\\Users\\a\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe: Microsoft-Store-alias'])
+  check('python: 诊断报告自证（winget 修复路 + CTFPILOT_PYTHON 指路 + Store 别名警告 + doctor 入口）',
+    /winget install -e --id Python\.Python\.3\.12/.test(pyDiag.message) &&
+      /CTFPILOT_PYTHON/.test(pyDiag.message) &&
+      /WindowsApps/.test(pyDiag.message) &&
+      /ctf-doctor/.test(pyDiag.message))
+  check('python: 队列 encode→parse 往返 + 坏行保留证据',
+    (() => {
+      const enc = PI.encodePendingWin({ name: 'n1', category: 'crypto', flag: 'flag{x}', mode: 'manual', summary: '人工确认' })
+      const encStuck = PI.encodePendingWin({ name: 'n2', flag: 'flag{y}', attempts: 10, stuck: true, lastError: 'boom' })
+      const rows = PI.parsePendingWins(`${enc}\n${encStuck}\n{bad row`)
+      if (rows.length !== 3 || rows.filter((r) => r.bad).length !== 1) return false
+      const r1 = rows[0].entry; const r2 = rows[1].entry
+      return r1.name === 'n1' && r1.category === 'crypto' && r1.flag === 'flag{x}' && r1.attempts === 0 &&
+        r2.stuck === true && r2.attempts === 10 && r2.lastError === 'boom'
+    })())
+  check('python: pendingWinOutcome 三分类（0=ok / requires=bad / 其他=keep）',
+    PI.pendingWinOutcome(0, '[result] RECORD-WIN: t (misc)', '') === 'ok' &&
+      PI.pendingWinOutcome(2, '[error] record-win requires --name and --flag', '') === 'bad' &&
+      PI.pendingWinOutcome(1, 'Traceback ...', '') === 'keep' &&
+      PI.pendingWinOutcome(null, '', 'whatever') === 'keep')
+  check('python: 同 name+flag 入口去重，不同 flag 允许追加',
+    (() => {
+      const m1 = PI.mergePendingWin('', { name: 'a', flag: 'f1' })
+      const m2 = PI.mergePendingWin(m1.lines.join('\n'), { name: 'a', flag: 'f1' })
+      const m3 = PI.mergePendingWin(m1.lines.join('\n'), { name: 'a', flag: 'f2' })
+      return m1.lines.length === 1 && m1.deduped === false &&
+        m2.deduped === true && m2.lines.length === 1 &&
+        m3.deduped === false && m3.lines.length === 2
+    })())
+
+  // —— record-win write-ahead 端到端：坏解释器 → 入队不丢账；好解释器 → 成功
+  //    后 fire-and-forget drain 自动补账（两个 apply 实例共用同一引擎副本）。
+  const badCmds = []
+  const badCtx = { tools: { register: () => {} }, commands: { register: (c) => badCmds.push(c) } }
+  await MOD.apply(badCtx, { python: 'definitely-missing-python-xyz.exe', engineDir: dst })
+  const badRecord = badCmds.find((c) => c.name === 'ctf-record-win')
+  const pendFile = path.join(dst, PI.PENDING_WINS_NAME)
+  try { rmSync(pendFile, { force: true }) } catch { /* 清理上次残留 */ }
+  const rwBad = await badRecord.handler({ rawInput: '--name wa-smoke --category misc --flag flag{wa-smoke-1}' })
+  check('record-win wa: 引擎不可用 → 待补队列落盘 + 文案给修复路（不再「内部异常」）',
+    rwBad.kind === 'error' && /待补/.test(String(rwBad.text)) && /winget install/.test(String(rwBad.text)) && !/内部异常/.test(String(rwBad.text)),
+    String(rwBad.text).slice(0, 240))
+  const pendRaw1 = existsSync(pendFile) ? readFileSync(pendFile, 'utf8') : ''
+  check('record-win wa: 战绩完整落 .pending-wins.jsonl',
+    /wa-smoke/.test(pendRaw1) && /flag\{wa-smoke-1\}/.test(pendRaw1) && /"category"\s*:\s*"misc"/.test(pendRaw1))
+  const rwBad2 = await badRecord.handler({ rawInput: '--name wa-smoke --category misc --flag flag{wa-smoke-1}' })
+  check('record-win wa: 连点确认入口去重（队列仍 1 条且文案说明未重复入队）',
+    /未重复入队/.test(String(rwBad2.text)) && PI.parsePendingWins(readFileSync(pendFile, 'utf8')).length === 1,
+    String(rwBad2.text).slice(0, 160))
+  const rwGood = byName['ctf-record-win']
+  const rwOk = await rwGood.handler({ rawInput: '--name wa-good --category misc --flag flag{wa-good-1}' })
+  check('record-win wa: 引擎可用 → 记账成功',
+    rwOk.kind === 'success' && /已记入引擎账本/.test(String(rwOk.text)), String(rwOk.text).slice(0, 160))
+  // drain 是 fire-and-forget：轮询等待队列清空（每 250ms，上限 20s）
+  const waitDrain = async () => {
+    const t0 = Date.now()
+    while (Date.now() - t0 < 20_000) {
+      if (!existsSync(pendFile)) return 'gone'
+      if (readFileSync(pendFile, 'utf8').trim() === '') return 'empty'
+      await new Promise((r) => setTimeout(r, 250))
+    }
+    return 'timeout:' + (existsSync(pendFile) ? readFileSync(pendFile, 'utf8').slice(0, 120) : '(gone)')
+  }
+  const drained = await waitDrain()
+  check('record-win wa: 引擎恢复后待补队列自动清空（write-ahead 闭环）',
+    drained === 'gone' || drained === 'empty', String(drained))
+  // 补账结果真实性：两道题都在引擎侧账本可见（dashboard 数据源查得到）
+  const rwDash = await byName['ctf-dashboard'].handler({})
+  const dashJson = rwDash.kind === 'success' ? JSON.parse(String(rwDash.text)) : null
+  const dashNames = dashJson ? JSON.stringify(dashJson).slice(0, 5000) : ''
+  check('record-win wa: 补记账与直记都真实落引擎账本（wa-smoke / wa-good 可见）',
+    /wa-smoke/.test(dashNames) && /wa-good/.test(dashNames), String(dashNames).slice(0, 160))
+
+  // —— vendored runtime 端到端（2026-12-01 第二轮交付：裸机零依赖场景）。
+  //  实锤驱动：别人从 GitHub 下载、裸 Windows、无 Python/TeleAgent——四层
+  //  候选全灭，随包 python-embed 必须兜住。这里直接以 vendored 解释器驱动
+  //  插件全链（resolvePython 返回值就是交给 runEngine 的同一条代码路径）。
+  const vendored = PI.vendoredPythonCandidates()[0] || ''
+  const vendoredPresent = vendored && existsSync(vendored)
+  check('python vendored: 随包 runtime 就位且被引入候选链（win32）',
+    process.platform !== 'win32' || (vendoredPresent && /python-embed[\\\/]python\.exe$/i.test(vendored)),
+    vendored || '(no candidate)')
+  if (vendoredPresent) {
+    const vProbe = PI.probePython(vendored)
+    check('python vendored: 解释器真探针通过（标记 + 版本门槛，非仅存在）',
+      vProbe.ok, JSON.stringify(vProbe))
+    const vCmds = []
+    const vCtx = { tools: { register: () => {} }, commands: { register: (c) => vCmds.push(c) } }
+    await MOD.apply(vCtx, { python: vendored, engineDir: dst })
+    const vRecord = vCmds.find((c) => c.name === 'ctf-record-win')
+    const vOk = await vRecord.handler({ rawInput: '--name vendored-e2e --category misc --flag flag{vendored-e2e-ok}' })
+    check('python vendored: 用 vendored 解释器全链记账成功（裸机等效模拟）',
+      vOk.kind === 'success' && /已记入引擎账本/.test(String(vOk.text)),
+      String(vOk.text).slice(0, 200))
+  }
 
   // ---- ctf-tools install-all：一键安装（2026-11-24 用户令：工具管理加「一键
   //      安装」——点一下，一个对话装完所有未装工具）----
@@ -950,12 +1080,12 @@ async function main() {
       (catJohn.paths || []).some((p) => /john\.exe$/i.test(p)) &&
       /import binwalk/.test(String(catBin.alt || '')),
     JSON.stringify({ nmap: catNmap.paths, binwalkAlt: catBin.alt }))
-  // ① status 头部带 PATH 合并行（真实环境成功/失败都必有该行，且不破坏 13 行 JSON）。
+  // ① status 头部带 PATH 合并行（真实环境成功/失败都必有该行，且不破坏 14 行 JSON）。
   const ts2 = await byName['ctf-tools'].handler({ rawInput: 'status --fresh' })
   const ts2Text = String(ts2.text || '')
   const ts2Json = ts2Text.indexOf('[') >= 0 ? JSON.parse(ts2Text.slice(ts2Text.indexOf('['))) : []
   check('ctf-tools ①: status 头部带 PATH 合并行（成功或失败均如实）',
-    ts2.kind === 'success' && /PATH 合并/.test(ts2Text) && ts2Json.length === 13,
+    ts2.kind === 'success' && /PATH 合并/.test(ts2Text) && ts2Json.length === 14,
     ts2Text.slice(0, 200))
 
   // ---- HTTP 数据网关：/ctfpilot/data/<cmd> 契约（2026-11-20 用户令：对话只允许解题上下文）----

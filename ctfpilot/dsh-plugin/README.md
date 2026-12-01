@@ -9,10 +9,22 @@
 从 GitHub / npm 安装即开箱可用，**不需要另外 clone CTFPilot 引擎**：
 
 - **引擎随包分发**：`engine/` 目录内含完整引擎（纯 Python 标准库，约 2.5MB，只含代码与基础知识库，不含任何个人账本/日志）。插件解析顺序：`config.engineDir`（可选）→ `CTFPILOT_HOME` → `<plugin>/engine` → 仓库/工作区 sibling 布局。
-- **唯一环境要求：Python 3.10+**。留空 `config.python` 即自动探测 `python3` / `python`（Windows 另含 `py -3`）；探测不到时按提示设置 `config.python` 或 `CTFPILOT_PYTHON`。
+- **唯一环境要求：Python 3.10+，且通常零安装**。四层候选自动探测（2026-12-01）：`CTFPILOT_PYTHON` / `config.python` → PATH 上的 `python3`·`python3.12/3.11/3.10`·`python`（含拒绝 Microsoft Store 假别名桩）→ Windows `py -3` 启动器 → 官方安装器默认目录（`%LOCALAPPDATA%\Programs\Python\Python3.13~3.9`、`%ProgramFiles%\Python\…`，装了但没进 PATH/没重启 DSH 都能命中）→ 宿主自带 runtime（TeleAgent 桌面版 `~/.local/share/TeleAgent/runtimes/python`、DSH CLI `~/.dsh/dsh-runtimes/*/dependencies/python`，同机共存的用户零安装直接用）。探测失败时错误自带逐候选诊断报告与三条修复路；失败后 15 秒内自动重试，装好 Python 无需重启 DSH。
 - **配置不再写死路径**：`cordis.patch.yml` 里 `engineDir` / `python` 默认空串。历史配置带作者机绝对路径也不会拦死面板——会告警一次并回落到自动探测。
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
+
+## 0.4.2 Python 运行时自愈 + 战绩防丢账（2026-12-01）
+
+实锤事故驱动：本机 PATH 上只有 Microsoft Store 执行别名（假 `python` 桩）、`py` 未安装、机器没有独立 Python——Host 进程内**所有**引擎命令自 11-27 起全灭（看板静默失败、`ctf-arena`/`ctf-redrill-status` 全抛错），用户解题成功、点「记录战绩」卡片的瞬间才第一次撞见吓人的「ctf-record-win 内部异常」，且**那条已确认的战绩随弹窗蒸发**。
+
+三层机制修复：
+
+- **Python 五层候选自愈（见「安装与部署」）**——machin 上真实解释器优先（PATH 名 + `py -3` + Windows 默认安装目录 + 宿主 runtime），**随包 vendored embeddable Python 3.12 永远殿底**：裸 Windows（他人从 GitHub 下载、什么都没装）从安装到出题零依赖。`python` 探测要求解释器真实打出标记（拒 Store 桩的静默 exit 0 变体）；探测失败错误自带逐候选落词报告（含「Store 别名不是真 Python」提示、修复路、`/ctf-doctor` 入口）；失败 15s 短 TTL 负缓存（看板轮询不再每发都全量重探）；win 上一轮全灭时自动做注册表 PATH 增量合并（安装器只写注册表、常驻进程 PATH 停在启动快照的场景），装好 Python **无需重启 DSH**。vendored 运行时实测覆盖引擎全链（sqlite 读/写、dashboard 聚合、record-win 落账；`._pth` 嵌入模式与引擎自带 sys.path 处理兼容）。
+- **`ctf-record-win` 战绩防丢账（write-ahead）**——引擎不可用（解释器探测失败 / 引擎进程起不来 / 非 0 退出未确认落账）时，战绩先写 `<engineRoot>/.pending-wins.jsonl` 队列（原子替换，入口按 name+flag 去重防止连点双记），弹窗文案改成可操作的「已暂存待补记账」指路；引擎恢复后在 dashboard / record-win 成功路径上自动补记账（每条重试上限 10 次，超限标 stuck 等人工，引擎明确拒绝的毒丸条目摘除并落日志）。`/ctf-doctor` 新增 `python-probe` 与 `pending-wins` 检查项。
+- **解出前就显形**：`/ctf-solve-start` 在注入题面同时探测引擎，不可用则回合第 0 步就贴出警告（不再让用户白解一遍到最后记账才爆）。工具管理面板把 **Python 3.10+ 置顶为一键可装项**（winget 官方包，probe 自带版本断言不受 Store 桩干扰）。
+
+已知边界：Windows arm64 暂未随 vendored 二进制（主流 DSH/Electron 生态 amd64），arm64 用户由前四层与诊断/一键安装兜住；macOS/Linux 由系统包管理器路径（`python3` 命中率高）与候选链覆盖，未命中时诊断指引安装。
 
 ## 0.4.0 工作台信息架构（2026-11-26）
 
@@ -182,7 +194,7 @@ dsh plugin --profile desktop add "file:<你的插件目录>"
 # 然后完全退出并重启 DSH（托盘右键退出，node 不热重载磁盘模块）
 ```
 
-包内 `cordis.patch.yml` 的 `engineDir` / `python` 默认留空 = 自动探测：`<plugin>/engine` → 仓库/工作区 sibling → `CTFPILOT_HOME`；Python 自动探测 `python3` / `python`（Windows 另含 `py -3`）。需要自定义时才填绝对路径。
+包内 `cordis.patch.yml` 的 `engineDir` / `python` 默认留空 = 自动探测：引擎按 `CTFPILOT_HOME` → `<plugin>/engine` → 仓库/工作区 sibling 解析；Python 按四层候选链探测（见顶部「安装与部署」）。需要自定义时才填绝对路径。
 
 > 旧布局兼容：直接 clone 全仓库时 `ctfpilot/{CTFPilot-v0.1, dsh-plugin}` 互为兄弟，仍按相对位置解析；但分发插件只需 `dsh-plugin` 目录即可开箱运行。
 
@@ -224,7 +236,7 @@ dsh tui --patch ctfpilot-overlay.yml
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `python` | 探测 | Python 3.10+ 解释器。探测顺序：`CTFPILOT_PYTHON` → python3 → python3.12/3.11/3.10 → python |
+| `python` | 探测 | Python 3.10+ 解释器。五层候选（2026-12-01）：`CTFPILOT_PYTHON` → PATH（python3/python3.1x/python，含 Store 假桩拒绝）→ `py -3`（win）→ Windows 默认安装目录（3.13→3.9）→ 宿主 runtime（TeleAgent/DSH）→ **随包 vendored（runtime/python-embed，零依赖机器的免安装兑底）**。探测失败自带逐候选诊断报告与修复指引，失败 15s 后自动重试 |
 | `engineDir` | 仓库相对 | 引擎目录（含 `ctfpilot.py`）。默认顺序：`CTFPILOT_HOME` 环境变量 → 插件父目录的 `CTFPilot-v0.1`（本仓库布局） |
 | `timeoutSeconds` | 300 | 单次引擎调用上限（deep 模式长题可调大） |
 | `maxOutputChars` | 8000 | 返回给模型的 stdout 截断上限 |

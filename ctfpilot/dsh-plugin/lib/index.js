@@ -363,11 +363,71 @@ function resolveEngine(configured) {
   throw new Error(`CTFPilot engine not found. Looked in: ${tried.join(' | ')}. The published package bundles engine/ (reinstall if deleted), or clone juuege/ctf-agent, or set config.engineDir to a directory containing ctfpilot.py.`)
 }
 
+// ---------------------------------------------------------------
+// Python 解释器候选链（2026-12-01 交付级整改）。实锤事故：本机 PATH 上只有
+// Microsoft Store 执行别名（假 python）、py launcher 未装、机器无独立 Python，
+// 11-27 起 Host 进程内所有引擎命令全灭，用户解题成功后点记录卡片才第一次
+// 撞见——「解出→记账」链路的最后一步在无 Python 环境上必炸。候选面从
+// 「PATH 名 ×5」扩为四层：
+//   ① CTFPILOT_PYTHON（显式契约，优先）
+//   ② PATH 上的 python3 / python3.1x / python（用户已有环境的尊重基线）
+//   ③ Windows 默认安装目录（装了但未进 PATH / 常驻进程 PATH 是启动快照）
+//   ④ 宿主应用自带 runtime（TeleAgent 携带 CPython，存在才用，不写死路径）
+// py launcher 与失败诊断/负缓存在 resolvePython 侧（见下）。
+// ---------------------------------------------------------------
+/** ③ Windows 官方安装器默认落点：per-user 的 %LOCALAPPDATA%\Programs\Python\
+ *  与 all-users 的 %ProgramFiles%\Python\，版本 3.13→3.9 从高到低。 */
+function wellKnownPythonCandidates() {
+  if (process.platform !== 'win32') return []
+  const out = []
+  const roots = []
+  if (process.env.LOCALAPPDATA) roots.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'Python'))
+  if (process.env.ProgramFiles) roots.push(path.join(process.env.ProgramFiles, 'Python'))
+  for (const root of roots) {
+    for (let minor = 13; minor >= 9; minor--) out.push(path.join(root, `Python3${minor}`, 'python.exe'))
+  }
+  return out
+}
+/** ④ 宿主自带 runtime（启发式，存在才用；相对 home 拼接，他人机器不存在的
+ *  路径在这层只是安静地被 existsSync 淘汰，零硬编码）：
+ *  - TeleAgent 桌面版：<home>/.local/share/TeleAgent/runtimes/python（CPython 3.12）
+ *  - DSH CLI runtime：<home>/.dsh/dsh-runtimes/<runtime>/dependencies/python
+ *    （2026-12-01 实测存在 Python 3.12.14；目录名按 glob 扫一层，不锁死
+ *    runtime 命名），与 TeleAgent/DSH 同机共存的用户零安装即满足引擎依赖。
+ *  不信任宿主 runtime 的用户可用 CTFPILOT_PYTHON / config.python 覆盖
+ *  （①层永久优先）。 */
+function hostRuntimePythonCandidates() {
+  const out = [path.join(os.homedir(), '.local', 'share', 'TeleAgent', 'runtimes', 'python', 'python.exe')]
+  try {
+    const base = path.join(os.homedir(), '.dsh', 'dsh-runtimes')
+    if (existsSync(base)) {
+      for (const entry of readdirSync(base)) {
+        const p = path.join(base, entry, 'dependencies', 'python', 'python.exe')
+        if (existsSync(p)) out.push(p)
+      }
+    }
+  } catch { /* 目录不可读时候选面收敛到 TeleAgent 层 */ }
+  return out
+}
+/** ⑤ 随包 vendored Python（2026-12-01 交付级完整态）：官方 embeddable
+ *  package（PSF 协议允许再分发，zip 解压即用、零安装零写系统），位于
+ *  <plugin>/runtime/python-embed/。这是「别人从 GitHub 下载、机器一台裸
+ *  Windows、什么都没装」时的最终兜底——实测（2026-12-01）：._pth 嵌入模式
+ *  下引擎全链（sqlite 读/写、dashboard 聚合、record-win 落账）全部通过，
+ *  引擎自身第 34 行 sys.path.insert 已自适配。排序放最末：机器上任何真实
+ *  Python（用户自己装的）优先，vendored 只兜「什么都没有」的绝境。
+ *  arm64 Windows 暂未随包（Electron/DSH 生态当前 amd64 为主），arm64 用户
+ *  由①~⑤层与诊断/一键安装兜住。 */
+function vendoredPythonCandidates() {
+  if (process.platform !== 'win32') return []
+  return [path.resolve(pluginDir, '..', 'runtime', 'python-embed', 'python.exe')]
+}
 const PYTHON_CANDIDATES = () => {
   const list = []
   if (process.env.CTFPILOT_PYTHON) list.push(process.env.CTFPILOT_PYTHON)
   list.push('python3', 'python3.12', 'python3.11', 'python3.10', 'python')
-  return list
+  list.push(...wellKnownPythonCandidates(), ...hostRuntimePythonCandidates(), ...vendoredPythonCandidates())
+  return list.filter((x) => typeof x === 'string')
 }
 //#endregion
 
@@ -995,6 +1055,12 @@ function shellRun(line, { timeoutMs = 30000 } = {}) {
 //   alt   —— 备用探测命令（如 binwalk 的 python import 形态：pip 装进
 //            python 但 Scripts 目录不在 PATH 时 where.exe 永远找不到）。
 const TOOLS = [
+  // 引擎运行时置顶（2026-12-01）：无 Python 机器上引擎侧所有命令全灭，
+  // 这是「工具管理」面板里最优先该补的缺口。probe 用版本断言——PATH 上
+  // 的 Microsoft Store 桩会以非 0 退出（或静默无输出），不会被误判为已装；
+  // paths 的 ~/ 前缀按用户主目录展开（toolsStatusRow 支持），跨机器可移植，
+  // 与 resolvePython 的 well-known / 宿主 runtime 兜底同一套落点。
+  { id: 'cpython3', name: 'Python 3.10+（解题引擎运行时）', kind: 'mirror', via: 'winget', wingetId: 'Python.Python.3.12', probe: 'python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)"', paths: ['~/AppData/Local/Programs/Python/Python313/python.exe', '~/AppData/Local/Programs/Python/Python312/python.exe', '~/AppData/Local/Programs/Python/Python311/python.exe', '~/AppData/Local/Programs/Python/Python310/python.exe', '~/.local/share/TeleAgent/runtimes/python/python.exe'], install: 'choco install python312 -y', update: 'choco upgrade python312 -y', uninstall: 'choco uninstall python312 -y' },
   { id: 'nmap', name: 'nmap（端口扫描，Kali 式镜像）', kind: 'mirror', via: 'choco', wingetId: 'Insecure.Nmap', probe: 'where.exe nmap', paths: ['C:\\Program Files (x86)\\Nmap\\nmap.exe', 'C:\\Program Files\\Nmap\\nmap.exe', 'C:\\ProgramData\\chocolatey\\bin\\nmap.exe'], install: 'choco install nmap -y', update: 'choco upgrade nmap -y', uninstall: 'choco uninstall nmap -y' },
   { id: 'tshark', name: 'tshark（pcap 流量分析，Wireshark CLI）', kind: 'mirror', via: 'choco', wingetId: 'WiresharkFoundation.Wireshark', probe: 'where.exe tshark', paths: ['C:\\Program Files\\Wireshark\\tshark.exe', 'C:\\Program Files (x86)\\Wireshark\\tshark.exe', 'C:\\ProgramData\\chocolatey\\bin\\tshark.exe'], install: 'choco install wireshark -y', update: 'choco upgrade wireshark -y', uninstall: 'choco uninstall wireshark -y' },
   { id: 'scapy', name: 'scapy（数据包构造与解析）', kind: 'mirror', via: 'pip', wingetId: '', probe: 'python -c "import scapy"', install: 'python -m pip install scapy', update: 'python -m pip install --upgrade scapy', uninstall: 'python -m pip uninstall scapy -y' },
@@ -1308,7 +1374,10 @@ async function toolsStatusRow(tool) {
     return { id: tool.id, name: tool.name, kind: tool.kind, ok: true, detail: sanitizeText(r.out || '(PATH 命中)', 120) }
   }
   const candidates = Array.isArray(tool.paths) ? tool.paths : []
-  for (const p of candidates) {
+  for (const rawPath of candidates) {
+    // ~/ 前缀按用户主目录展开：常见安装位置可以写成跨机器可移植清单
+    //（cpython3 条目与 resolvePython 的 well-known / 宿主 runtime 兜底同源）。
+    const p = rawPath.startsWith('~/') || rawPath.startsWith('~\\') ? path.join(os.homedir(), rawPath.slice(2)) : rawPath
     if (existsSync(p)) {
       return { id: tool.id, name: tool.name, kind: tool.kind, ok: true, detail: `已安装：${p}（不在 PATH；加入 PATH 或重启 DSH 后快检直接命中）` }
     }
@@ -1988,6 +2057,113 @@ async function registerCtfpilot(ctx, config = {}) {
     return resolveEngine(config.engineDir || '')
   }
 
+  // ------------------------------------------------------------------
+  // record-win 待补队列（write-ahead；纯函数见模块级 PENDING 区）。
+  // 引擎不可用期间用户确认的战绩先落盘 <engineRoot>/.pending-wins.jsonl，
+  // 引擎恢复后自动补记账。写入 tmp+rename 原子替换；入口 name+flag 去重。
+  // ------------------------------------------------------------------
+  const pendingWinsFile = (dir) => path.join(dir, PENDING_WINS_NAME)
+  function countPendingWins(dir) {
+    try {
+      const f = pendingWinsFile(dir)
+      return existsSync(f) ? parsePendingWins(readFileSync(f, 'utf8')).length : 0
+    } catch { return 0 }
+  }
+  function queuePendingWin(dir, entry) {
+    const file = pendingWinsFile(dir)
+    try {
+      const existing = existsSync(file) ? readFileSync(file, 'utf8') : ''
+      const merged = mergePendingWin(existing, entry)
+      const tmp = file + '.tmp'
+      writeFileSync(tmp, merged.lines.join('\n') + (merged.lines.length ? '\n' : ''), 'utf8')
+      renameSync(tmp, file)
+      return { queued: !merged.deduped, deduped: merged.deduped, total: merged.total, error: '' }
+    } catch (e) {
+      return { queued: false, deduped: false, total: 0, error: String((e && e.message) || e) }
+    }
+  }
+  /** 补记账：逐条重放 record-win。引擎 rc=0 → 摘除；"requires" 参数拒绝 →
+   *  摘除并落错误日志（入口已校验，此类属调用方 bug，防毒丸堵队列）；其余
+   *  keep（attempts+1，达上限标 stuck 永久留存等人工）；runEngine 进程级
+   *  失败（起不来/超时/abort）→ 保留原条目并停止本轮（引擎环境整体不可用
+   *  时不多烧）。已知窗口：引擎落账成功与队列回写之间进程被杀会重放一次
+   *  （引擎 record-win 无 name+flag 去重，极少概率多一行重复战绩行）——
+   *  接受人审卡片天然防连点，两害相权取防丢账。 */
+  async function drainPendingWins({ python, engineDir, signal }) {
+    if (pendingDrainInFlight) return { done: 0, left: 0, stopped: false, busy: true }
+    const file = pendingWinsFile(engineDir)
+    if (!existsSync(file)) return { done: 0, left: 0, stopped: false }
+    let items
+    try { items = parsePendingWins(readFileSync(file, 'utf8')) } catch { return { done: 0, left: 0, stopped: false } }
+    if (!items.length) return { done: 0, left: 0, stopped: false }
+    pendingDrainInFlight = true
+    let done = 0
+    const kept = []
+    let stopped = false
+    let mutated = false
+    try {
+      for (const item of items) {
+        if (item.bad) { kept.push(item.raw); continue }
+        const e = item.entry
+        if (e.stuck || e.attempts >= PENDING_WINS_MAX_ATTEMPTS) { kept.push(encodePendingWin({ ...e, stuck: true })); continue }
+        try {
+          const argv = ['record-win', '--name', e.name, '--category', e.category, '--flag', e.flag]
+          if (e.mode) argv.push('--mode', e.mode)
+          if (e.summary) argv.push('--summary', e.summary)
+          const { code, stdout, stderr } = await runEngine(argv, { python, engineDir, timeoutMs: 120000, maxOutputChars: 8000, signal })
+          const outcome = pendingWinOutcome(code, stdout, stderr)
+          if (outcome === 'ok') {
+            done++
+            mutated = true
+            writeOpsLog(engineDir, { level: 'info', event: 'pending-win-replayed', name: e.name.slice(0, 80), result: 'ok' })
+          } else if (outcome === 'bad') {
+            mutated = true
+            logError(engineDir, 'pending-win', new Error(`engine rejected entry (dropped): ${e.name} — ${String(stderr || stdout || '').slice(0, 200)}`), 'drain')
+            writeOpsLog(engineDir, { level: 'error', event: 'pending-win-dropped', name: e.name.slice(0, 80) })
+          } else {
+            const next = { ...e, attempts: e.attempts + 1, lastError: `engine exit=${code}`, stuck: e.attempts + 1 >= PENDING_WINS_MAX_ATTEMPTS }
+            kept.push(encodePendingWin(next))
+            mutated = true
+            if (next.stuck) {
+              logError(engineDir, 'pending-win', new Error(`entry stuck after ${next.attempts} attempts (kept for manual replay): ${e.name} — ${next.lastError}`), 'drain')
+              writeOpsLog(engineDir, { level: 'error', event: 'pending-win-stuck', name: e.name.slice(0, 80), attempts: next.attempts })
+            }
+          }
+        } catch (err) {
+          kept.push(encodePendingWin({ ...e, lastError: String((err && err.message) || err).slice(0, 200) }))
+          mutated = true
+          stopped = true
+          break
+        }
+      }
+    } finally {
+      try {
+        if (mutated) {
+          const tmp = file + '.tmp'
+          writeFileSync(tmp, kept.length ? kept.join('\n') + '\n' : '', 'utf8')
+          renameSync(tmp, file)
+          if (done > 0) invalidateDashboardSnapshot()
+        }
+      } catch (e) {
+        try { logError(engineDir, 'pending-win', new Error(`queue rewrite failed: ${String((e && e.message) || e)}`), 'drain') } catch { /* 二次失败不吞原流程 */ }
+      }
+      pendingDrainInFlight = false
+    }
+    return { done, left: kept.length, stopped }
+  }
+  /** 引擎恢复即补账的统一入口（fire-and-forget）：解释器就绪才 drain，
+   *  不可用静默留存（下轮 dashboard/record-win 再试）。 */
+  function tryDrainPendingWins() {
+    try {
+      const dir = engineRoot()
+      const python = config.python || resolvePython(dir)
+      const p = drainPendingWins({ python, engineDir: dir })
+      if (p && typeof p.catch === 'function') p.catch(() => {})
+    } catch { /* 引擎/解释器暂不可用：队列留存 */ }
+  }
+  // 启动 3s 后补一次账（不阻塞插件装载；unref 不拖住进程）
+  try { setTimeout(() => { tryDrainPendingWins() }, 3000).unref?.() } catch { /* 非 node timer 环境 */ }
+
   /* 看板快照：接入通用签名缓存层（见模块级 signedCache）。失效由「数据源签名」
    * 驱动（官方投影/缓存模式——数据源不变则缓存永远有效，变了立即失效），替代
    * 旧的 15s TTL。引擎 dashboard 的唯一数据源是账本 SQLite（build_dashboard_data
@@ -2023,6 +2199,9 @@ async function registerCtfpilot(ctx, config = {}) {
       throw new Error('engine dashboard JSON parse failed')
     }
     cacheSet('dashboard', sig, blob)
+    // dashboard 走通 = 引擎链路健康 → 顺手补账（write-ahead 队列；内部有
+    // 防重入与空队列快退，看板高频轮询下近零成本；失败静默留存下轮再试）。
+    tryDrainPendingWins()
     return blob
   }
 
@@ -2084,15 +2263,48 @@ async function registerCtfpilot(ctx, config = {}) {
       const mode = optArg(line, 'mode')
       if (mode) argv.push('--mode', mode)
       const sumRe = line.match(/--summary\s+(?:"([^"]*)"|(.+))\s*$/)
-      if (sumRe) argv.push('--summary', (sumRe[1] !== undefined ? sumRe[1] : sumRe[2]).trim().replace(/["']+$/g, ''))
+      const summary = sumRe ? (sumRe[1] !== undefined ? sumRe[1] : sumRe[2]).trim().replace(/["']+$/g, '') : ''
+      if (summary) argv.push('--summary', summary)
       const engineDir = engineRoot()
-      const python = config.python || resolvePython(engineDir)
+      // Write-ahead 兜底（2026-12-01）：解释器探测失败 / 引擎进程起不来 /
+      // 引擎非 0 退出（记账未落账）→ 战绩先入 .pending-wins.jsonl，替换旧版
+      // 「resolvePython 在 try 外抛 → 内部异常弹窗 → 战绩蒸发」的行为。
+      const queueIt = (reason) => {
+        const q = queuePendingWin(engineDir, { name, category: cat, flag, mode, summary })
+        writeOpsLog(engineDir, { level: 'warn', event: 'record-win-queued', name: name.slice(0, 80), reason: String(reason).slice(0, 120), queued: q.queued, deduped: q.deduped })
+        const where = q.deduped
+          ? '与队列中已有条目一致，未重复入队。'
+          : q.queued
+            ? `已写入待补队列（队列现 ${q.total} 条），引擎恢复后自动补记账——请勿手动重复记录。`
+            : `⚠ 待补队列写入也失败：${q.error}。请手动抄录保留本条战绩：--name "${name}" --category "${cat}" --flag "${flag}"。`
+        return {
+          kind: 'error',
+          text: `⚠ 引擎暂不可用，本次记账未落账：${reason}\n${where}\n修复：winget install -e --id Python.Python.3.12（装好约 15 秒内自动生效，无需重启 DSH）；或设 CTFPILOT_PYTHON 指向现有解释器。\n诊断：/ctf-doctor`,
+        }
+      }
+      let python = ''
       try {
-        await runEngine(argv, { python, engineDir, timeoutMs: 120000, maxOutputChars: 8000, signal })
-        invalidateDashboardSnapshot()
-        return { kind: 'success', text: `已记入引擎账本：${name}（${cat}）— ${flag}` }
+        python = config.python || resolvePython(engineDir)
       } catch (err) {
-        return { kind: 'error', text: `记录失败：${err.message || err}` }
+        return queueIt(String((err && err.message) || err).split('\n')[0])
+      }
+      try {
+        const { code, stdout, stderr } = await runEngine(argv, { python, engineDir, timeoutMs: 120000, maxOutputChars: 8000, signal })
+        if (code !== 0) {
+          const out = `${String(stdout || '')}\n${String(stderr || '')}`
+          if (/record-win requires/.test(out)) {
+            return { kind: 'error', text: `记录失败：引擎拒绝参数（rc=${code}）——${out.trim().slice(0, 300)}` }
+          }
+          return queueIt(`引擎退出码 ${code}（记账未确认落账）：${out.trim().slice(0, 160)}`)
+        }
+        invalidateDashboardSnapshot()
+        tryDrainPendingWins()
+        const pendingCount = countPendingWins(engineDir)
+        return { kind: 'success', text: `已记入引擎账本：${name}（${cat}）— ${flag}${pendingCount ? `；另有 ${pendingCount} 条暂存战绩待补记账（引擎侧自动进行）` : ''}` }
+      } catch (err) {
+        const msg = String((err && err.message) || err)
+        if (/failed to start engine|engine aborted/.test(msg)) return queueIt(msg.split('\n')[0])
+        return { kind: 'error', text: `记录失败：${msg}` }
       }
     },
   })
@@ -2881,7 +3093,14 @@ async function registerCtfpilot(ctx, config = {}) {
       if (!injected.injected) {
         return { kind: 'error', text: `题面注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${composed.text}` }
       }
-      return { kind: 'success', text: `✓ 会话预设已切到「${label}」，题面已注入并开始执行（${composed.text.length} 字符）。\n原始题面（供核对或手动重发）：\n${composed.text}` }
+      // 引擎健康前置显形（2026-12-01 实锤：引擎不可用要等到解题成功后的
+      // 记录卡片才爆，用户白解一遍）。负缓存期内近零成本；探测失败不拦
+      // 解题（预设/面板本身可用），把事实大声贴在回合第 0 步。
+      let engineWarn = ''
+      try { resolvePython(engineRoot()) } catch (err) {
+        engineWarn = `\n\n⚠ 引擎不可用：${String((err && err.message) || err).split('\n').slice(0, 3).join('\n')}\n本题将无法调用 recall / fastpath 引擎工具；解出后的记账会转入待补队列。修复：winget install -e --id Python.Python.3.12，或 /ctf-doctor 看完整诊断。`
+      }
+      return { kind: 'success', text: `✓ 会话预设已切到「${label}」，题面已注入并开始执行（${composed.text.length} 字符）。${engineWarn}\n原始题面（供核对或手动重发）：\n${composed.text}` }
     },
   })
 
@@ -3013,15 +3232,32 @@ async function registerCtfpilot(ctx, config = {}) {
       let python = ''
       let pyVersion = ''
       let pyError = ''
+      let pyProbe = ''
       try {
-        python = config.python || resolvePython(dir)
+        // force：绕过 15s 负缓存——体检的意义就是给当下最新事实
+        python = config.python || resolvePython(dir, { force: true })
         const r = spawnSync(python, ['-c', 'import sys; print(sys.version.split()[0])'], { encoding: 'utf8', timeout: 15000, windowsHide: true })
         if (r.status === 0) pyVersion = String(r.stdout || '').trim()
         else pyError = String(r.stderr || r.stdout || '(probe failed)').trim().slice(0, 200)
       } catch (err) {
-        pyError = String((err && err.message) || err).slice(0, 300)
+        // resolvePython 的诊断错误自带逐候选探测报告与修复指引，全文入表
+        pyError = String((err && err.message) || err)
+        pyProbe = pyError.split('\n').slice(0, 30).join('\n')
       }
-      pushCheck('python', python && pyVersion ? 'ok' : 'fail', python ? `${python}${pyVersion ? ` (Python ${pyVersion})` : ''}${pyError ? ` — ${pyError}` : ''}` : `未找到可用 Python 3.10+：${pyError || '(no candidate)'}`)
+      if (pyProbe) pushCheck('python-probe', 'fail', pyProbe)
+      else pushCheck('python', python && pyVersion ? 'ok' : 'fail', python ? `${python}${pyVersion ? ` (Python ${pyVersion})` : ''}${pyError ? ` — ${pyError}` : ''}` : `未找到可用 Python 3.10+：${pyError || '(no candidate)'}`)
+
+      // —— 待补记账队列（write-ahead；引擎不可用期间承诺不丢的战绩）——
+      const pendFile = path.join(dir, PENDING_WINS_NAME)
+      let pendRows = []
+      try { pendRows = existsSync(pendFile) ? parsePendingWins(readFileSync(pendFile, 'utf8')) : [] } catch { /* 读不到按无 */ }
+      if (pendRows.length) {
+        const bad = pendRows.filter((r) => r.bad).length
+        const stuck = pendRows.filter((r) => !r.bad && r.entry && r.entry.stuck).length
+        const firstTs = (() => { for (const r of pendRows) if (!r.bad && r.entry && r.entry.ts) return r.entry.ts; return '' })()
+        pushCheck('pending-wins', 'warn',
+          `${pendRows.length} 条战绩待补记账（${pendFile}${firstTs ? `，最早 ${firstTs}` : ''}${stuck ? `，其中 ${stuck} 条已达重试上限需人工重放` : ''}${bad ? `，${bad} 条坏行保留待人工` : ''}）——引擎恢复后自动补记账，请勿手动重复记录`)
+      }
 
       const ledgerPath = path.join(dir, 'memory', 'trajectories.sqlite')
       let ledgerSize = 0
@@ -3101,7 +3337,7 @@ async function registerCtfpilot(ctx, config = {}) {
         pluginVersion: PLUGIN_VERSION,
         runtime: { node: process.version, platform: process.platform, arch: process.arch },
         engine: { dir, exists: engineExists, file: engineFile, fileExists: engineFileExists },
-        python: { path: python, version: pyVersion, ok: Boolean(python && pyVersion), error: pyError || undefined },
+        python: { path: python, version: pyVersion, ok: Boolean(python && pyVersion), error: pyError || undefined, probe: pyProbe || undefined, pendingWins: pendRows.length },
         ledger: { path: ledgerPath, exists: ledgerExists, bytes: ledgerSize },
         gateway: { mounted: gatewayMounted },
         presets: { service: Boolean(svc), rosterCount, results: presetResults },
@@ -3440,13 +3676,15 @@ async function registerCtfpilot(ctx, config = {}) {
           return { kind: 'error', text: `一键安装快检失败：${err.message || err}` }
         }
       }
+      // 可选 id 清单动态生成（2026-12-01：新增 cpython3 后硬编码清单又漏——改为由 TOOLS 派生，永不再同步遗漏）
+      const idRoster = TOOLS.map((t) => t.id).join(' ')
       const idWord = words.find((w) => w !== verb && !w.startsWith('--'))
       if (!idWord) {
-        return { kind: 'error', text: `ctf-tools ${verb} 需要目标 id，例如 \`/ctf-tools ${verb} nmap\`（可选 id：nmap tshark scapy sqlmap dirsearch john hashcat binwalk exiftool volatility3 pwntools radare2 protocol-mcp）` }
+        return { kind: 'error', text: `ctf-tools ${verb} 需要目标 id，例如 \`/ctf-tools ${verb} nmap\`（可选 id：${idRoster}）` }
       }
       const tool = findTool(idWord)
       if (!tool) {
-        return { kind: 'error', text: `未知工具 id ${idWord}。可选：nmap tshark scapy sqlmap dirsearch john hashcat binwalk exiftool volatility3 pwntools radare2 protocol-mcp；一键安装全部未装工具用 \`/ctf-tools install-all\`` }
+        return { kind: 'error', text: `未知工具 id ${idWord}。可选：${idRoster}；一键安装全部未装工具用 \`/ctf-tools install-all\`` }
       }
       if (tool.kind === 'mcp') {
         return { kind: 'success', text: `${tool.name} 为 MCP 类工具，请在 MCP Manager 页面${verb === 'install' ? '添加' : verb === 'update' ? '重配' : '移除'} protocol-mcp 服务器；本命令不代为操作。` }
@@ -3583,8 +3821,81 @@ if (size > GATEWAY_BODY_LIMIT) {
 }
 
 /** 进程内探测缓存：Host 常驻（UI 重启不影响），解释器候选与目录无关，
- *  探测成功一次后免重复 spawnSync（每次约 100-300ms）。失败不缓存。 */
+ *  探测成功一次后免重复 spawnSync（每次约 100-300ms）。
+ *  失败短 TTL 负缓存（2026-12-01）：无 Python 环境下看板轮询每 2-3s 一发，
+ *  原实现每发都全量探测 6+ 候选（约 2s）才抛错；负缓存内直接抛同一条诊断
+ *  Error（内容自证），ctf-doctor 以 force 绕过立即重探。用户中途装好
+ *  Python 后最多 15s 自动复活（well-known/注册表层兜住，无需重启 DSH）。 */
 let resolvedPythonCache = ''
+let pythonFailCache = { until: 0, error: null }
+const PYTHON_FAIL_TTL_MS = 15_000
+let pythonRegistryMergedAt = 0
+const PYTHON_MERGE_MIN_INTERVAL_MS = 5 * 60_000
+/** 仅测试与 doctor 用：清空正/负缓存。 */
+function resetPythonCache() { resolvedPythonCache = ''; pythonFailCache = { until: 0, error: null } }
+
+/** 探测脚本：stdout 必须打印标记 + 版本门槛双断言。
+ *  只看退出码不够（2026-11-26 verify-commands.mjs 实锤：Windows Store 桩
+ *  以退出码 0 静默退出的变体存在），标记只有真实解释器能打出。 */
+const PYTHON_PROBE_CODE = 'print("ctfpilot-py-ok"); import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'
+/** 单候选探测：{ ok, why }（why 落诊断报告，禁止吞错）。 */
+function probePython(candidate) {
+  let r
+  try {
+    r = spawnSync(candidate, ['-c', PYTHON_PROBE_CODE], { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', windowsHide: true, timeout: 10_000 })
+  } catch (e) {
+    return { ok: false, why: `spawn-throws(${String((e && e.code) || (e && e.message) || e)})` }
+  }
+  if (r.error) return { ok: false, why: r.error.code === 'ENOENT' ? 'not-found' : `spawn(${r.error.code || r.error.message || 'error'})` }
+  if (r.status === 0) {
+    return /ctfpilot-py-ok/.test(String(r.stdout || ''))
+      ? { ok: true, why: 'ok' }
+      : { ok: false, why: 'silent-exit-0-without-marker（疑似 Microsoft Store 桩：退出 0 但不是解释器输出）' }
+  }
+  if (r.status === 1) return { ok: false, why: 'old-version(<3.10)' }
+  const head = `${String(r.stderr || r.stdout || '')}`.trim().split(/\r?\n/)[0] || 'no output'
+  return { ok: false, why: `exit=${r.status}(${head.slice(0, 90)})` }
+}
+/** testPython 兼容别名（resolvePythonLauncher 等既有调用点）。 */
+function testPython(candidate) { return probePython(candidate).ok }
+
+/** 诊断辅助（win）：命令名在当前进程 PATH 上实际解析到的首个文件。 */
+function whereResolvesTo(name) {
+  if (process.platform !== 'win32') return ''
+  try {
+    const r = spawnSync('where.exe', [name], { encoding: 'utf8', windowsHide: true, timeout: 5000 })
+    if (r.status !== 0) return ''
+    return String(r.stdout || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0] || ''
+  } catch { return '' }
+}
+const isStoreAliasPath = (p) => /windowsapps[\\/]/i.test(String(p || ''))
+
+/** 探测报告行：candidate -> resolved: why（命中 ok / 失败给定位）。 */
+function pythonReportLine(entry) {
+  const resolvedSuffix = entry.resolved && entry.resolved.toLowerCase() !== String(entry.candidate).toLowerCase() ? ` -> ${entry.resolved}` : ''
+  return `  - ${entry.candidate}${resolvedSuffix}: ${entry.ok ? 'OK' : entry.why}`
+}
+/** 无可用 Python 的完整诊断错误（可直接上屏）：逐候选落词＋扫描面＋修复
+ *  路＋Store 别名坑提示。含 vendored 兜底后「全灭」只剩非 win 裸机 /
+ *  插件安装受损两种现实场景——文案把两条都指清。 */
+function buildNoPythonError(reportLines) {
+  const win = process.platform === 'win32'
+  return new Error([
+    `no usable Python 3.10+ found (probed ${reportLines.length} candidates):`,
+    ...reportLines,
+    `  - scanned: PATH 名称 · py -3 启动器${win ? ' · Windows 默认安装目录(%LOCALAPPDATA%\\Programs\\Python、%ProgramFiles%\\Python)' : ''}宿主 runtime(TeleAgent/DSH)${win ? ' · 随包 vendored runtime(<plugin>\\runtime\\python-embed——本应随包，缺失即插件安装受损，重新安装本插件即可)' : ''}`,
+    `  - CTFPILOT_PYTHON=${process.env.CTFPILOT_PYTHON ? process.env.CTFPILOT_PYTHON : '(未设置)'}；config.python=插件配置（默认空）`,
+    '修复（任选其一）：',
+    win
+      ? '  1) 重新安装本插件（随包 vendored Python 3.12 应位于 <plugin>\\runtime\\python-embed——它就是为零依赖机器准备的免安装解释器）'
+      : '  1) 安装系统 Python 3.10+（macOS: brew install python；Linux: 发行版包管理器）',
+    '  2) 安装一次 Python：winget install -e --id Python.Python.3.12 （或在插件「工具管理」面板一键安装）',
+    '  3) 已有解释器但不在 PATH：设环境变量 CTFPILOT_PYTHON=<python.exe 绝对路径>，或在插件配置填 python 字段',
+    '修复后约 15 秒内自动生效，无需重启。',
+    '注意：PATH 上 \\WindowsApps\\python*.exe 是 Microsoft Store「应用执行别名」占位桩（不是真实 Python）；可在系统「管理应用执行别名」里关闭它。',
+    '完整诊断：/ctf-doctor（--json 机器可读）。',
+  ].join('\n'))
+}
 
 /** Windows py 启动器：`py -3` 只在 PATH 里，实际解释器路径要再问一次；
  *  直接 spawn('py') 会失败，必须先解析成真实 exe 再交给 runEngine。 */
@@ -3601,43 +3912,129 @@ function resolvePythonLauncher() {
   }
 }
 
-/** Probe a python that can actually run the engine (3.10+, stdlib only). */
-function resolvePython(engineDir) {
-  if (resolvedPythonCache) return resolvedPythonCache
-  const tried = []
+/** 一轮完整探测：候选链 → py launcher → 报告。返回 { python, report[] }。
+ *  绝对路径候选先 existsSync 预检——裸机上 20+ 个 not-found 安装位置
+ *  若逐个 spawnSync 毫数十毫地烧，纯 fs 检查微秒级即可淘汰。 */
+function probePythonRound() {
+  const report = []
   for (const candidate of PYTHON_CANDIDATES()) {
-    tried.push(candidate)
-    if (testPython(candidate)) {
-      resolvedPythonCache = candidate
-      return candidate
+    if (path.isAbsolute(candidate) && !existsSync(candidate)) {
+      report.push({ candidate, resolved: candidate, ok: false, why: 'not-found' })
+      continue
     }
+    const res = probePython(candidate)
+    const resolved = path.isAbsolute(candidate) ? candidate : whereResolvesTo(candidate)
+    const stub = !res.ok && resolved && isStoreAliasPath(resolved)
+    const entry = { candidate, resolved, ok: res.ok, why: stub ? `Microsoft-Store-alias（${resolved} 是应用执行别名，非真实 Python）` : res.why }
+    report.push(entry)
+    if (res.ok) return { python: candidate, report }
   }
   const launcher = resolvePythonLauncher()
-  if (launcher) {
-    resolvedPythonCache = launcher
-    return launcher
-  }
-  tried.push('py -3')
-  throw new Error(`no usable Python 3.10+ found (tried: ${tried.join(', ')}). Install Python 3.10+ and put it on PATH, or set config.python / CTFPILOT_PYTHON to the interpreter executable.`)
+  report.push(launcher
+    ? { candidate: 'py -3', resolved: launcher, ok: true, why: 'ok' }
+    : { candidate: 'py -3 (launcher)', resolved: '', ok: false, why: 'not-found' })
+  return { python: launcher, report }
 }
 
-function testPython(candidate) {
-  try {
-    const r = spawnSync(candidate, ['-c', 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)'], { stdio: 'ignore', windowsHide: true, timeout: 10_000 })
-    return r.status === 0
-  } catch {
-    return false
+/** Probe a python that can actually run the engine (3.10+, stdlib only).
+ *  成功永久缓存；失败 15s 负缓存；win 上一轮全灭时先做注册表 PATH 增量
+ *  合并再重探一轮（安装器只写注册表、常驻进程 PATH 停在启动快照——工具
+ *  面板同款机制；每 5min 至多一次，后续重探由 well-known 层兜住）。 */
+function resolvePython(_engineDir, opts = {}) {
+  if (resolvedPythonCache) return resolvedPythonCache
+  const now = Date.now()
+  if (!opts.force && pythonFailCache.error && now < pythonFailCache.until) throw pythonFailCache.error
+  let round = probePythonRound()
+  if (!round.python && process.platform === 'win32' && now - pythonRegistryMergedAt > PYTHON_MERGE_MIN_INTERVAL_MS) {
+    pythonRegistryMergedAt = now
+    const merged = mergeRegistryPath()
+    if (merged.ok && merged.added > 0) round = probePythonRound()
   }
+  if (round.python) {
+    resolvedPythonCache = round.python
+    pythonFailCache = { until: 0, error: null }
+    return resolvedPythonCache
+  }
+  const err = buildNoPythonError(round.report.map(pythonReportLine))
+  pythonFailCache = { until: Date.now() + PYTHON_FAIL_TTL_MS, error: err }
+  throw err
+}
+
+// ---------------------------------------------------------------
+// record-win 防丢账（write-ahead 队列，2026-12-01）。
+// 实锤事故：Host 无可用 Python 时（PATH 只有商店桩），用户解题成功、确认
+// 记账卡片的瞬间 resolvePython 直接 throw——战绩随「内部异常」弹窗蒸发。
+// 机制改为 write-ahead：引擎不可用（解释器探测失败 / 引擎进程起不来 / 引擎
+// 非 0 退出）时，先把完整战绩落 <engineRoot>/.pending-wins.jsonl，返回可
+// 操作指引；引擎恢复后 drain 自动补记账。入口按 name+flag 去重防连点；
+// 每条 attempts 上限防毒丸堵队列；引擎 rc=2（参数拒绝）在 drain 侧摘除
+// 并落错误日志（入口已校验，此类属调用方 bug，重试无意义）。下面是纯
+// 函数部分（供测试与闭包实现共用）。
+// ---------------------------------------------------------------
+const PENDING_WINS_NAME = '.pending-wins.jsonl'
+const PENDING_WINS_MAX_ATTEMPTS = 10
+/** drain 互斥（模块级）：闭包实例各自持有时，同进程多 apply 实例（测试/
+ *  嵌套装载）可并发 drain 同一队列文件，交错 rename 会复活已处理条目、
+ *  极端时序下双账——进程级互斥一次闭环。 */
+let pendingDrainInFlight = false
+/** 队列条目 → JSONL 行（字段齐整后追加 ts/attempts，字段序稳定便于 diff；
+ *  stuck/lastError 仅在存在时携带——重试上限与末次失败原因要跨轮存活）。 */
+function encodePendingWin(entry) {
+  const e = {
+    ts: entry.ts || new Date().toISOString(),
+    name: String(entry.name || ''),
+    category: String(entry.category || ''),
+    flag: String(entry.flag || ''),
+    mode: String(entry.mode || ''),
+    summary: String(entry.summary || ''),
+    attempts: Number(entry.attempts) || 0,
+  }
+  if (entry.stuck) e.stuck = true
+  if (entry.lastError) e.lastError = String(entry.lastError).slice(0, 200)
+  return JSON.stringify(e)
+}
+/** .pending-wins.jsonl 全文 → 条目数组（坏行以 { bad, raw } 保留证据，不丢）。 */
+function parsePendingWins(rawText) {
+  const out = []
+  for (const raw of String(rawText || '').split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    try {
+      const e = JSON.parse(line)
+      out.push({ entry: { ts: e.ts || '', name: e.name || '', category: e.category || '', flag: e.flag || '', mode: e.mode || '', summary: e.summary || '', attempts: Number(e.attempts) || 0, stuck: !!e.stuck, lastError: String(e.lastError || '').slice(0, 200) }, raw: line })
+    } catch {
+      out.push({ bad: true, raw: line })
+    }
+  }
+  return out
+}
+/** 入口去重与追加位置计算：已有未处理同 (name, flag) 条目则 deduped，不重复
+ *  入队（用户连点确认只会产生一条待补记录）。返回 { lines, deduped, total }。 */
+function mergePendingWin(existingRaw, entry) {
+  const items = parsePendingWins(existingRaw)
+  const exists = items.some((it) => !it.bad && it.entry && it.entry.name === entry.name && it.entry.flag === entry.flag)
+  if (exists) return { lines: items.map((it) => (it.bad ? it.raw : encodePendingWin(it.entry))), deduped: true, total: items.length }
+  const lines = [...items.map((it) => (it.bad ? it.raw : encodePendingWin(it.entry))), encodePendingWin(entry)]
+  return { lines, deduped: false, total: lines.length }
+}
+/** drain 逐条判定：'ok'＝引擎记账成功（摘除）；'bad'＝引擎明确拒绝参数
+ *  （摘除且落错误日志——入口校验兜底，防毒丸）；'keep' ＝需重试（保留）。 */
+function pendingWinOutcome(code, stdout, stderr) {
+  const out = `${String(stdout || '')}\n${String(stderr || '')}`
+  if (code === 0) return 'ok'
+  if (/record-win requires/.test(out)) return 'bad'
+  return 'keep'
 }
 
 function apply(ctx, config = {}) {
   return registerCtfpilot(ctx, config)
 }
-
 // 工具管理内部函数导出：供 verify-commands.mjs 做纯函数级断言（不执行真实安装）。
 const TOOL_INTERNALS = { TOOLS, resolveToolAction, wingetVerb, resolvePkgManager, resetPkgManagerCache, buildToolRequestText, sanitizeText, mergeRegistryPath, pullRegistryPath, toolsStatusRow, resolveInstallAllTargets, buildToolsInstallAllText }
+// Python 探测 / record-win 队列内部导出（纯函数级断言，不依赖真实引擎）。
+const PYTHON_INTERNALS = { PYTHON_CANDIDATES, wellKnownPythonCandidates, hostRuntimePythonCandidates, vendoredPythonCandidates, probePython, probePythonRound, whereResolvesTo, isStoreAliasPath, buildNoPythonError, pythonReportLine, resetPythonCache, testPython, resolvePythonLauncher, PYTHON_FAIL_TTL_MS, PENDING_WINS_NAME, encodePendingWin, parsePendingWins, mergePendingWin, pendingWinOutcome, PENDING_WINS_MAX_ATTEMPTS }
 
-export { Config, apply, name, inject, COMMANDS, TOOL_INTERNALS }
+export { Config, apply, name, inject, COMMANDS, TOOL_INTERNALS, PYTHON_INTERNALS }
 
 
 

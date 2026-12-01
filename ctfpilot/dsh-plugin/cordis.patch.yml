@@ -11,8 +11,15 @@
 # config 说明（2026-11-26 交付级整改：不再写死任何本机路径）：
 #   engineDir —— 可选。留空 = 自动探测：<plugin>/engine（随包）→ 仓库/工作区
 #                sibling 布局 → CTFPILOT_HOME。仅当引擎放在非标准位置时才填。
-#   python    —— 可选。留空 = 自动探测 python3 / python（Windows 另含 py -3）。
-#                仅当 PATH 里没有 Python 3.10+ 时才填解释器绝对路径。
+#   python    —— 可选。留空 = 五层自动探测（2026-12-01）：
+#                CTFPILOT_PYTHON 环境变量 → PATH（python3/python3.1x/python，
+#                自动拒绝 Microsoft Store 假别名桩）→ Windows py -3 启动器 →
+#                官方安装器默认目录（装了但没进 PATH / 常驻进程 PATH 是启动
+#                快照都能命中）→ 宿主自带 runtime（TeleAgent / DSH）→ 随包
+#                vendored 运行时（runtime/python-embed，官方 embeddable
+#                Python 3.12，免安装）——裸 Windows 机器从 GitHub 下载即用，
+#                零依赖。探测失败自带逐候选诊断报告与修复指引，装好独立
+#                Python 15 秒内自动切过去、无需重启 DSH。留空即可。
 #   环境要求：Python 3.10+（引擎纯标准库，无第三方依赖）；引擎已随包分发。
 # ============================================================================
 
