@@ -8,9 +8,13 @@
  * 【解耦原则】本脚本不内嵌任何 CTF 知识：
  *   - 七类技能卡知识住在引擎的 skills/<cat>.md，由子代理按路径
  *     运行时读取——卡被 learn-writeup 持续增厚，本脚本永远自动受益；
- *   - 题型分类不靠目录名猜，来自引擎 solve stdout 的
- *     [triage] category= 行（引擎侧契约，带 engine 版本稳定）；
- *   - 脚本只携带控制流、stdout 行解析契约与人审/入库纪律；
+ *   - 题型分类来自子代理转述的引擎 triage，仅用于路由；workflow 沙箱
+ *     无法读取工具执行记录或文件，因此该转述永远不等于物理证明；
+ *   - 脚本只携带控制流、结构化报告契约与人审/入库纪律；
+ *   - 子代理报告统一是 reported/candidate。脚本不得把文本或
+ *     structured_output 自述升级为物理 solved，也不得据此成功学习/练兵。
+ *     候选的人审提案只表示待确认，不等于 confirmed；候选须由父代理直接读取
+ *     evidence_path 并核对 run_id/challenge_dir 后，再决定可信结果与成功学习/记账。
  *   - 引擎确定性链够不着的打法（Web payload 构造、pwn 的 exp 源码、
  *     crypto 格攻击脚本等）由 ctf-manual 子代理按技能卡亲自执行，
  *     脚本只规定验证纪律，不规定技术内容。
@@ -30,9 +34,13 @@
  *   researchTopic <话题串>     可选，解题后把学习专题放入研究队列（默认关）
  *   rsiCycle   bool            可选，解题后触发一次 RSI 提案循环（默认关，重型低频）
  *
- * 返回：{ ok, solved, flag, challenge, category, dir, attempts, stages[],
- *         proposed, proposalNote, artifacts[], skillCard, notes[],
+ * 返回：{ ok:false, solved:false, reported_solved, verification_required,
+ *         candidate_flag, verification{run_id,evidence_path,...},
+ *         challenge, category, dir, attempts, stages[], proposed:false,
+ *         proposal_reported, reported_artifacts[], skillCard, notes[],
  *         tracks{practice?, research?, rsi?} }
+ * 注意：generic workflow 没有可信工具结果通道；只有父代理直接工具回读
+ *       后才能生成可信 solved/flag，本脚本自身永远不作该升级。
  * ============================================================ */
 
 const A = (args && typeof args === 'object') ? args : {}
@@ -43,48 +51,105 @@ const TRACE = A.writeTrace !== false
 const MAX_RETRY = Math.min(3, Math.max(1, parseInt(A.maxRetry, 10) || 2))
 const SKILL_DIR = String(A.skillDir || '').trim()
 const PRELOAD_CARD = A.preloadCard === true
-const OUT = []
 const STAGES = []
-let MANUAL_FLAG = '' // 手工补位产出的 Flag 候选（仅人审通过后入账）
+let MANUAL_FLAG = '' // 手工补位产出的未验证 Flag 候选
 const MANUAL_LOG = []
 
 const CATS = ['crypto', 'web', 'reverse', 'pwn', 'misc', 'osint', 'forensics']
 
 /* ---------------- 工具函数 ---------------- */
 
-// 引擎 CLI stdout 契约（随引擎版本演进，不内嵌知识，只内嵌协议）
+// Flag 正则只用于整理候选，不是成功证明。
 const FLAG_RE = /\b(?:flag|FLAG|ctf|CTF|DASCTF|NSSCTF|SUCTF|hgame)\s*\{[^}\s]{3,256}\}/i
-const SOLVED_LINE = /\[result\]\s+SOLVED/
-const TRIAGE_RE = /\[triage\]\s+category=([a-z]+)/i
+
+// 官方 workflow agent(opts.schema) 只保证字段形状，仍由子代理填报；
+// 所以字段名必须显式保留 reported/candidate 语义，禁止伪装成物理结果。
+const SOLVE_REPORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    reported_solved: { type: 'boolean' },
+    candidate_flag: { type: 'string' },
+    attempts: { type: 'number' },
+    steps: { type: 'number' },
+    triage: { type: 'string' },
+    run_id: { type: 'string' },
+    evidence_path: { type: 'string' },
+    challenge_dir: { type: 'string' },
+    exit_code: { type: 'number' },
+    mode: { type: 'string' },
+    provenance_status: { type: 'string' },
+    error: { type: 'string' },
+  },
+  required: ['reported_solved', 'candidate_flag', 'attempts', 'steps', 'triage',
+    'run_id', 'evidence_path', 'challenge_dir', 'exit_code', 'mode',
+    'provenance_status', 'error'],
+  additionalProperties: false,
+}
+
+const MANUAL_REPORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', enum: ['candidate', 'no-manual', 'failed'] },
+    candidate_flag: { type: 'string' },
+    method: { type: 'string' },
+    note: { type: 'string' },
+  },
+  required: ['status', 'candidate_flag', 'method', 'note'],
+  additionalProperties: false,
+}
+
+const PROPOSAL_REPORT_SCHEMA = {
+  type: 'object',
+  properties: {
+    status: { type: 'string', enum: ['created', 'rejected', 'failed'] },
+    note: { type: 'string' },
+  },
+  required: ['status', 'note'],
+  additionalProperties: false,
+}
 
 function findFlag(text) {
   const m = String(text || '').match(FLAG_RE)
   return m ? m[0] : ''
 }
 
-/** 解析求解子代理回报 → { solved, flag, attempts, steps, triage, raw }。 */
-function parseSolve(text) {
-  const s = String(text || '')
-  let obj = null
-  const i = s.indexOf('[pipeline-solve]')
-  if (i >= 0) {
-    const frag = s.slice(i + '[pipeline-solve]'.length).replace(/^\s*[:=]?\s*/, '')
-    const j = frag.indexOf('}')
-    try {
-      if (j >= 0) obj = JSON.parse(frag.slice(0, j + 1))
-    } catch (_e) { obj = null }
-  }
-  const flag = (obj && obj.flag) ? findFlag(String(obj.flag)) : findFlag(s)
-  const solved = (obj && obj.solved === true) || Boolean(flag) || SOLVED_LINE.test(s)
-  const tm = s.match(TRIAGE_RE)
+function emptySolveReport(error) {
   return {
-    solved: solved,
-    flag: flag || '',
-    attempts: (obj && parseInt(obj.attempts, 10)) || null,
-    steps: (obj && parseInt(obj.steps, 10)) || null,
-    triage: tm ? tm[1].toLowerCase() : '',
-    raw: s,
+    solved: false, // 永久物理默认值；generic workflow 内不得翻成 true
+    reported_solved: false,
+    flag: '',
+    candidate_flag: '',
+    attempts: null,
+    steps: null,
+    triage: '',
+    run_id: '',
+    evidence_path: '',
+    challenge_dir: '',
+    exit_code: null,
+    mode: '',
+    provenance_status: '',
+    error: String(error || ''),
   }
+}
+
+/** 只接受结构化报告；任何字符串/损坏 JSON/stdout 都 fail closed。 */
+function parseSolve(report) {
+  if (!report || typeof report !== 'object' || Array.isArray(report)) {
+    return emptySolveReport('solve agent returned no schema-valid object; stdout/text is not solve evidence')
+  }
+  const out = emptySolveReport(String(report.error || ''))
+  out.reported_solved = report.reported_solved === true
+  out.candidate_flag = findFlag(report.candidate_flag)
+  out.attempts = Number.isFinite(report.attempts) ? report.attempts : null
+  out.steps = Number.isFinite(report.steps) ? report.steps : null
+  out.triage = String(report.triage || '').toLowerCase()
+  out.run_id = String(report.run_id || '')
+  out.evidence_path = String(report.evidence_path || '')
+  out.challenge_dir = String(report.challenge_dir || '')
+  out.exit_code = Number.isFinite(report.exit_code) ? report.exit_code : null
+  out.mode = String(report.mode || '')
+  out.provenance_status = String(report.provenance_status || '')
+  return out
 }
 
 function basename(p) {
@@ -172,14 +237,20 @@ async function solveStage(attempt, extra) {
   const p = [
     '执行引擎求解，这是第 ' + attempt + ' 次尝试。',
     '命令：solve ' + CH_DIR + ' --mode ' + MODE + tr,
-    'stdout 有 [triage] category=…、[result] SOLVED / NOT SOLVED 与 [meta] 行，原样保留在回报里。',
-    '未解出也会落盘轨迹 _ctfpilot_trace.json。',
+    '调用工具后，把工具返回的 solved/flag 转述为 reported_solved/candidate_flag；',
+    '同时原样带回 run_id/evidence_path/challenge_dir/exit_code/mode/provenance.status、attempts 与 steps 数。',
+    '若走 CLI 兜底，必须加 --json，并使用合法唯一 --run-id，再读取对应 _ctfpilot_result.<run-id>.json 转述字段。',
+    '禁止根据 stdout 的 SOLVED/FLAG 行自行推断；字段缺失就留空并在 error 写明。',
+    '你的结构化回报只是待父代理复核的报告，不是物理证明，不得省略 evidence_path/run_id 来冒充已验证。',
     extra ? '附加指引（第 ' + attempt + ' 次，依据失败复盘与技能卡）：' + extra : '',
-    '最后一轮回复的末行必须严格是：[pipeline-solve] {"solved":bool,"flag":"字符串或空","attempts":int,"steps":int}。',
     engineBrief(),
   ].join('\n')
   log('[ctf-pipeline] 阶段：第 ' + attempt + ' 次求解…')
-  const out = await agent(p, { label: 'ctf-solve#' + attempt, phase: '执行求解' })
+  const out = await agent(p, {
+    label: 'ctf-solve#' + attempt,
+    phase: '执行求解',
+    schema: SOLVE_REPORT_SCHEMA,
+  })
   return parseSolve(out)
 }
 
@@ -202,7 +273,7 @@ async function deepDiveStage(res, cardBody) {
 
 /** 引擎确定性链够不着时的手工补位：按技能卡亲自执行卡内打法。
  *  可行性自检在子代理内做；离线不可执行（web 发包、pwn 交互等）则回 NO-MANUAL，脚本不嗅探。
- *  手工产出的 Flag 也只进候选（setManualFlag），后续仍须过人审 gate 才入账。 */
+ *  手工产出的 Flag 也只进候选；人审提案不等于确认，父代理复核前不得成功学习或练兵记账。 */
 async function manualStage(cardBody, diag) {
   STAGES.push('manual:' + CAT_RESOLVED)
   const p = [
@@ -214,52 +285,44 @@ async function manualStage(cardBody, diag) {
     '第一步先做可行性自检：本题打法在此离线沙箱内是否可执行（只读题面/附件、沙箱白名单内工具）。',
     '若不可执行（需要联网发包、需要运行 ELF 交互、需要非白名单工具），立即回 NO-MANUAL，不要硬试。',
     '若可执行：按卡打法构造脚本或命令并执行——每步产物必须过 flag 正则校验再进入下一步；',
-    '解题成功判据 = flag 正则命中且与题目文件内容无逐字相同来源。',
-    '最后一行回报：[pipeline-manual] {"flag":"字符串或空","method":"一句话打法"}；不做则只回 NO-MANUAL。',
+    '候选判据仅是 flag 正则命中且与题目文件内容无逐字相同来源；它仍不是 workflow 的物理 solved。',
+    '结构化回报 status=candidate/no-manual/failed、candidate_flag、method、note；不做则 status=no-manual。',
   ].join('\n')
   log('[ctf-pipeline] 阶段：手工补位…')
-  const out = await agent(p, { label: 'ctf-manual', phase: '手工补位' })
-  const t = String(out || '')
-  if (/NO-MANUAL/i.test(t)) {
-    MANUAL_LOG.push('manual:' + CAT_RESOLVED + ' → no-feedback（离线不可执行，未动手）')
-    return t
+  const out = await agent(p, {
+    label: 'ctf-manual', phase: '手工补位', schema: MANUAL_REPORT_SCHEMA,
+  })
+  if (!out || out.status !== 'candidate') {
+    MANUAL_LOG.push('manual:' + CAT_RESOLVED + ' → no-feedback（无候选或执行失败）')
+    return out
   }
-  let flag = ''
-  const i = t.indexOf('[pipeline-manual]')
-  if (i >= 0) {
-    const frag = t.slice(i + '[pipeline-manual]'.length).replace(/^\s*[:=]?\s*/, '')
-    const j = frag.indexOf('}')
-    try {
-      const o = JSON.parse(frag.slice(0, j + 1))
-      if (o && o.flag) flag = findFlag(String(o.flag))
-    } catch (_e) { /* fallthrough */ }
-  }
-  if (!flag) flag = findFlag(t)
+  const flag = findFlag(out.candidate_flag)
   if (flag) {
-    MANUAL_FLAG = flag // 仅候选；仍须过人审 gate
+    MANUAL_FLAG = flag // 仅候选；父代理直接复核前不得成功入账
     MANUAL_LOG.push('manual:' + CAT_RESOLVED + ' → flag-candidate ' + flag)
   } else {
     MANUAL_LOG.push('manual:' + CAT_RESOLVED + ' → no-flag（已执行但未出 flag）')
   }
-  return t
+  return out
 }
 
 async function gateStage(res) {
   STAGES.push('gate')
   const title = NAME || basename(CH_DIR)
   const p = [
-    '人审环节：把找到的 Flag 交给人类确认（确认后才入账，防作弊回声）。',
-    '若有 propose_submit 工具：flag=' + res.flag + '；title「' + title + '」；',
-    'brief 一句话（' + CAT_RESOLVED + ' 解法汇总）；category 取 crypto|web|reverse|pwn|forensics|misc|osint 之一（缺失则用 CAT_RESOLVED）；',
-    'challenge 用题名。若无该工具，输出 PROPOSAL: <flag> 占位。',
-    '回报三种状态之一：已创建确认卡 / 用户拒绝 / 失败。',
+    '人审候选：把未验证 Flag 候选交给人类确认；提案不等于物理 solved。',
+    '必须实际调用 propose_submit：flag=' + res.candidate_flag + '；title「' + title + '」；',
+    'brief 一句话（' + CAT_RESOLVED + ' 解法汇总，明确 UNVERIFIED）；category 取 crypto|web|reverse|pwn|forensics|misc|osint 之一；',
+    'challenge 用题名。若无该工具，status=failed 并在 note 写明工具不可用，禁止 PROPOSAL 文本占位。',
+    '结构化回报 status=created/rejected/failed 与 note；该状态仍只是子代理报告。',
   ].join('\n')
-  log('[ctf-pipeline] 阶段：人审提交…')
-  const out = await agent(p, { label: 'ctf-propose', phase: '人工把关' })
-  const t = String(out || '')
+  log('[ctf-pipeline] 阶段：人审候选提交…')
+  const out = await agent(p, {
+    label: 'ctf-propose', phase: '人工把关', schema: PROPOSAL_REPORT_SCHEMA,
+  })
   return {
-    created: /创建|确认卡|卡片|PROPOSAL/i.test(t),
-    note: t.trim().slice(0, 200),
+    reported_created: Boolean(out && out.status === 'created'),
+    note: String((out && out.note) || 'proposal agent failed').trim().slice(0, 200),
   }
 }
 
@@ -267,19 +330,21 @@ async function writeupStage(res, recallText) {
   STAGES.push('writeup')
   const name = NAME || basename(CH_DIR)
   const p = [
-    '复盘固化：把本次完整过程写成 writeup 供知识库消费（只固化事实，不写评价）。',
+    '复盘固化：把本次完整过程写成 writeup，只固化事实，不写评价；未验证候选仅留草稿。',
     '写文件：' + CH_DIR + '\\_ctfpilot_writeup.md（若不可写则放题目目录同级）。',
     '模板字段（与引擎 writeup_learner 对齐，中文皆可）：分类=' + CAT_RESOLVED + '、载体、识别信号、核心技术链、',
-    '有效技术、陷阱类型、可迁移模式、变体预测、失败原因、适用限制、结果（solved/未解出）、最后一行 Flag: <flag 或空>。',
-    '材料：本引擎 stdout 时间线（含 [triage] 分类）、_ctfpilot_trace.json 步骤、' + (recallText ? '召回旧案摘要（转述而非照抄）' : '无召回卡') + '。',
+    '有效技术、陷阱类型、可迁移模式、变体预测、失败原因、适用限制。',
+    res.reported_solved
+      ? '结果必须写 UNVERIFIED（子代理候选，workflow 未复核，禁止写 solved）；候选Flag=' + (res.candidate_flag || '(空)') + '；可信 Flag 字段留空。'
+      : '结果必须写 NOT SOLVED / UNVERIFIED（子代理报告未解出）；Flag 字段留空。',
+    '材料：_ctfpilot_trace.json 步骤、子代理结构化报告（只作待核证转述）、' + (recallText ? '召回旧案摘要（转述而非照抄）' : '无召回卡') + '。',
     '回报：写入的绝对路径，或 FAILED。',
   ].join('\n')
   log('[ctf-pipeline] 阶段：撰写复盘 writeup…')
   const out = await agent(p, { label: 'ctf-writeup', phase: '复盘固化' })
   const t = String(out || '')
   const m = t.match(/[A-Za-z]:\\[^\s"']+\.md/i)
-  if (m) OUT.push(m[0]) // 仅真实路径进 artifacts；FAILED 等杂讯丢弃
-  return m ? m[0] : ''
+  return m ? m[0] : '' // 仅为 reported path；脚本没有文件系统，不能冒充已验证 artifact
 }
 
 async function learnStage(writeupPath, name) {
@@ -311,17 +376,19 @@ async function rebuildStage(writeupsDir) {
 
 /* ---------------- 可选轨道（默认全关，互不阻塞） ---------------- */
 
-/** 解题后记入练兵台账（arena record）。未解出自动带 --fail；快速路径解出带 --fast。
+/** 解题后记入练兵台账（arena record）。
+ *  未验证候选不记成功，也不反向记 --fail；只有子代理明确报告未解决时才按未验证失败复盘口径记 --fail。
  *  台账分离是引擎契约——这里只是把结果同步进演练账本，绝不污染生产台账。 */
 async function practiceStage(res) {
+  if (res.reported_solved || res.manual) {
+    return { ok: false, skipped: true, note: '候选尚未由父代理直接复核，拒绝成功/--fail/--fast 练兵记账' }
+  }
   const name = NAME || basename(CH_DIR)
-  const parts = ['record', '--name', name, '--category', CAT_RESOLVED || 'misc']
-  if (!res.solved) parts.push('--fail')
-  else if (A.trackFastPath === true) parts.push('--fast')
+  const parts = ['record', '--name', name, '--category', CAT_RESOLVED || 'misc', '--fail']
   STAGES.push('practice')
   const p = [
-    '把本题结果记入 CTFPilot 练兵台账（arena record，与生产账本隔离）：',
-    '命令：' + parts.join(' ') + '（' + (res.solved ? '解题成功记账' : '本次未解出，按 --fail 记账') + '）',
+    '把本题未解决结果记入 CTFPilot 练兵台账（arena record，与生产账本隔离）：',
+    '命令：' + parts.join(' ') + '（子代理报告未解出；失败语义，不得改写为成功）',
     engineBrief(),
     '回报：solves=/fails= 一行，或 FAILED。',
   ].join('\n')
@@ -371,6 +438,7 @@ let CAT_RESOLVED = '' // 分类一次解析，全程注入各子代理提示词
 async function orchestrate() {
   const name = NAME || basename(CH_DIR)
   const wDir = writeupsDirOf(CH_DIR)
+  const notes = []
   const recallText = await recallStage()
 
   let res = null
@@ -386,46 +454,67 @@ async function orchestrate() {
   }
 
   res = await solveStage(1, cardExcerpt(cardBody))
-  CAT_RESOLVED = normalizeCat(res.triage) || normalizeCat(A.category) || 'misc' // 分类以引擎 triage 为准
+  CAT_RESOLVED = normalizeCat(res.triage) || normalizeCat(A.category) || 'misc'
 
   let lastDiag = ''
-  if (!res.solved) {
+  if (!res.reported_solved) {
     for (let attempt = 2; attempt <= MAX_RETRY; attempt++) {
-    if (!cardBody) { // 仅在失手后按需读卡（命中路径零开销）
-      const c = await cardStage(CAT_RESOLVED)
-      cardBody = c.body
-      cardNote = c.note
-    }
-    lastDiag = await deepDiveStage(res, cardBody)
-    // 引擎确定性链够不着时，手工按卡补位（Web payload / exp 源码 / 格脚本等）。
-    // 可行性由该子代理自检（离线不可执行则回 NO-MANUAL），脚本不做文本嗅探。
-    await manualStage(cardBody, lastDiag)
-    if (MANUAL_FLAG) {
-      // 手工 flag 候选已出：停止引擎重试，直接进人审 gate
-      res = { solved: true, flag: MANUAL_FLAG, attempts: res.attempts, steps: res.steps, triage: CAT_RESOLVED, manual: true }
-      break
-    }
-    res = await solveStage(attempt, (cardExcerpt(cardBody) + (lastDiag ? '\n上次失败复盘：' + lastDiag.slice(0, 500) : '')).trim())
-    if (res.solved) break
+      if (!cardBody) {
+        const c = await cardStage(CAT_RESOLVED)
+        cardBody = c.body
+        cardNote = c.note
+      }
+      lastDiag = await deepDiveStage(res, cardBody)
+      await manualStage(cardBody, lastDiag)
+      if (MANUAL_FLAG) {
+        // 只升级为手工候选；solved/flag 仍保持物理默认空值。
+        res = {
+          ...res,
+          reported_solved: true,
+          candidate_flag: MANUAL_FLAG,
+          triage: CAT_RESOLVED,
+          manual: true,
+          run_id: '',
+          evidence_path: '',
+          challenge_dir: CH_DIR,
+          exit_code: null,
+          provenance_status: 'manual-candidate-unverified',
+        }
+        break
+      }
+      res = await solveStage(attempt, (cardExcerpt(cardBody) + (lastDiag ? '\n上次失败复盘：' + lastDiag.slice(0, 500) : '')).trim())
+      if (res.reported_solved) break
     }
   }
 
+  const needsVerification = Boolean(res.reported_solved || res.manual)
   let gate = null
-  if (res.solved) gate = await gateStage(res)
+  if (needsVerification && res.candidate_flag) gate = await gateStage(res)
 
+  // 未验证候选可以留下 UNVERIFIED 草稿，但不得进入成功知识链。
   const writeupPath = await writeupStage(res, recallText)
-  const learn = await learnStage(writeupPath, name)
-  const kb = await rebuildStage(wDir)
+  let learn = { ok: false, skipped: needsVerification, note: 'unverified candidate' }
+  let kb = { ok: false, skipped: needsVerification, note: 'unverified candidate' }
+  if (!needsVerification) {
+    learn = await learnStage(writeupPath, name)
+    kb = await rebuildStage(wDir)
+  } else {
+    notes.push('候选未由父代理直接复核：已跳过 learn-writeup 与 rebuild-knowledge')
+  }
 
-  const artifacts = writeupPath ? [writeupPath] : []
-  const notes = [] // 轨道块（下方）也可能 push notes，须声明在前避免 TDZ
+  const reportedArtifacts = writeupPath ? [writeupPath] : []
   if (recallText && recallText.toUpperCase() !== 'NO-CARDS') notes.push('召回卡已并入复盘上下文')
-  if (gate) notes.push(gate.created ? '人审卡已创建' : '人审未通过：' + gate.note)
+  if (needsVerification) {
+    notes.push('workflow 无法读取工具执行记录或文件；solved/flag 保持未验证。父代理须直接读取 evidence_path，核对 run_id/challenge_dir 后再决定后续动作')
+  }
+  if (gate) notes.push(gate.reported_created
+    ? '子代理报告人审卡已创建（workflow 未核验，不等于 confirmed）'
+    : '人审候选未创建或失败：' + gate.note)
   if (!cardBody) notes.push('技能卡缺失，未注入打法（' + (CAT_RESOLVED === 'misc' ? 'misc 无卡属异常' : 'NO-CARD') + '）')
-  if (!learn.ok) notes.push('入库失败：' + learn.note)
-  if (!kb.ok) notes.push('知识库重建异常：' + kb.note)
+  if (!learn.skipped && !learn.ok) notes.push('入库失败：' + learn.note)
+  if (!kb.skipped && !kb.ok) notes.push('知识库重建异常：' + kb.note)
 
-  // —— 可选轨道（默认全关；各轨独立，失败只进 notes，绝不改写主返回的 ok/solved）——
+  // —— 可选轨道：候选只报告，不进入成功/失败练兵；其他独立轨道不受影响。 ——
   const tracks = {}
   if (A.practice === true) {
     try {
@@ -433,8 +522,9 @@ async function orchestrate() {
     } catch (e) {
       tracks.practice = { ok: false, note: 'crashed: ' + String((e && e.message) || e).slice(0, 140) }
     }
-    // 失败显式上屏（崩溃或引擎回报 FAILED 均算），绝不静默
-    if (tracks.practice && tracks.practice.ok === false) notes.push('练兵记账异常：' + tracks.practice.note)
+    if (tracks.practice && tracks.practice.ok === false && !tracks.practice.skipped) {
+      notes.push('练兵记账异常：' + tracks.practice.note)
+    }
   }
   if (A.researchTopic) {
     try {
@@ -455,17 +545,31 @@ async function orchestrate() {
   }
 
   return {
-    ok: res.solved,
-    solved: res.solved,
-    flag: res.flag,
+    ok: false,
+    solved: false,
+    reported_solved: Boolean(res.reported_solved),
+    verification_required: needsVerification,
+    flag: '',
+    candidate_flag: res.candidate_flag || '',
+    verification: {
+      run_id: String(res.run_id || ''),
+      evidence_path: String(res.evidence_path || ''),
+      challenge_dir: String(res.challenge_dir || CH_DIR),
+      reported_exit_code: res.exit_code,
+      mode: String(res.mode || MODE),
+      provenance_status: String(res.provenance_status || ''),
+      method: 'parent-direct-tool-read',
+    },
     challenge: name,
     category: CAT_RESOLVED || normalizeCat(res.triage) || 'misc',
     dir: CH_DIR,
     attempts: res.attempts,
     stages: STAGES.slice(),
-    proposed: gate ? gate.created : false,
+    proposed: false,
+    proposal_reported: gate ? gate.reported_created : false,
     proposalNote: gate ? gate.note : '',
-    artifacts: artifacts,
+    artifacts: [],
+    reported_artifacts: reportedArtifacts,
     skillCard: cardBody ? 'loaded' : cardNote,
     manual: Boolean(res.manual),
     manualLog: MANUAL_LOG.slice(),

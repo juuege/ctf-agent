@@ -12,8 +12,9 @@ Dimensions (each independently reported; the gated subset decides PASS/FAIL):
 
 Gate policy mirrors eval-retrieval's 5pp rule and adds floors that may never
 shrink (smoke rate, case counts). A metric absent from the baseline is
-skipped until --save-baseline records one; an unknown current value never
-fails the gate (unknown beats falsely-red).
+skipped until --save-baseline records one. Unknown current values are skipped
+for ordinary metrics, but a missing value for an established hard floor fails
+closed: an unverifiable smoke gate is not a passing gate.
 
 Cost axis (evolve-20261116-05): token cost is the environment-normalized
 currency of work volume -- same trajectory, same number, no wall-clock
@@ -33,7 +34,10 @@ import time
 # are excluded so metrics measure real solving).
 LATEST_CTE = """
 WITH latest AS (
-    SELECT name, MAX(id) AS id FROM challenges GROUP BY name
+    SELECT name,
+           COALESCE(MAX(CASE WHEN COALESCE(mode, '') <> 'learn' THEN id END),
+                    MAX(id)) AS id
+    FROM challenges GROUP BY name
 ),
 ledger AS (
     SELECT c.id, c.name, c.category, c.solved, c.flag, c.mode, c.summary,
@@ -205,8 +209,14 @@ def gate_metrics(current, baseline, tolerances=None):
 
     cur_smoke = (current or {}).get("capability", {})
     smoke_b = (baseline or {}).get("capability", {}).get("smoke_pass_rate")
-    if smoke_b is not None and cur_smoke.get("pass_rate") is not None:
-        cmp_pp("smoke_pass_rate", smoke_b, cur_smoke["pass_rate"])
+    smoke_n = cur_smoke.get("smoke_pass_rate")
+    if smoke_b is not None:
+        if smoke_n is None:
+            checks.append({"metric": "smoke_pass_rate", "base": smoke_b,
+                           "now": None, "ok": False,
+                           "note": "hard floor unverifiable: current value missing"})
+        else:
+            cmp_pp("smoke_pass_rate", smoke_b, smoke_n)
     for key, bucket, field in (("retrieval_top1", "retrieval", "top1"),
                                ("retrieval_top3", "retrieval", "top3")):
         b_v = (baseline or {}).get(bucket, {}).get(field)

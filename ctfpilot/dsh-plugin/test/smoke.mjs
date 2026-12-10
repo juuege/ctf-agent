@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { resolve, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, rmSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import * as plugin from '../lib/index.js'
 
@@ -81,9 +81,11 @@ assert.equal(Object.keys(byName.propose_submit.output.schema.properties).sort().
 await plugin.apply({ tools: { register() {} } }, { engineDir: '/nonexistent-xyz' }) // must not throw
 const badDefs = []
 await plugin.apply({ tools: { register(d) { badDefs.push(d) } } }, { engineDir: 'C:\\bogus' })
-// ctfpilot + redrill (closed-book exam runner) + propose_submit (human confirm gate).
-assert.equal(badDefs.length, 3)
+// ctfpilot + redrill (closed-book exam runner) + ablation (refine/evolve
+// ablation workflows, 2026-12-01) + propose_submit (human confirm gate).
+assert.equal(badDefs.length, 4)
 assert.ok(badDefs.some((d) => d.name === 'redrill'), 'redrill tool missing')
+assert.ok(badDefs.some((d) => d.name === 'ablation'), 'ablation tool missing')
 // 2. Bad engineDir: two pinned outcomes depending on machine shape.
 // The 0.4.1 deliverable design degrades a bad explicit dir with a loud stderr
 // warning and falls back to auto-discovery (bundled engine/ or CTFPILOT_HOME
@@ -175,16 +177,58 @@ if (r) {
   console.log('selftest check done')
 }
 
-// 4. Real solve: b64 chain smoke challenge takes the fast path; the SOTA
-// engine emits a machine-readable [meta] line that must land in value.steps.
-const chall = join(engineDir, 'tests', 'challs', '01_b64chain')
-const s = await def.execute({ command: 'solve', challenge: chall, mode: 'auto' }, { signal: AbortSignal.timeout(120_000) })
+// 4. Real solve: use a fresh challenge copy and an isolated SQLite DB. Replaying
+// the source directory against production memory is intentionally suppressed by
+// the replay guard, which made a second smoke run fail despite a correct solve.
+// Do not "fix" that with --allow-replay: the smoke must exercise the normal Host
+// path without writing production history or copying old result sidecars.
+const sourceChall = join(engineDir, 'tests', 'challs', '01_b64chain')
+const smokeSolveRoot = join(here, '.temp-smoke-solve')
+rmSync(smokeSolveRoot, { recursive: true, force: true })
+const chall = join(smokeSolveRoot, '01_b64chain')
+mkdirSync(chall, { recursive: true })
+for (const filename of ['challenge.txt', 'message.txt']) {
+  writeFileSync(join(chall, filename), readFileSync(join(sourceChall, filename)))
+}
+const savedSolveDb = process.env.CTFPILOT_DB
+let s
+try {
+  process.env.CTFPILOT_DB = join(smokeSolveRoot, 'trajectories.sqlite')
+  s = await def.execute({ command: 'solve', challenge: chall, mode: 'auto' }, { signal: AbortSignal.timeout(120_000) })
+} finally {
+  if (savedSolveDb === undefined) delete process.env.CTFPILOT_DB
+  else process.env.CTFPILOT_DB = savedSolveDb
+}
 assert.equal(s.command, 'solve')
 assert.equal(s.solved, true, `expected solved, got: ${s.summary}`)
 assert.ok(s.flag && s.flag.startsWith('flag{'), `unexpected flag: ${s.flag}`)
 assert.ok(s.elapsed, 'elapsed missing')
 assert.ok(Array.isArray(s.steps) && s.steps.some(st => st.phase === 'fast'),
   `structured steps missing from [meta] parse: ${JSON.stringify(s.steps).slice(0, 200)}`)
+// 4a. Real sidecar: the production Host must return and independently satisfy
+// the same run-scoped evidence contract covered by verify-solve-evidence.mjs.
+// stdout is deliberately not consulted for any assertion in this block.
+assert.match(String(s.run_id || ''), /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+  `solve run_id is not a UUID: ${s.run_id}`)
+assert.equal(s.challenge_dir, resolve(chall))
+assert.equal(s.evidence_path, join(resolve(chall), `_ctfpilot_result.${s.run_id}.json`))
+assert.ok(existsSync(s.evidence_path), `solve evidence not found: ${s.evidence_path}`)
+assert.equal(s.exit_code, 0)
+assert.equal(s.mode, 'auto')
+assert.ok(Number.isInteger(s.attempts) && s.attempts >= 0, `invalid attempts: ${s.attempts}`)
+const diskEvidence = JSON.parse(readFileSync(s.evidence_path, 'utf8'))
+assert.equal(diskEvidence.schema_version, 1)
+assert.equal(diskEvidence.run_id, s.run_id)
+assert.equal(diskEvidence.challenge_dir, s.challenge_dir)
+assert.equal(diskEvidence.mode, s.mode)
+assert.equal(diskEvidence.solved, true)
+assert.equal(diskEvidence.flag, s.flag)
+assert.equal(diskEvidence.attempts, s.attempts)
+assert.equal(diskEvidence.provenance?.status, 'derived')
+assert.ok(Number.isFinite(diskEvidence.time_seconds) && diskEvidence.time_seconds >= 0,
+  `invalid evidence time_seconds: ${diskEvidence.time_seconds}`)
+console.log('solve evidence ok:', s.run_id, s.evidence_path)
+rmSync(smokeSolveRoot, { recursive: true, force: true })
 console.log('solve ok:', s.flag, `${s.elapsed}s`, `(steps=${s.steps.length})`)
 
 // 4b. UI card timeline renders from the structured steps.

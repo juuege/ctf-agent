@@ -21,5 +21,11 @@ engine/*.log
 engine/CTFPilot-*.html
 engine/writeups-redrill/
 
+# 每次 solve 的证据、trace 与探索脚本属于运行产物，不进入公开仓库。
+**/_ctfpilot_result*.json
+**/_ctfpilot_trace.json
+**/_ctfpilot_step.py
+test/.temp-*/
+
 .temp-dist/
 .temp-verify-commands.txt

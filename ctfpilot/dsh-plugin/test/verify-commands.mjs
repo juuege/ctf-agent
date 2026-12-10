@@ -1390,6 +1390,7 @@ async function main() {
   // 运行中）；mode/flags = 按会话的 ctfsolve 投影（正文路径 data.message.content）。
   const ssCmds = []
   let ssDef = null
+  const projectionDefs = Object.create(null)
   let ssChangedCb = null
   const ssSessions = new Map()
   const ssSessRun = { id: 'sess-run' }
@@ -1406,6 +1407,7 @@ async function main() {
     agentPresets: { select: async () => {}, list: async () => [], resolve: async (id) => ({ id }) },
     sessionProjections: {
       register: async (def) => {
+        projectionDefs[def.key] = def
         ssDef = def
         return {
           stateOf: (session) => (session.id === 'sess-done'
@@ -1425,6 +1427,60 @@ async function main() {
       })
     },
   }, { python: PYTHON, engineDir: dst })
+
+  // ---- ctfpilot 人审投影：run 只是意图，success done 才是物理确认 ----
+  // command/done 不带 name/args，必须按 commandId 关联；否则失败命令、交错命令
+  // 或重放事件都可能把未落账 flag 显示成 confirmed。
+  const confirmDef = projectionDefs.ctfpilot
+  check('人审投影: ctfpilot 与 ctfsolve 分别注册（不被同名桩覆盖）',
+    Boolean(confirmDef) && confirmDef !== ssDef && Boolean(projectionDefs.ctfsolve),
+    Object.keys(projectionDefs).join(','))
+  const confirmRun = (commandId, name, flag, seq) => ({
+    type: 'command/run', seq,
+    data: { commandId, name: 'ctf-record-win', args: `--name "${name}" --category web --flag ${flag}` },
+  })
+  const confirmDone = (commandId, kind, seq) => ({
+    type: 'command/done', seq, data: { commandId, kind },
+  })
+  let confirmState = confirmDef.init()
+  confirmState = confirmDef.apply(confirmState, confirmRun('cmd-a', 'proj-a', 'flag{proj_a}', 10))
+  check('人审投影: command/run 仅登记 pending，不提前确认',
+    confirmState.confirmed.length === 0 && confirmDef.wire.view(confirmState).confirmed.length === 0,
+    JSON.stringify(confirmDef.wire.view(confirmState)))
+  confirmState = confirmDef.apply(confirmState, confirmRun('cmd-b', 'proj-b', 'flag{proj_b}', 11))
+  // 工具事件与命令事件可交错；tool/call 不得丢掉 pending。
+  confirmState = confirmDef.apply(confirmState, {
+    type: 'tool/call', seq: 12,
+    data: { name: 'propose_submit', callId: 'call-interleaved', turn: 1, arguments: JSON.stringify({ flag: 'flag{proposal_only}', title: 'candidate', category: 'web' }) },
+  })
+  confirmState = confirmDef.apply(confirmState, confirmDone('cmd-b', 'error', 13))
+  confirmState = confirmDef.apply(confirmState, confirmDone('cmd-b', 'success', 14))
+  check('人审投影: error done 不确认；同 commandId 后续重复 success 不得复活',
+    confirmState.confirmed.length === 0,
+    JSON.stringify(confirmDef.wire.view(confirmState)))
+  confirmState = confirmDef.apply(confirmState, confirmDone('cmd-orphan', 'success', 15))
+  check('人审投影: 孤立 done 不制造确认', confirmState.confirmed.length === 0,
+    JSON.stringify(confirmDef.wire.view(confirmState)))
+  confirmState = confirmDef.apply(confirmState, confirmDone('cmd-a', 'success', 16))
+  const confirmWire = confirmDef.wire.view(confirmState)
+  check('人审投影: 交错命令仅 success done 的 cmd-a 落 confirmed，cmd-b 不串单',
+    confirmState.confirmed.length === 1 && confirmState.confirmed[0].flag === 'flag{proj_a}' &&
+      confirmState.confirmed[0].name === 'proj-a' && confirmState.confirmed[0].at === 16,
+    JSON.stringify(confirmState.confirmed))
+  check('人审投影: wire 保持 proposals/confirmed，不泄漏内部 pending',
+    Object.keys(confirmWire).sort().join(',') === 'confirmed,proposals' &&
+      Boolean(confirmWire.proposals['call-interleaved']),
+    JSON.stringify(confirmWire))
+  confirmState = confirmDef.apply(confirmState, confirmDone('cmd-a', 'success', 17))
+  check('人审投影: 重复 success done 幂等，不重复记账',
+    confirmState.confirmed.length === 1 && confirmState.confirmed[0].at === 16,
+    JSON.stringify(confirmState.confirmed))
+  let legacyConfirm = confirmDef.apply({ live: {}, confirmed: [] }, confirmRun('cmd-legacy', 'legacy', 'flag{legacy}', 20))
+  legacyConfirm = confirmDef.apply(legacyConfirm, confirmDone('cmd-legacy', 'success', 21))
+  check('人审投影: 旧检查点缺 pending 字段可自愈',
+    legacyConfirm.confirmed.length === 1 && legacyConfirm.confirmed[0].flag === 'flag{legacy}',
+    JSON.stringify(legacyConfirm))
+
   const ssHandler = ssCmds.find((c) => c.name === 'ctf-solving-state').handler
   const ssOut = await ssHandler({ rawInput: 'sess-run,sess-done,sess-missing' })
   const ssJson = JSON.parse(String(ssOut.text || '{}'))

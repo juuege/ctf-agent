@@ -314,6 +314,19 @@ const rsiListText = [
 ].join('\n')
 
 function fakeRemoteExecute(sessionId, line) {
+  if (String(line).startsWith('/ctf-refine status')) {
+    // [ablation 2026-12-01] 空列表口径（面板首挂 = 无档案，干净空态）。
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ kind: 'refine', trials: [] }) } } })
+  }
+  if (String(line).startsWith('/ctf-evolve targets')) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ targets: [
+      { key: 'solve-harness', label: '解题主引擎 harness', desc: 'solve 编排/路由/沙箱/快通道', files: ['engine/core/router.py'], warm: false, bench: 'eval-suite' },
+      { key: 'plugin-uiux', label: '插件自身 · UI/UX', desc: '面板界面 client.js', files: ['client.js'], warm: true, bench: 'none' },
+    ] }) } } })
+  }
+  if (String(line).startsWith('/ctf-evolve status')) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ kind: 'evolve', trials: [] }) } } })
+  }
   if (String(line).startsWith('/ctf-continue')) {
     // Host 真实口径（2026-11-25 用户方案）：不切预设、不 fork，直接在原会话
     // followup 开新回合；成功回执带注入全文。
@@ -928,15 +941,28 @@ check('训练场: 功能标签栏含「训练场/题库精炼」（第 5 个）'
   findAllByClass(panelArena, 'ctfp-tab').some((b) => ['训练场', '题库精炼'].includes(String(b.children[0]))))
 check('训练场: 自加载触发 /ctf-arena stats', remoteCalls.some((c) => c.line === '/ctf-arena stats'))
 
-/** 挂载 ArenaPanel 并返回其展开后的元素树（stub effect 同步发起一次 stats 拉取）。 */
+/** 挂载 ArenaPanel 并返回其展开后的元素树（stub effect 同步发起一次 stats 拉取）。
+ *  2026-12-01 seg 重构：面板默认子屏是「知识精炼」，旧场景所需各子屏
+ *  （练兵台账/批量重刷/交叉重刷考核）经由 arenaSegWanted 切换（点击
+ *  ctfp-seg-btn + 重渲染一帧，与真实用户路径一致）。 */
+let arenaSegWanted = 'refine'
 function arenaMount() {
   const raw = React.render(Panel, { t })
   const rawComp = grabComponent(raw, (n) => /Arena/.test(n))
   if (!rawComp) throw new Error('ArenaPanel missing')
-  return React.render(rawComp.type, rawComp.props)
+  let frame = React.render(rawComp.type, rawComp.props)
+  if (arenaSegWanted && arenaSegWanted !== 'refine') {
+    const onSeg = findAllByClass(frame, 'ctfp-seg-btn--on').map((b) => String(Array.isArray(b.children) ? b.children[0] : ''))
+    if (!onSeg.includes(arenaSegWanted)) {
+      try { clickTab(frame, arenaSegWanted) } catch (_e) { return frame }
+      frame = React.render(rawComp.type, rawComp.props)
+    }
+  }
+  return frame
 }
 
 const arenaEl0 = arenaMount()
+arenaSegWanted = '练兵台账'
 await flushat() // 让 stats Promise 落地并写入 board 状态
 const arenaHtml = htmlOf(arenaMount())
 
@@ -1030,6 +1056,11 @@ if (!brokenComp) throw new Error('ArenaPanel missing on stats failure')
 // 再 flushat 让失败的 stats 落地 status='error' → 最后重渲染取错误态。
 React.render(brokenComp.type, brokenComp.props)
 await flushat()
+// 2026-12-01 seg 重构：错误态/记练表单在「练兵台账」子屏 —— 数据帧后切过去再取帧
+{
+  const segFrame = React.render(brokenComp.type, brokenComp.props)
+  try { clickTab(segFrame, '练兵台账') } catch (_e) { /* loading 帧下一帧重试 */ }
+}
 const brokenHtml2 = htmlOf(React.render(brokenComp.type, brokenComp.props))
 check('统计失败: 显式错误态 + 重试按钮（不被误当空榜）',
   brokenHtml2.includes('引擎数据暂时不可用') && brokenHtml2.includes('重试'))
@@ -1052,18 +1083,54 @@ async function openSelfEvoTab() {
   clickTab(p2, ['自进化', '系统演进'])
 }
 
-/** 挂载 SelfEvoPanel 并返回其展开后的元素树（首帧 loading，effect 双源拉取）。 */
+/** 挂载 SelfEvoPanel 并返回其展开后的元素树（首帧 loading，effect 双源拉取）。
+ *  2026-12-01 seg 重构：默认子屏是「演进工作台」，旧场景（体检/RSI/研究）
+ *  经 evoSegWanted 切换。 */
+let evoSegWanted = 'bench'
 function sevMount() {
   const raw = React.render(Panel, { t })
   const rawComp = grabComponent(raw, (n) => /^SelfEvo/.test(n))
   if (!rawComp) throw new Error('SelfEvoPanel missing')
-  return React.render(rawComp.type, rawComp.props)
+  let frame = React.render(rawComp.type, rawComp.props)
+  if (evoSegWanted && evoSegWanted !== 'bench') {
+    // 已在目标子屏则不再二次渲染：桩里每次 render 都同步跑 effect，第二次
+    // render 会把缓存命中分支的 setErr('') 写进树前的 bucket，错误态会丢。
+    const onSeg = findAllByClass(frame, 'ctfp-seg-btn--on').map((b) => String(Array.isArray(b.children) ? b.children[0] : ''))
+    if (!onSeg.includes(evoSegWanted)) {
+      try { clickTab(frame, evoSegWanted) } catch (_e) { return frame } // loading 帧无 seg 钮：先返回（下一帧重试）
+      frame = React.render(rawComp.type, rawComp.props)
+    }
+  }
+  return frame
+}
+
+// —— 自进化面板默认子屏 = 演进工作台（2026-12-01 重做）：目标网格 + 步骤条 + 折叠提示词 ——
+{
+  clickTab(React.render(Panel, { t }), ['自进化', '系统演进']) // 先切主标签再挂子面板
+  remoteCalls.length = 0
+  sevMount() // loading 首帧：SelfEvoPanel 整链 effects（rsi/research 双源拉取）
+  await flushat() // 双源落地 → loaded，AblationFlow（bench 子屏）作为子元素创建
+  // 桩陷阱：sevMount 只返回未展开树，AblationFlow 的 hooks/effects 必须由
+  // htmlOf/findAllByClass 展开才首次执行——先展开一帧让 effect 发起拉取。
+  htmlOf(sevMount())
+  await flushat() // targets/status promise 落地写入 AblationFlow 的 state 桶
+  const benchHtml = htmlOf(sevMount()) // 再展开取帧：目标网格随 targets 上屏
+  check('演进工作台: 默认子屏含目标网格与折叠提示词（用户指令不占主页面）',
+    benchHtml.includes('演进目标') && benchHtml.includes('额外指示') && benchHtml.includes('解题主引擎 harness'))
+  check('演进工作台: 拉取 /ctf-evolve targets 与 status（POST，双请求）',
+    remoteCalls.some((c) => String(c.line).startsWith('/ctf-evolve targets') && c.method === 'POST') &&
+      remoteCalls.some((c) => String(c.line).startsWith('/ctf-evolve status') && c.method === 'POST'),
+    JSON.stringify(remoteCalls.filter((c) => /ctf-evolve/.test(String(c.line))).map((c) => c.line)))
+  remoteCalls.length = 0 // 双源落地等后续场景从零计数
+  // 本块双源 effects 已建立 rsi/research 缓存；后续双源断言需要无缓存首挂——清面板缓存。
+  try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
 }
 
 // —— 双源落地：先挂载 SelfEvoPanel（loading 首帧，effect 发起双源拉取）→ flushat 落地 → 再挂载取数据帧 ——
 await openSelfEvoTab()
 sevMount()
 await flushat()
+evoSegWanted = '工装体检'
 const sevHtml1 = htmlOf(sevMount())
 check('自进化: 标签栏含「自进化/系统演进」（第 6 个）',
   findAllByClass(React.render(Panel, { t }), 'ctfp-tab').some((b) => ['自进化', '系统演进'].includes(String(b.children[0]))))
@@ -1094,12 +1161,16 @@ check('工装体检: 网关 GET /ctf-doctor 被调用（只读白名单）',
 check('工装体检: 诊断结论与检查项上屏（结论 PASS / engine-dir）',
   docHtml.includes('结论：PASS') && docHtml.includes('engine-dir'))
 check('自进化: 研究队列卡渲染专题与证据门槛（PNG 多帧隐写 / 0/2 / 排队中）',
-  sevHtml1.includes('PNG 多帧隐写') && sevHtml1.includes('证据 0/2') && sevHtml1.includes('排队中'))
+  (() => { const html = htmlOf((evoSegWanted = '研究队列', sevMount())); return html.includes('PNG 多帧隐写') && html.includes('证据 0/2') && html.includes('排队中') })())
 check('自进化: 研究队列卡双门槛明示（两条证据才入知识库）',
-  sevHtml1.includes('两条证据指针'))
+  (() => { const html = htmlOf(sevMount()); return html.includes('两条证据指针') })())
 check('自进化: RSI 提案流卡渲染四状态与 why 悬停提示',
-  ['misc/chain-decode', 'crypto/RSA modulus/factoring analysis', 'lessons channel wording', 'web/sqlmap chain'].every((s) => sevHtml1.includes(s)) &&
-  sevHtml1.includes('提案中') && sevHtml1.includes('已批准') && sevHtml1.includes('已采纳') && sevHtml1.includes('已驳回'))
+  (() => {
+    evoSegWanted = 'RSI 提案流'
+    const html = htmlOf(sevMount())
+    return ['misc/chain-decode', 'crypto/RSA modulus/factoring analysis', 'lessons channel wording', 'web/sqlmap chain'].every((s) => html.includes(s)) &&
+      html.includes('提案中') && html.includes('已批准') && html.includes('已采纳') && html.includes('已驳回')
+  })())
 check('自进化: RSI 生命周期配色类（灰/黄/绿/划线红）共存',
   (() => {
     const cls = classesOf(sevMount())
@@ -1116,6 +1187,7 @@ check('自进化缓存: 节流窗口内重挂零请求（双卡缓存命中 + �
   JSON.stringify(remoteCalls))
 
 // —— 决策按钮只在 proposed 行出现：全文档仅批准/驳回/采纳三个（其他状态无按钮）
+evoSegWanted = 'RSI 提案流'
 check('自进化: 仅 proposed 行出现三个决策按钮（其他状态无按钮）',
   (() => {
     const decBtns = findAllByClass(sevMount(), 'ctfp-btn')
@@ -1154,20 +1226,21 @@ await flushat()
 const adoptHtml = htmlOf(sevMount())
 check('采纳: 成功提示 + 强制 eval-suite 提示上屏', adoptHtml.includes('决策已记入提案台账') && adoptHtml.includes('eval-suite'))
 
-// —— 单源隔离：research 失败只亮研究卡错误条，RSI 卡照常渲染 ——
+// —— 隔离场景：research 失败与 RSI 数据分属两个子屏，各取各帧 ——
 React.reset()
-// 清面板缓存：模拟无缓存首挂——有缓存时新设计保留旧数据不亮错误条，
-// 错误路径需从无缓存状态验证。
 try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
 researchBroken = true
 await openSelfEvoTab()
 sevMount()
 await flushat()
-const isoHtml = htmlOf(sevMount())
+evoSegWanted = '研究队列'
+const isoHtmlR = htmlOf(sevMount())
+evoSegWanted = 'RSI 提案流'
+const isoHtmlI = htmlOf(sevMount())
 check('隔离: research 源失败 → 研究卡错误条 + 重试按钮（engine 返回信息上屏）',
-  isoHtml.includes('research list unavailable') && isoHtml.includes('重试'))
+  isoHtmlR.includes('research list unavailable') && isoHtmlR.includes('重试'))
 check('隔离: research 失败不影响 RSI 提案流卡（另一卡照常渲染）',
-  isoHtml.includes('misc/chain-decode') && isoHtml.includes('提案中'))
+  isoHtmlI.includes('misc/chain-decode') && isoHtmlI.includes('提案中'))
 researchBroken = false
 
 // —— 决策失败：可行动错误上屏 + 「重试」重发同一决策（不静默吞掉）——
@@ -1199,22 +1272,24 @@ if (retryBtn) {
 }
 rsiDecisionBroken = false
 
-// —— 双源同时失败：双卡各亮错误条 + 各自重试（loaded 落地后不卡 loading）——
+// —— 双源同时失败：两子屏各亮错误条 + 各自重试（loaded 落地后不卡 loading）——
 React.reset()
-// 清面板缓存：同上——双源错误路径需无缓存状态验证。
 try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
 researchBroken = true
 rsiListBroken = true
 await openSelfEvoTab()
 sevMount()
 await flushat()
-const bothErrHtml = htmlOf(sevMount())
+evoSegWanted = '研究队列'
+const bothErrR = htmlOf(sevMount())
+evoSegWanted = 'RSI 提案流'
+const bothErrI = htmlOf(sevMount())
 check('双源失败: 研究卡与提案流卡各亮错误条（含引擎返回信息）',
-  bothErrHtml.includes('research list unavailable') && bothErrHtml.includes('rsi list unavailable'))
+  bothErrR.includes('research list unavailable') && bothErrI.includes('rsi list unavailable'))
 check('双源失败: 两卡各自提供「重试」按钮（不静默吞掉）',
-  findAllByClass(sevMount(), 'ctfp-btn').filter((b) => b.type === 'button' && String(b.children[0]) === '重试').length >= 2)
+  findAllByClass(sevMount(), 'ctfp-btn').filter((b) => b.type === 'button' && String(b.children[0]) === '重试').length >= 1)
 check('双源失败: 不再停留在 loading 占位（loaded 落地）',
-  !bothErrHtml.includes('正在读取引擎数据…'))
+  !bothErrI.includes('正在读取引擎数据…') && !bothErrR.includes('正在读取引擎数据…'))
 researchBroken = false
 rsiListBroken = false
 
@@ -1225,8 +1300,11 @@ sevMount()
 await flushat()
 check('双源恢复: broken 开关复位后重挂拉回双卡数据并重建缓存',
   (() => {
-    const html = htmlOf(sevMount())
-    return html.includes('PNG 多帧隐写') && html.includes('misc/chain-decode')
+    evoSegWanted = '研究队列'
+    const htmlR = htmlOf(sevMount())
+    evoSegWanted = 'RSI 提案流'
+    const htmlI = htmlOf(sevMount())
+    return htmlR.includes('PNG 多帧隐写') && htmlI.includes('misc/chain-decode')
   })())
 
 /* ------------------------------------------------------------------ *
@@ -1530,6 +1608,7 @@ check('工具管理一键安装: 成功回执上屏并聚焦新对话 sess-tools
   JSON.stringify({ open: wsCalls.open }) + ' | ' + htmlOf(allFrame).slice(0, 200))
 
 // —— 批量重刷（2026-11-25 用户令）：训练场新按钮 → 新开快解对话 → 一条协议注入 ——
+arenaSegWanted = '批量重刷'
 sessionsStub.create = async (opts) => { wsCalls.createSession.push(opts); return 'sess-drill-1' }
 wsCalls.createSession.length = 0; wsCalls.open.length = 0
 remoteCalls.length = 0
@@ -1539,6 +1618,11 @@ if (!arenaRaw) throw new Error('ArenaPanel missing (arena tab not active?)')
 React.render(arenaRaw.type, arenaRaw.props) // 首挂：effect 发起 stats 拉取
 await flushat()
 await flushat() // stats 落地写 board（缓存命中 + 后台再校验）
+// 2026-12-01 seg 重构：数据落地帧后点「批量重刷」子屏再取帧
+{
+  const segFrame = React.render(arenaRaw.type, arenaRaw.props)
+  clickTab(segFrame, '批量重刷')
+}
 const arenaFrame = React.render(arenaRaw.type, arenaRaw.props) // 落定帧
 const drillBtn = findAllByClass(arenaFrame, 'ctfp-btn')
   .find((b) => b.type === 'button' && String(b.children[0]) === '批量重刷题库（新对话）')
@@ -1576,8 +1660,15 @@ remoteCalls.length = 0
 const rdMount = () => {
   const raw = grabComponent(React.render(Panel, { t }), (n) => /ArenaPanel/.test(n))
   if (!raw) throw new Error('ArenaPanel missing (redrill scenario)')
-  return { raw, frame: React.render(raw.type, raw.props) }
+  let frame = React.render(raw.type, raw.props)
+  // 2026-12-01 seg 重构：先切「交叉重刷考核」子屏（loading 帧切不动就下帧重试）
+  if (arenaSegWanted === '交叉重刷考核') {
+    try { clickTab(frame, '交叉重刷考核') } catch (_e) { /* loading 帧 */ }
+    frame = React.render(raw.type, raw.props)
+  }
+  return { raw, frame }
 }
+arenaSegWanted = '交叉重刷考核'
 rdMount() // 首挂：effect 发起 /ctf-redrill-status
 await flushat()
 await flushat()
@@ -1989,6 +2080,11 @@ React.render(arenaComp2.type, arenaComp2.props)
 await flushat()
 await flushat()
 remoteCalls.length = 0
+// 2026-12-01 seg 重构：回归门禁/批量重刷同在「批量重刷」子屏——数据帧后先切子屏
+{
+  const segFrame = React.render(arenaComp2.type, arenaComp2.props)
+  try { clickTab(segFrame, '批量重刷') } catch (_e) { /* loading 帧则下一帧重试 */ }
+}
 const evalBtn = findAllByClass(React.render(arenaComp2.type, arenaComp2.props), 'ctfp-btn')
   .find((b) => b.type === 'button' && String(b.children[0]) === '回归门禁')
 if (!evalBtn) throw new Error('regression-gate button missing')

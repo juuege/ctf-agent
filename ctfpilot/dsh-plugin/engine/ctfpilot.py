@@ -46,6 +46,7 @@ import metrics as M
 import rsi as R
 import arena as A
 import research as RS
+import ablation as AB
 
 
 def log(msg):
@@ -142,6 +143,10 @@ def _replay_guard_suppress(store, cid, name, chall_dir, flag, log, provenance):
 
 def do_solve(args, cfg):
     chall_dir = os.path.abspath(args.dir)
+    run_id = str(getattr(args, "run_id", "") or "")
+    if run_id and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", run_id):
+        log("[error] invalid --run-id: use 1-128 ASCII letters, digits, '_' or '-'")
+        return 2
     if not os.path.isdir(chall_dir):
         log("[error] not a directory: %s" % chall_dir)
         return 2
@@ -230,8 +235,6 @@ def do_solve(args, cfg):
     dt = time.time() - t0
     if flag:
         provenance["status"] = "derived"
-        log("[result] SOLVED in %.1fs" % dt)
-        log("[result] FLAG: %s" % flag)
         # [evolve-20261117-43 / rsi-114] production replay guard: a
         # same-(name,dir,flag) re-solve of an already-credited row is a
         # duplicate credit (rsi-111 lesson, live row 964) -- suppress it
@@ -243,14 +246,15 @@ def do_solve(args, cfg):
         if (not getattr(args, "allow_replay", False)
                 and _replay_guard_suppress(store, cid, name, chall_dir,
                                            flag, log, provenance)):
-            # replay is not a fresh outcome: rc, the benchmark line, the
-            # trace and result JSON all follow this (the engine DID find
-            # the flag -- stdout keeps the SOLVED/FLAG lines above).
-            # --allow-replay is the explicit informed exit: self-certified
-            # replays (selftest fixtures, deliberate reproduction runs)
-            # skip the guard and keep the exact incumbent write behavior.
+            # A replay is not a fresh outcome. Suppress the success transcript
+            # as well as rc/trace/result/benchmark so no consumer can scrape a
+            # stale-looking SOLVED/FLAG prefix and contradict the stored row.
             flag = None
-        if flag:
+            log("[result] REPLAY SUPPRESSED in %.1fs (%d attempts; "
+                "duplicate credit not recorded)" % (dt, len(attempts)))
+        else:
+            log("[result] SOLVED in %.1fs" % dt)
+            log("[result] FLAG: %s" % flag)
             store.finish_challenge(cid, True, flag)
             # auto-lesson: what worked here (kept for counting via fixations;
             # excluded from recall because snippet stays empty)
@@ -260,6 +264,9 @@ def do_solve(args, cfg):
                                  "worked on '%s' (%s)" % (name, winner.detail[:120]),
                                  "")
                 store.bump_success(routing["category"], winner.detector)
+        # --allow-replay is the explicit informed exit: self-certified
+        # replays (selftest fixtures, deliberate reproduction runs) skip the
+        # guard and keep the exact incumbent write behavior.
     else:
         log("[result] NOT SOLVED in %.1fs (%d attempts)" % (dt, len(attempts)))
         store.finish_challenge(cid, False, "")
@@ -298,8 +305,17 @@ def do_solve(args, cfg):
             (name, "true" if flag else "false", flag if flag else "-", dt,
              len(attempts)))
     if getattr(args, "json", False):
-        result_path = os.path.join(chall_dir, "_ctfpilot_result.json")
+        # Host passes a fresh run_id per invocation.  A unique result path
+        # prevents two solves of the same challenge from overwriting each
+        # other's physical evidence; the legacy fixed filename remains for
+        # direct CLI callers that do not request a run id.
+        result_name = ("_ctfpilot_result.%s.json" % run_id) if run_id \
+            else "_ctfpilot_result.json"
+        result_path = os.path.join(chall_dir, result_name)
         payload = {
+            "schema_version": 1,
+            "run_id": run_id,
+            "challenge_dir": chall_dir,
             "name": name,
             "category": routing["category"],
             "solved": bool(flag),
@@ -309,8 +325,12 @@ def do_solve(args, cfg):
             "mode": args.mode,
             "provenance": provenance,
         }
-        with open(result_path, "w", encoding="utf-8") as f:
+        # Atomic publication: the Host reads only after process exit, but a
+        # crashed writer must never leave a partial JSON that looks usable.
+        result_tmp = result_path + ".tmp"
+        with open(result_tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(result_tmp, result_path)
         log("[json] %s" % result_path)
     return rc
 
@@ -775,6 +795,15 @@ def do_learn_writeup(args, cfg):
 
 def do_recall(args, cfg):
     store = get_stores(cfg)
+    shadow_db = (getattr(args, "db", None) or "").strip()
+    if shadow_db:
+        # [ablation] 变体检索影子库：与生产同 schema 同行格式，同一套
+        # recall 打分代码；影子库的可见性已按变体配好（生产原卡剔除 +
+        # 变体卡注入），不叠加闭卷过滤。hit_count 的 bump 落影子库，零污染。
+        if not os.path.isfile(shadow_db):
+            log("[error] --db 指向的影子库不存在：%s" % shadow_db)
+            return 2
+        store = TrajStore(shadow_db)
     from learn import writeup_learner as _WL
     _td = _WL.taxonomy_def()
     dom_arg = (getattr(args, "domain", None) or "").strip()
@@ -818,15 +847,17 @@ def do_recall(args, cfg):
             pass
     # [redrill] k-fold 闭卷视图: campaign 活跃期间, 考批题解/孤儿卡/
     # 冻结点后新卡一律不可见 (SOTA: ExpeL 四折验证的经验池隔离)
+    # [ablation] 影子库模式不做闭卷叠加（可见性由变体影子库自带）。
     _rd = None
-    try:
-        import redrill as _rd
-    except ImportError:
-        pass
-    if _rd is not None:
-        _st = _rd.active_state()
-        if _st:
-            return _recall_closed_book(_rd, _st, store, cat, args, qtokens)
+    if not shadow_db:
+        try:
+            import redrill as _rd
+        except ImportError:
+            pass
+        if _rd is not None:
+            _st = _rd.active_state()
+            if _st:
+                return _recall_closed_book(_rd, _st, store, cat, args, qtokens)
     if recall_cats is not None:
         lessons = store.recall_lessons_multi(recall_cats, 20, query_tokens=qtokens)
     else:
@@ -1293,29 +1324,10 @@ def build_dashboard_data(cfg):
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
 
-    # 台账按「题」去重：同名题每次 solve 都插新行（见 TrajStore.new_challenge），
-    # 每题的当前状态取 id 最大（最新）那一行；轨迹事件本身不删，只在展示层聚合。
-    # 口径：mode='learn' 行是学 writeup 的导入记录，不是真实解题——KPI/分类/
-    # 模式统计只计真实解题（存在任一非 learn 行的题即算解题题）；同名若只有
-    # learn 行则 kind='learn'，侧栏打标「学习导入」且默认隐藏。
-    latest_cte = """
-WITH latest AS (
-    SELECT name, MAX(id) AS id FROM challenges GROUP BY name
-),
-ledger AS (
-    SELECT c.id, c.name, c.category, c.solved, c.flag, c.mode, c.summary,
-           datetime(c.created_at, 'unixepoch', 'localtime') AS ts_str
-    FROM challenges c JOIN latest l ON l.id = c.id
-),
-rowkind AS (
-    SELECT d.name,
-           CASE WHEN EXISTS (
-               SELECT 1 FROM challenges x
-               WHERE x.name = d.name AND COALESCE(x.mode, '') <> 'learn'
-           ) THEN 'solve' ELSE 'learn' END AS kind
-    FROM (SELECT DISTINCT name FROM ledger) d
-)
-"""
+    # 与 metrics.compute_metrics 共用唯一台账口径：同名题优先取最新真实
+    # 解题行，只有 learn 行的题才取最新 learn 行，避免后导入 writeup 覆盖
+    # 已解状态。轨迹事件不删，只在展示层聚合。
+    latest_cte = M.LATEST_CTE
     stats_row = conn.execute(latest_cte + """
         SELECT COUNT(*) AS total, SUM(solved) AS solved
         FROM ledger ld JOIN rowkind k ON k.name = ld.name
@@ -2072,95 +2084,141 @@ def do_lesson_detail(args, cfg):
 
 
 def do_eval_suite(args, cfg):
-    """Full-metrics regression gate (精进评价指标本身).
+    """Full-metrics regression gate with an isolated smoke ledger.
 
-    Runs the bundled smoke set on an ISOLATED db (never production memory),
-    snapshots every metric dimension, compares against the saved baseline,
-    appends the snapshot to the trend log, and prints PASS/FAIL per check.
-    Exit 0 = no regression; 1 = regressed."""
+    Ordinary runs fail closed when no metrics baseline exists. Explicit
+    --save-baseline initialization is reported separately from a real
+    regression comparison, and both isolated/production snapshots are logged.
+    CTFPILOT_DB is always restored, including on failure."""
+    previous_db = os.environ.get("CTFPILOT_DB")
+    prod_db = previous_db or path_under_project(cfg["memory"]["db_path"])
     tmp_db = os.path.join(PROJECT_ROOT, ".temp", "evalsuite.sqlite")
-    os.makedirs(os.path.dirname(tmp_db), exist_ok=True)
-    if os.path.exists(tmp_db):
-        os.remove(tmp_db)
-    os.environ["CTFPILOT_DB"] = tmp_db
-    log("[eval-suite] isolated memory db: %s" % tmp_db)
-    base = os.path.join(PROJECT_ROOT, "tests", "challs")
-    results = []
-    for name in sorted(os.listdir(base)):
-        d = os.path.join(base, name)
-        if not os.path.isdir(d):
-            continue
-        log("==== eval-suite: %s ====" % name)
-        rc = do_solve(_NS(dir=d, mode="auto", brain="mock", name=name,
-                          flag_regex=None, write_trace=False), cfg)
-        results.append((name, rc == 0))
-    ok = sum(1 for _n, s in results if s)
-    smoke = {"total": len(results), "pass_rate": round(ok / max(len(results), 1), 4)}
-    log("[eval-suite] smoke set: %d/%d solved" % (ok, len(results)))
-
-    # retrieval metrics from the PRODUCTION knowledge base (held-out eval)
-    kstats_path = path_under_project(
-        os.path.join("skills", "knowledge", "stats.json"))
-    knowledge = {}
-    try:
-        with open(kstats_path, "r", encoding="utf-8") as f:
-            knowledge = json.load(f)
-    except (OSError, ValueError):
-        pass
-    retrieval = None
-    try:
-        from knowledge import load_cases, eval_retrieval
-        cases = load_cases(path_under_project("skills"))
-        wdir = knowledge.get("writeups_dir") or ""
-        if cases and wdir and os.path.isdir(wdir):
-            res = eval_retrieval(cases, wdir)
-            retrieval = {"top1": res["signal"]["top1"],
-                         "top3": res["signal"]["top3"],
-                         "mrr": res["signal"]["mrr"]}
-    except Exception as e:
-        log("[eval-suite] retrieval eval skipped: %s" % e)
-
-    snap = M.compute_metrics(tmp_db, knowledge=knowledge, smoke=smoke)
-    if retrieval:
-        snap["retrieval"] = retrieval
-
-    # snapshot the production store too: knowledge floor uses production data
-    prod_db = os.environ.get("CTFPILOT_DB") or path_under_project(
-        cfg["memory"]["db_path"])
-    snap_prod = M.compute_metrics(prod_db, knowledge=knowledge)
-
     base_path = path_under_project(
         os.path.join("skills", "knowledge", "metrics-baseline.json"))
-    verdict = {"passed": True, "checks": []}
-    if os.path.exists(base_path):
-        with open(base_path, "r", encoding="utf-8") as f:
-            bl = json.load(f)
-        verdict = M.gate_metrics(snap, bl)
-        log("baseline : %s" % time.strftime("%Y-%m-%d %H:%M:%S",
-                                            time.localtime(bl.get("_saved_ts") or 0)) if bl.get("_saved_ts") else "")
-    else:
-        log("(no metrics baseline yet -- use --save-baseline to record one)")
-    for c in verdict["checks"]:
-        mark = "ok" if c["ok"] else "REGRESSION"
-        log("  %-22s base=%s now=%s delta=%s %s" %
-            (c["metric"], c.get("base"), c.get("now"), c.get("delta"),
-             mark if not c["ok"] else ""))
-    if args.save_baseline:
-        out = dict(snap)
-        out["_saved_ts"] = int(time.time())
-        out["smoke_total"] = smoke["total"]
-        with open(base_path, "w", encoding="utf-8") as f:
-            json.dump(out, f, ensure_ascii=False, indent=2)
-        log("[eval-suite] baseline saved: %s" % base_path)
-    else:
-        hist = path_under_project(
-            os.path.join("skills", "knowledge", "metrics-history.jsonl"))
-        M.snapshot_history_append({"ts": time.strftime("%Y-%m-%d %H:%M:%S"),
-                                   "smoke": smoke, "snapshot": snap,
-                                   "verdict": verdict}, hist)
-    log("[eval-suite] RESULT: %s" % ("PASS" if verdict["passed"] else
-        "FAIL (gate regressed)"))
-    return 0 if verdict["passed"] else 1
+    hist = path_under_project(
+        os.path.join("skills", "knowledge", "metrics-history.jsonl"))
+    try:
+        os.makedirs(os.path.dirname(tmp_db), exist_ok=True)
+        if os.path.exists(tmp_db):
+            os.remove(tmp_db)
+        os.environ["CTFPILOT_DB"] = tmp_db
+        log("[eval-suite] isolated memory db: %s" % tmp_db)
+        base = os.path.join(PROJECT_ROOT, "tests", "challs")
+        results = []
+        for name in sorted(os.listdir(base)):
+            d = os.path.join(base, name)
+            if not os.path.isdir(d):
+                continue
+            log("==== eval-suite: %s ====" % name)
+            rc = do_solve(_NS(dir=d, mode="auto", brain="mock", name=name,
+                              flag_regex=None, write_trace=False), cfg)
+            results.append((name, rc == 0))
+        ok = sum(1 for _n, s in results if s)
+        smoke = {"total": len(results),
+                 "pass_rate": round(ok / max(len(results), 1), 4)}
+        log("[eval-suite] smoke set: %d/%d solved" % (ok, len(results)))
+
+        # Retrieval reads the production knowledge source, not the smoke DB.
+        kstats_path = path_under_project(
+            os.path.join("skills", "knowledge", "stats.json"))
+        knowledge = {}
+        try:
+            with open(kstats_path, "r", encoding="utf-8") as f:
+                knowledge = json.load(f)
+        except (OSError, ValueError):
+            pass
+        retrieval = None
+        try:
+            from knowledge import load_cases, eval_retrieval
+            cases = load_cases(path_under_project("skills"))
+            wdir = knowledge.get("writeups_dir") or ""
+            if cases and wdir and os.path.isdir(wdir):
+                res = eval_retrieval(cases, wdir)
+                retrieval = {"top1": res["signal"]["top1"],
+                             "top3": res["signal"]["top3"],
+                             "mrr": res["signal"]["mrr"]}
+        except Exception as e:
+            log("[eval-suite] retrieval eval skipped: %s" % e)
+
+        snap = M.compute_metrics(tmp_db, knowledge=knowledge, smoke=smoke)
+        if retrieval:
+            snap["retrieval"] = retrieval
+        # Capture production before CTFPILOT_DB was redirected; never confuse
+        # the isolated smoke store with the production trajectory store.  A
+        # freshly copied engine used by command smoke tests intentionally has
+        # no production DB yet.  Record that absence explicitly instead of
+        # letting sqlite connect() create an empty file and crash on a missing
+        # `challenges` table before the RESULT line.  An existing but corrupt
+        # DB still raises: only a genuinely absent optional snapshot is skipped.
+        if os.path.exists(prod_db):
+            snap_prod = M.compute_metrics(prod_db, knowledge=knowledge)
+        else:
+            snap_prod = {"available": False, "error": "database not found",
+                         "path": os.path.abspath(prod_db)}
+            log("[eval-suite] production snapshot unavailable: database not "
+                "found: %s" % os.path.abspath(prod_db))
+
+        bl = None
+        regression_compared = False
+        baseline_initialized = False
+        verdict = {"passed": True, "checks": []}
+        if os.path.exists(base_path):
+            with open(base_path, "r", encoding="utf-8") as f:
+                bl = json.load(f)
+            verdict = M.gate_metrics(snap, bl)
+            regression_compared = True
+            log("baseline : %s" % (time.strftime(
+                "%Y-%m-%d %H:%M:%S",
+                time.localtime(bl.get("_saved_ts") or 0))
+                if bl.get("_saved_ts") else "unknown"))
+        elif not args.save_baseline:
+            verdict = {"passed": False, "checks": [{
+                "metric": "metrics_baseline", "base": None, "now": None,
+                "ok": False,
+                "note": "no baseline; use --save-baseline to initialize explicitly"}]}
+            log("[eval-suite] BASELINE: MISSING; ordinary comparison cannot pass")
+        for c in verdict["checks"]:
+            mark = "ok" if c["ok"] else "REGRESSION"
+            log("  %-22s base=%s now=%s delta=%s %s" %
+                (c["metric"], c.get("base"), c.get("now"), c.get("delta"),
+                 mark if not c["ok"] else ""))
+
+        if args.save_baseline:
+            out = dict(snap)
+            out["_saved_ts"] = int(time.time())
+            out["smoke_total"] = smoke["total"]
+            os.makedirs(os.path.dirname(base_path), exist_ok=True)
+            with open(base_path, "w", encoding="utf-8") as f:
+                json.dump(out, f, ensure_ascii=False, indent=2)
+            with open(base_path, "r", encoding="utf-8") as f:
+                readback = json.load(f)
+            if readback != out:
+                raise ValueError("metrics baseline readback mismatch: %s" % base_path)
+            if bl is None:
+                baseline_initialized = True
+                log("[eval-suite] BASELINE: INITIALIZED and read back: %s" %
+                    base_path)
+            else:
+                log("[eval-suite] baseline saved and read back: %s" % base_path)
+
+        # Initialization is also a historical event; never omit its evidence.
+        M.snapshot_history_append({
+            "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+            "smoke": smoke,
+            "snapshot": snap,
+            "production_snapshot": snap_prod,
+            "verdict": verdict,
+            "baseline_initialized": baseline_initialized,
+            "regression_compared": regression_compared,
+        }, hist)
+        log("[eval-suite] RESULT: %s" % ("PASS" if verdict["passed"] else
+            "FAIL (gate not satisfied)"))
+        return 0 if verdict["passed"] else 1
+    finally:
+        if previous_db is None:
+            os.environ.pop("CTFPILOT_DB", None)
+        else:
+            os.environ["CTFPILOT_DB"] = previous_db
 
 
 def do_rsi(args, cfg):
@@ -2323,6 +2381,220 @@ def do_arena(args, cfg):
     log("[arena] tiers recomputed: %d changed; items=%d" %
         (lb["changed"], board["registered"]))
     return 0
+
+
+# ---------------------------------------------------------------------------
+# [ablation 2026-12-01] refine / evolve 两族 CLI 收口（实现全在 ablation.py）。
+# 与 do_rsi/do_redrill 同款形态：参数透传 + 错误显形（值错误一律 [error] 行 +
+# rc=2，不吞异常不伪装成功）。--as-json 输出首行单行 JSON（Host/面板桥）。
+# ---------------------------------------------------------------------------
+
+def _ab_json(blob):
+    """首行单行 JSON + 人类可读摘要行（与 redrill status --as-json 同风格）。"""
+    print(json.dumps(blob, ensure_ascii=False))
+    if isinstance(blob, dict):
+        for k in ("trial", "champion", "status", "reason", "hint"):
+            if k in blob and blob[k] is not None:
+                log("[ablation] %s: %s" % (k, blob[k]))
+    return 0
+
+
+def do_refine(args, cfg):
+    """题库精炼（消融式）：plan → submit(生成候选) → ablate-begin(影子库+
+    派发基准) → report(物理复核指标) → eval-submit → verdict → finalize。"""
+    action = getattr(args, "action", None) or "status"
+    try:
+        if action == "plan":
+            tid = AB.refine_plan(cfg=cfg, name=args.name,
+                                 rounds=int(args.rounds or 2),
+                                 user_prompt=getattr(args, "prompt", "") or "")
+            return _ab_json({"trial": tid, "kind": "refine",
+                             "target": args.name, "status": "drafting",
+                             "hint": "下一步：派发生成预设会话产出候选描述"})
+        if action == "submit":
+            added = AB.refine_submit(tid=args.trial or "",
+                                     payload_json=args.json_payload or "")
+            return _ab_json({"trial": args.trial, "added": added,
+                             "hint": "候选已就绪：可发起消融（ablate-begin）"})
+        if action == "ablate-begin":
+            blob = AB.refine_ablate_begin(cfg=cfg, tid=args.trial or "",
+                                          rnd=int(args.round or 1))
+            return _ab_json(blob)
+        if action == "report":
+            out = AB.refine_report(cfg=cfg, tid=args.trial or "",
+                                   vid=args.variant or "",
+                                   rnd=int(args.round or 1),
+                                   item=args.item or "",
+                                   correct=(None if args.correct is None
+                                            else int(args.correct)),
+                                   note=args.note or "")
+            return _ab_json(out)
+        if action == "eval-submit":
+            out = AB.refine_eval_submit(tid=args.trial or "",
+                                        vid=args.variant or "",
+                                        payload_json=args.json_payload or "")
+            return _ab_json(out)
+        if action == "verdict":
+            blob = AB.verdict_trial(AB.AblationStore(), args.trial or "")
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            log("== refine verdict %s ==" % args.trial)
+            for r in blob["rows"]:
+                log("- %-3s %-14s correct %s/%s | %6dms %5d tok %3d步 | 复杂度 %-8s | 评 %s %4.2f | score %.4f → %s %s"
+                    % (r["vid"], (r["direction"] or r["role"])[:14],
+                       r["correct_n"], r["runs"], r["duration_ms_avg"],
+                       r["cost_tokens_avg"], r["steps_avg"],
+                       r["complexity_first"] or "?", r["eval_verdict"] or "-",
+                       r["eval_score"], r["final"],
+                       ("（%s）" % r["reason"][:60]) if r["reason"] else ""))
+            log("champion: %s" % (blob["champion"] or "（无：未达门限）"))
+            return 0
+        if action == "finalize":
+            out = AB.refine_finalize(cfg=cfg, tid=args.trial or "",
+                                     confirm=bool(getattr(args, "confirm", False)))
+            if getattr(args, "as_json", False) or not out.get("confirm_required"):
+                return _ab_json(out)
+            log("[refine] finalize 预览（--confirm 落盘）：%s" %
+                json.dumps(out, ensure_ascii=False)[:800])
+            return 0
+        if action == "status":
+            if not args.trial:
+                blob = AB.trials_status(kind="refine", limit=args.limit or 20)
+            else:
+                blob = AB.trial_status(tid=args.trial)
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            log(json.dumps(blob, ensure_ascii=False, indent=2))
+            return 0
+        if action == "list":
+            blob = AB.trials_status(kind="refine", limit=args.limit or 20)
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            for t in blob["trials"]:
+                log("- %s %-8s %-28s 候选%2d 运行%3d champ=%s"
+                    % (t["id"], t["status"], t["target"][:28],
+                       t["candidates"], t["runs"], t["champion"] or "-"))
+            return 0
+        if action == "abort":
+            return _ab_json(AB.trial_abort(tid=args.trial or ""))
+        log("[error] unknown refine action: %s" % action)
+        return 2
+    except ValueError as e:
+        log("[error] %s" % e)
+        return 2
+
+
+def do_evolve(args, cfg):
+    """系统演进（RSI·万物皆可演进）：targets → plan(快照 incumbent) →
+    submit(创造候选) → ablate(机器口径+会话口径) → eval → verdict →
+    adopt(走 RSI version-chain) / revert。"""
+    action = getattr(args, "action", None) or "status"
+    try:
+        if action == "targets":
+            blob = {"targets": [
+                {"key": k, "label": t["label"], "desc": t["desc"],
+                 "files": [os.path.relpath(f, AB.PLUGIN_ROOT)
+                           for f in t["files"]],
+                 "warm": t["warm"], "bench": t["bench"]}
+                for k, t in AB.EVOLVE_TARGETS.items()]}
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            for t in blob["targets"]:
+                log("- %-22s %-22s %s（%d 文件，%s，%s）"
+                    % (t["key"], t["label"], t["desc"], len(t["files"]),
+                       "重启生效" if t["warm"] else "热生效",
+                       "bench=" + t["bench"]))
+            return 0
+        if action == "plan":
+            freeze = [x.strip() for x in (getattr(args, "freeze", "") or "").split(",") if x.strip()]
+            tid = AB.evolve_plan(cfg=cfg, target=args.target or "",
+                                 rounds=int(args.rounds or 1),
+                                 user_prompt=getattr(args, "prompt", "") or "",
+                                 freeze=freeze or None)
+            return _ab_json({"trial": tid, "kind": "evolve",
+                             "target": args.target,
+                             "label": (AB.EVOLVE_TARGETS.get(args.target, {})
+                                       .get("label", "")),
+                             "status": "drafting",
+                             "hint": "下一步：派发创造模式预设会话产出候选变更"})
+        if action == "submit":
+            out = AB.evolve_submit(tid=args.trial or "",
+                                   payload_json=args.json_payload or "")
+            return _ab_json({"trial": args.trial, "hint": "候选已登记：可发起消融", **out})
+        if action == "ablate":
+            blob = AB.evolve_ablate(cfg=cfg, tid=args.trial or "",
+                                    rnd=int(args.round or 1))
+            return _ab_json(blob)
+        if action == "apply":
+            blob = AB.evolve_apply_hold(cfg=cfg, tid=args.trial or "",
+                                        vid=args.variant or "",
+                                        rnd=int(args.round or 1))
+            return _ab_json(blob)
+        if action == "release":
+            return _ab_json(AB.evolve_release(cfg=cfg, tid=args.trial or ""))
+        if action == "eval-submit":
+            out = AB.refine_eval_submit(tid=args.trial or "",
+                                        vid=args.variant or "",
+                                        payload_json=args.json_payload or "")
+            return _ab_json(out)
+        if action == "eval-brief":
+            return _ab_json(AB.eval_brief(tid=args.trial or ""))
+        if action == "verdict":
+            blob = AB.verdict_trial(AB.AblationStore(), args.trial or "")
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            log("== evolve verdict %s ==" % args.trial)
+            for r in blob["rows"]:
+                log("- %-3s %-14s correct %s/%s | %6dms | 复杂度 %-8s | 评 %s | score %.4f → %s"
+                    % (r["vid"], (r["direction"] or r["role"])[:14],
+                       r["correct_n"], r["runs"], r["duration_ms_avg"],
+                       r["complexity_first"] or "?", r["eval_verdict"] or "-",
+                       r["score"], r["final"]))
+            log("champion: %s" % (blob["champion"] or "（无）"))
+            return 0
+        if action == "adopt":
+            out = AB.evolve_adopt(cfg=cfg, tid=args.trial or "",
+                                  confirm=bool(getattr(args, "confirm", False)))
+            if getattr(args, "as_json", False) or not out.get("confirm_required"):
+                return _ab_json(out)
+            log("[evolve] adopt 预览（--confirm 落盘）：%s" %
+                json.dumps(out, ensure_ascii=False)[:800])
+            return 0
+        if action == "revert":
+            return _ab_json(AB.evolve_revert(tid=args.trial or ""))
+        if action == "status":
+            if not args.trial:
+                blob = AB.trials_status(kind="evolve", limit=args.limit or 20)
+            else:
+                blob = AB.trial_status(tid=args.trial)
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            log(json.dumps(blob, ensure_ascii=False, indent=2))
+            return 0
+        if action == "list":
+            blob = AB.trials_status(kind="evolve", limit=args.limit or 20)
+            if getattr(args, "as_json", False):
+                return _ab_json(blob)
+            for t in blob["trials"]:
+                log("- %s %-8s %-22s 候选%2d champ=%s"
+                    % (t["id"], t["status"], t["target"][:22],
+                       t["candidates"], t["champion"] or "-"))
+            return 0
+        if action == "abort":
+            return _ab_json(AB.trial_abort(tid=args.trial or ""))
+        log("[error] unknown evolve action: %s" % action)
+        return 2
+    except ValueError as e:
+        log("[error] %s" % e)
+        return 2
+
+
+def do_ablation_selftest(args, cfg):
+    """消融引擎自检（默认隔离 tmp；--root 自定）。任何用例失败 rc=1。"""
+    root = getattr(args, "root", None) or ""
+    root = root or None
+    passed, failed, _msgs = AB.selftest(root=root)
+    return 0 if failed == 0 else 1
 
 
 def do_research(args, cfg):
@@ -3065,7 +3337,7 @@ def do_selftest(args, cfg):
             assert _k in snap["efficiency"], "cost axis metric missing: " + _k
         v = M.gate_metrics(snap, snap)  # same-values baseline passes trivially
         assert v["passed"] is True, "self-gate must pass"
-        v2 = M.gate_metrics({"capability": {"pass_rate": 0.9}},
+        v2 = M.gate_metrics({"capability": {"smoke_pass_rate": 0.9}},
                             {"capability": {"smoke_pass_rate": 1.0}})  # regression -> fail
         assert v2["passed"] is False, "regression must be detected"
         v3 = M.gate_metrics({"retrieval": {"top1": 0.70, "top3": 0.95}},
@@ -7079,12 +7351,17 @@ def do_selftest(args, cfg):
         _saved_db42 = os.environ.get("CTFPILOT_DB")
         try:
             import sqlite3 as _sq42
+            import contextlib as _ctx42
+            import io as _io42
             os.environ["CTFPILOT_DB"] = os.path.join(_e2e42, "main.sqlite")
-            _args42 = _NS(dir=_ch42, mode="fast", write_trace=False,
-                          benchmark=False, json=False, flag_regex=None,
-                          name=None)
-            _rc42a = do_solve(_args42, cfg)
+            _args42 = _NS(dir=_ch42, mode="fast", write_trace=True,
+                          benchmark=True, json=True, flag_regex=None,
+                          name=None, run_id="selftest-run-42a")
+            _stdout42a = _io42.StringIO()
+            with _ctx42.redirect_stdout(_stdout42a):
+                _rc42a = do_solve(_args42, cfg)
             assert _rc42a == 0, _rc42a
+            assert "[result] SOLVED" in _stdout42a.getvalue()
             _con42 = _sq42.connect(os.environ["CTFPILOT_DB"])
             _rows42a = _con42.execute(
                 "SELECT id, solved, flag FROM challenges "
@@ -7092,8 +7369,44 @@ def do_selftest(args, cfg):
             assert len(_rows42a) == 1 and _rows42a[0][1] == 1 \
                 and _rows42a[0][2] == "flag{f4st_p4th_b64_w1n}", _rows42a
             _con42.close()
-            _rc42b = do_solve(_args42, cfg)
+            _result42a_path = os.path.join(
+                _ch42, "_ctfpilot_result.selftest-run-42a.json")
+            with open(_result42a_path, "r", encoding="utf-8") as _f42a:
+                _result42a = json.load(_f42a)
+            assert _result42a["run_id"] == "selftest-run-42a" and \
+                _result42a["challenge_dir"] == os.path.abspath(_ch42) and \
+                _result42a["solved"] is True, _result42a
+            _args42.run_id = "selftest-run-42b"
+            _stdout42b = _io42.StringIO()
+            with _ctx42.redirect_stdout(_stdout42b):
+                _rc42b = do_solve(_args42, cfg)
             assert _rc42b == 1, _rc42b
+            _text42b = _stdout42b.getvalue()
+            assert "[result] SOLVED" not in _text42b and \
+                "[result] FLAG:" not in _text42b, \
+                "suppressed replay must not emit a success transcript: %s" % _text42b
+            assert "[result] REPLAY SUPPRESSED" in _text42b, _text42b
+            assert "[benchmark]" in _text42b and "solved=false" in _text42b, \
+                _text42b
+            _result42b_path = os.path.join(
+                _ch42, "_ctfpilot_result.selftest-run-42b.json")
+            with open(_result42b_path, "r", encoding="utf-8") as _f42:
+                _result42b = json.load(_f42)
+            assert _result42b["run_id"] == "selftest-run-42b" and \
+                _result42b["solved"] is False and _result42b["flag"] == "" \
+                and _result42b["provenance"]["status"] == "replay-suppressed", \
+                _result42b
+            # The first run's evidence remains independent and readable after
+            # a second solve of the same directory (no fixed-path overwrite).
+            assert os.path.exists(_result42a_path)
+            with open(_result42a_path, "r", encoding="utf-8") as _f42a2:
+                assert json.load(_f42a2)["solved"] is True
+            with open(os.path.join(_ch42, "_ctfpilot_trace.json"),
+                      "r", encoding="utf-8") as _f42:
+                _trace42b = json.load(_f42)
+            assert _trace42b["flag"] is None and \
+                _trace42b["provenance"]["status"] == "replay-suppressed", \
+                _trace42b
             _con42 = _sq42.connect(os.environ["CTFPILOT_DB"])
             _rows42b = _con42.execute(
                 "SELECT id, solved, flag FROM challenges "
@@ -9016,6 +9329,202 @@ def do_selftest(args, cfg):
         log("selftest evolve64-baijiaxing failed:"); traceback.print_exc()
         mod_results.append(False)
 
+    try:
+        # P0: a missing value for a hard smoke floor is unverifiable, never PASS.
+        _gate_p0 = M.gate_metrics(
+            {"capability": {}},
+            {"capability": {"smoke_pass_rate": 1.0}})
+        assert _gate_p0["passed"] is False, _gate_p0
+        assert any(c.get("metric") == "smoke_pass_rate" and not c["ok"]
+                   and c.get("now") is None for c in _gate_p0["checks"]), \
+            _gate_p0
+        mod_results.append(True)
+    except Exception:
+        log("selftest p0-smoke-hard-floor failed:"); traceback.print_exc()
+        mod_results.append(False)
+
+    try:
+        # P0: a later learn import must not hide the latest real solve row.
+        _latest_db_p0 = os.path.join(scratch, "p0-latest-nonlearn.sqlite")
+        _latest_store_p0 = TrajStore(_latest_db_p0)
+        _solve_id_p0 = _latest_store_p0.new_challenge(
+            "mixed-p0", "misc", scratch, "auto", "real solve")
+        _latest_store_p0.finish_challenge(_solve_id_p0, True, "flag{real_p0}")
+        _learn_id_p0 = _latest_store_p0.new_challenge(
+            "mixed-p0", "misc", scratch, "learn", "later writeup import")
+        _latest_store_p0.finish_challenge(_learn_id_p0, False, "")
+        _learn_only_p0 = _latest_store_p0.new_challenge(
+            "learn-only-p0", "crypto", scratch, "learn", "learn only")
+        _latest_store_p0.finish_challenge(_learn_only_p0, False, "")
+        _latest_store_p0.conn.close()
+        _latest_snap_p0 = M.compute_metrics(_latest_db_p0)
+        assert _latest_snap_p0["overall"]["total"] == 1 and \
+            _latest_snap_p0["overall"]["solved"] == 1, _latest_snap_p0["overall"]
+        _saved_latest_db_p0 = os.environ.get("CTFPILOT_DB")
+        try:
+            os.environ["CTFPILOT_DB"] = _latest_db_p0
+            _latest_dash_p0 = build_dashboard_data(cfg)
+        finally:
+            if _saved_latest_db_p0 is None:
+                os.environ.pop("CTFPILOT_DB", None)
+            else:
+                os.environ["CTFPILOT_DB"] = _saved_latest_db_p0
+        assert _latest_dash_p0["stats"]["total"] == 1 and \
+            _latest_dash_p0["stats"]["solved"] == 1, _latest_dash_p0["stats"]
+        _latest_by_name_p0 = {r["name"]: r for r in _latest_dash_p0["challs"]}
+        assert _latest_by_name_p0["mixed-p0"]["id"] == _solve_id_p0 and \
+            _latest_by_name_p0["mixed-p0"]["mode"] == "auto" and \
+            _latest_by_name_p0["mixed-p0"]["solved"] is True and \
+            _latest_by_name_p0["mixed-p0"]["flag"] == "flag{real_p0}", \
+            _latest_by_name_p0
+        assert _latest_by_name_p0["learn-only-p0"]["kind"] == "learn" and \
+            _latest_by_name_p0["learn-only-p0"]["id"] == _learn_only_p0, \
+            _latest_by_name_p0
+        mod_results.append(True)
+    except Exception:
+        log("selftest p0-latest-nonlearn failed:"); traceback.print_exc()
+        mod_results.append(False)
+
+    try:
+        # P0 eval-suite contract through the real function: no baseline fails,
+        # explicit initialization is distinguishable, production and isolated
+        # DBs stay separate, history records both, and CTFPILOT_DB is restored.
+        import contextlib as _ctx_p0
+        import io as _io_p0
+        _eval_root_p0 = os.path.join(scratch, "p0-evalsuite")
+        for _name_p0 in ("one", "two"):
+            os.makedirs(os.path.join(_eval_root_p0, "tests", "challs",
+                                     _name_p0), exist_ok=True)
+        os.makedirs(os.path.join(_eval_root_p0, "skills", "knowledge"),
+                    exist_ok=True)
+        _prod_db_p0 = os.path.join(_eval_root_p0, "production.sqlite")
+        _prod_store_p0 = TrajStore(_prod_db_p0)
+        _prod_cid_p0 = _prod_store_p0.new_challenge(
+            "prod-only-p0", "misc", _eval_root_p0, "auto", "production")
+        _prod_store_p0.finish_challenge(_prod_cid_p0, True, "flag{prod_p0}")
+        _prod_store_p0.conn.close()
+        _calls_p0 = []
+        _history_p0 = []
+        _problems_p0 = []
+        _old_root_p0 = PROJECT_ROOT
+        _old_path_p0 = path_under_project
+        _old_solve_p0 = do_solve
+        _old_compute_p0 = M.compute_metrics
+        _old_history_p0 = M.snapshot_history_append
+        _old_env_p0 = os.environ.get("CTFPILOT_DB")
+
+        def _project_path_p0(rel):
+            return os.path.abspath(rel) if os.path.isabs(rel) else \
+                os.path.join(_eval_root_p0, rel)
+
+        def _fake_solve_p0(a, _cfg):
+            _st_p0 = TrajStore(os.environ["CTFPILOT_DB"])
+            _cid_p0 = _st_p0.new_challenge(
+                a.name, "misc", a.dir, "auto", "isolated smoke")
+            _st_p0.finish_challenge(_cid_p0, True, "flag{%s_p0}" % a.name)
+            _st_p0.conn.close()
+            return 0
+
+        def _spy_compute_p0(db_path, **kw):
+            _calls_p0.append(os.path.abspath(db_path))
+            return _old_compute_p0(db_path, **kw)
+
+        def _capture_history_p0(entry, path):
+            _history_p0.append(entry)
+
+        def _run_eval_p0(save, prod_db=_prod_db_p0):
+            os.environ["CTFPILOT_DB"] = prod_db
+            _buf_p0 = _io_p0.StringIO()
+            with _ctx_p0.redirect_stdout(_buf_p0):
+                _rc_p0 = do_eval_suite(_NS(save_baseline=save), cfg)
+            if os.environ.get("CTFPILOT_DB") != prod_db:
+                _problems_p0.append("CTFPILOT_DB not restored after save=%s" % save)
+            return _rc_p0, _buf_p0.getvalue()
+
+        try:
+            globals()["PROJECT_ROOT"] = _eval_root_p0
+            globals()["path_under_project"] = _project_path_p0
+            globals()["do_solve"] = _fake_solve_p0
+            M.compute_metrics = _spy_compute_p0
+            M.snapshot_history_append = _capture_history_p0
+
+            _rc_no_base_p0, _out_no_base_p0 = _run_eval_p0(False)
+            if _rc_no_base_p0 != 1 or "RESULT: FAIL" not in _out_no_base_p0:
+                _problems_p0.append("ordinary eval-suite without baseline passed")
+            _expected_tmp_p0 = os.path.join(_eval_root_p0, ".temp",
+                                             "evalsuite.sqlite")
+            if _calls_p0[:2] != [_expected_tmp_p0, _prod_db_p0]:
+                _problems_p0.append("DB paths were %r" % (_calls_p0[:2],))
+            _no_base_hist_p0 = _history_p0[-1] if _history_p0 else {}
+            if _no_base_hist_p0.get("baseline_initialized") is not False or \
+                    _no_base_hist_p0.get("regression_compared") is not False:
+                _problems_p0.append("no-baseline history flags missing/wrong")
+            if (_no_base_hist_p0.get("snapshot", {}).get("overall", {})
+                    .get("total") != 2):
+                _problems_p0.append("isolated snapshot must contain two rows")
+            if (_no_base_hist_p0.get("production_snapshot", {})
+                    .get("overall", {}).get("total") != 1):
+                _problems_p0.append("production snapshot must contain one row")
+
+            _rc_init_p0, _out_init_p0 = _run_eval_p0(True)
+            if _rc_init_p0 != 0 or "RESULT: PASS" not in _out_init_p0 or \
+                    "BASELINE: INITIALIZED" not in _out_init_p0:
+                _problems_p0.append("baseline initialization was not explicit/successful")
+            _base_path_p0 = os.path.join(_eval_root_p0, "skills", "knowledge",
+                                          "metrics-baseline.json")
+            try:
+                with open(_base_path_p0, "r", encoding="utf-8") as _f_p0:
+                    _saved_base_p0 = json.load(_f_p0)
+                if _saved_base_p0.get("capability", {}).get(
+                        "smoke_pass_rate") != 1.0:
+                    _problems_p0.append("saved baseline smoke rate mismatch")
+            except Exception as _e_p0:
+                _problems_p0.append("baseline readback failed: %s" % _e_p0)
+            _init_hist_p0 = _history_p0[-1] if _history_p0 else {}
+            if _init_hist_p0.get("baseline_initialized") is not True or \
+                    _init_hist_p0.get("regression_compared") is not False:
+                _problems_p0.append("initialization history flags missing/wrong")
+
+            _rc_cmp_p0, _out_cmp_p0 = _run_eval_p0(False)
+            if _rc_cmp_p0 != 0 or "RESULT: PASS" not in _out_cmp_p0:
+                _problems_p0.append("saved-baseline comparison should pass")
+            _cmp_hist_p0 = _history_p0[-1] if _history_p0 else {}
+            if _cmp_hist_p0.get("baseline_initialized") is not False or \
+                    _cmp_hist_p0.get("regression_compared") is not True:
+                _problems_p0.append("comparison history flags missing/wrong")
+
+            # An isolated engine copy may intentionally have no production DB.
+            # This must not abort before RESULT; absence is explicit in both
+            # stdout and history, and the caller's env override is restored.
+            _missing_prod_p0 = os.path.join(_eval_root_p0, "absent-prod.sqlite")
+            _rc_missing_p0, _out_missing_p0 = _run_eval_p0(
+                False, _missing_prod_p0)
+            if _rc_missing_p0 != 0 or \
+                    "production snapshot unavailable: database not found" \
+                    not in _out_missing_p0:
+                _problems_p0.append("missing production DB aborted or was hidden")
+            _missing_hist_p0 = _history_p0[-1] if _history_p0 else {}
+            if (_missing_hist_p0.get("production_snapshot", {})
+                    .get("available") is not False):
+                _problems_p0.append("missing production snapshot not recorded")
+            if os.path.exists(_missing_prod_p0):
+                _problems_p0.append("missing production DB was created by metrics")
+        finally:
+            globals()["PROJECT_ROOT"] = _old_root_p0
+            globals()["path_under_project"] = _old_path_p0
+            globals()["do_solve"] = _old_solve_p0
+            M.compute_metrics = _old_compute_p0
+            M.snapshot_history_append = _old_history_p0
+            if _old_env_p0 is None:
+                os.environ.pop("CTFPILOT_DB", None)
+            else:
+                os.environ["CTFPILOT_DB"] = _old_env_p0
+        assert not _problems_p0, "; ".join(_problems_p0)
+        mod_results.append(True)
+    except Exception:
+        log("selftest p0-evalsuite-contract failed:"); traceback.print_exc()
+        mod_results.append(False)
+
     log("module selftests: %d/%d" % (sum(mod_results), len(mod_results)))
     rc = 0 if (ok == len(results) and results and all(mod_results)) else 1
     return rc
@@ -9042,7 +9551,11 @@ def main():
                         "machine-parsable [benchmark] result line")
     p.add_argument("--json", action="store_true",
                    help="write _ctfpilot_result.json into the challenge dir "
-                        "and print [json] <abs path>")
+                        "and print [json] <abs path>; with --run-id, write "
+                        "an independent _ctfpilot_result.<run-id>.json")
+    p.add_argument("--run-id", default="",
+                   help="Host-generated unique id embedded in the solve "
+                        "evidence and its filename (ASCII letters/digits/_/-)")
     p.add_argument("--allow-replay", dest="allow_replay",
                    action="store_true",
                    help="[evolve-20261117-43] skip the production replay "
@@ -9080,6 +9593,9 @@ def main():
                         "aggregate recall over every category in the domain; "
                         "--category further narrows to one of them")
     p.add_argument("--query", help="signal keywords, e.g. 'NTRU lattice LLL'")
+    p.add_argument("--db", dest="db", default="",
+                   help="[ablation] 变体检索影子库路径（消融隔离检索面）；"
+                        "默认不启用＝生产库")
 
     p = sub.add_parser("taxonomy")
     p.add_argument("action", nargs="?", default="list",
@@ -9295,6 +9811,63 @@ def main():
     p.add_argument("--status", help="list filter: queued|drafting|ready-ingest|ingested")
     p.add_argument("--limit", type=int, default=50)
 
+    # [ablation 2026-12-01] 消融测试引擎的两族 CLI 入口：
+    #   refine = 题库知识描述精炼（生成预设产候选 → ctf-quick 消融 →
+    #            评价预设审 → 择优进生产知识）；
+    #   evolve = harness/预设/插件自身的 RSI 演进（万物皆可演进，机器口径
+    #            eval-suite + 会话口径 ctf-quick 双通道消融）。
+    # 动作实现全部收口 engine/ablation.py，CLI 只透传。
+    p = sub.add_parser("refine")
+    p.add_argument("action", nargs="?", default="status",
+                   choices=["plan", "submit", "ablate-begin", "report",
+                            "eval-submit", "eval-brief", "verdict",
+                            "finalize", "status", "list", "abort"])
+    p.add_argument("--name", help="plan: 台账目标题名（已解且有 flag 才可精炼）")
+    p.add_argument("--trial", default="", help="trial id（ab-NNNN）")
+    p.add_argument("--variant", default="", help="report/eval-submit: variant id")
+    p.add_argument("--round", dest="round", type=int, default=1, help="轮次")
+    p.add_argument("--rounds", dest="rounds", type=int, default=2,
+                   help="plan: 消融轮数（默认 2）")
+    p.add_argument("--correct", choices=["0", "1"], default=None,
+                   help="report: agent 自报（引擎按台账正解物理复核并覆盖）")
+    p.add_argument("--item", default="", help="report: 题名（默认取 trial 目标）")
+    p.add_argument("--note", default="", help="report: 备注")
+    p.add_argument("--json", dest="json_payload", default="",
+                   help="submit/eval-submit: JSON 载荷")
+    p.add_argument("--prompt", default="",
+                   help="plan: 用户额外提示词（生成/演进会话可见，不进引擎逻辑）")
+    p.add_argument("--confirm", action="store_true",
+                   help="finalize: 确认写入生产知识库")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--as-json", dest="as_json", action="store_true",
+                   help="status/list/verdict: 首行单行 JSON（面板/Host 桥用）")
+
+    p = sub.add_parser("evolve")
+    p.add_argument("action", nargs="?", default="status",
+                   choices=["targets", "plan", "submit", "ablate",
+                            "apply", "release", "bench", "eval-submit",
+                            "eval-brief", "verdict", "adopt", "revert",
+                            "status", "list", "abort"])
+    p.add_argument("--target", default="",
+                   help="plan: 演进目标 key（targets 可查注册表）")
+    p.add_argument("--freeze", default="",
+                   help="plan: 会话口径冻结题集（逗号分隔的已解题名；report 需正解复核）")
+    p.add_argument("--trial", default="", help="trial id（ev-NNNN）")
+    p.add_argument("--variant", default="", help="eval-submit: variant id")
+    p.add_argument("--round", dest="round", type=int, default=1)
+    p.add_argument("--rounds", dest="rounds", type=int, default=1)
+    p.add_argument("--json", dest="json_payload", default="",
+                   help="submit/eval-submit: JSON 载荷")
+    p.add_argument("--prompt", default="", help="plan: 用户额外提示词")
+    p.add_argument("--confirm", action="store_true", help="adopt: 确认落盘")
+    p.add_argument("--limit", type=int, default=50)
+    p.add_argument("--as-json", dest="as_json", action="store_true")
+
+    p2 = sub.add_parser("ablation-selftest",
+                        help="消融引擎自检（隔离 root，零生产写入）")
+    p2.add_argument("--root", default="",
+                    help="自检隔离目录（默认系统临时目录）")
+
 
     args = ap.parse_args()
     cfg = load_config()
@@ -9344,6 +9917,12 @@ def main():
         sys.exit(do_redrill(args, cfg))
     elif args.cmd == "research":
         sys.exit(do_research(args, cfg))
+    elif args.cmd == "refine":
+        sys.exit(do_refine(args, cfg))
+    elif args.cmd == "evolve":
+        sys.exit(do_evolve(args, cfg))
+    elif args.cmd == "ablation-selftest":
+        sys.exit(do_ablation_selftest(args, cfg))
 
 
 def do_redrill(args, cfg):

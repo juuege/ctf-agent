@@ -239,13 +239,17 @@ function researchSig(dir) {
 }
 //#endregion
 
-function buildArgs(args) {
+function buildArgs(args, runId = '') {
   switch (args.command) {
     case 'solve': {
       const argv = ['solve', args.challenge]
       if (args.mode) argv.push('--mode', args.mode)
       if (args.write_trace) argv.push('--write-trace')
       if (args.flag_regex) argv.push('--flag-regex', args.flag_regex)
+      // Every Host solve emits a unique physical result file.  Direct CLI
+      // callers retain the legacy fixed sidecar when no run id is supplied.
+      argv.push('--json')
+      if (runId) argv.push('--run-id', runId)
       return argv
     }
     case 'recall': {
@@ -599,6 +603,66 @@ function parseEngineResult(stdout) {
   return result
 }
 
+function solveEvidencePath(challenge, runId) {
+  return path.join(path.resolve(String(challenge || '')), `_ctfpilot_result.${runId}.json`)
+}
+
+function sameLocalPath(a, b) {
+  const left = path.normalize(path.resolve(String(a || '')))
+  const right = path.normalize(path.resolve(String(b || '')))
+  return process.platform === 'win32'
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right
+}
+
+/** Read and authenticate one solve's physical result.  stdout is attacker/
+ * wrapper-controllable and is deliberately not an input to this verdict. */
+function readSolveEvidence(challenge, runId, expectedMode, exitCode) {
+  const evidencePath = solveEvidencePath(challenge, runId)
+  const fail = (message) => {
+    throw new Error(`solve evidence ${message}`, { code: 'ERR_SOLVE_EVIDENCE' })
+  }
+  let raw = ''
+  try {
+    const st = statSync(evidencePath)
+    if (!st.isFile()) fail(`is not a file: ${evidencePath}`)
+    if (st.size > 1024 * 1024) fail(`exceeds 1 MiB: ${evidencePath}`)
+    raw = readFileSync(evidencePath, 'utf8')
+  } catch (err) {
+    if (err && err.code === 'ERR_SOLVE_EVIDENCE') throw err
+    fail(`missing or unreadable at ${evidencePath}: ${(err && err.message) || err}`)
+  }
+  let data
+  try { data = JSON.parse(raw) } catch (err) {
+    fail(`is invalid JSON at ${evidencePath}: ${(err && err.message) || err}`)
+  }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) fail('must be a JSON object')
+  if (data.schema_version !== 1) fail(`schema_version mismatch: ${JSON.stringify(data.schema_version)}`)
+  if (data.run_id !== runId) fail(`run_id mismatch: expected ${runId}, got ${JSON.stringify(data.run_id)}`)
+  if (typeof data.challenge_dir !== 'string' || !sameLocalPath(data.challenge_dir, challenge)) {
+    fail(`challenge_dir mismatch: expected ${path.resolve(challenge)}, got ${JSON.stringify(data.challenge_dir)}`)
+  }
+  const mode = expectedMode || 'auto'
+  if (data.mode !== mode) fail(`mode mismatch: expected ${mode}, got ${JSON.stringify(data.mode)}`)
+  if (typeof data.solved !== 'boolean') fail('solved must be boolean')
+  if (exitCode === 0 && data.solved !== true) fail('exit code 0 requires solved=true')
+  if (exitCode === 1 && data.solved !== false) fail('exit code 1 requires solved=false')
+  if (typeof data.flag !== 'string') fail('flag must be a string')
+  if (data.solved) {
+    if (!data.flag) fail('solved=true requires a non-empty flag')
+    if (!data.provenance || data.provenance.status !== 'derived') {
+      fail('provenance.status must be "derived" for solved=true')
+    }
+  } else if (data.flag) {
+    fail('solved=false requires an empty flag')
+  }
+  if (typeof data.time_seconds !== 'number' || !Number.isFinite(data.time_seconds) || data.time_seconds < 0) {
+    fail('time_seconds must be a finite non-negative number')
+  }
+  if (!Number.isInteger(data.attempts) || data.attempts < 0) fail('attempts must be a non-negative integer')
+  return { data, evidencePath, challengeDir: path.resolve(challenge) }
+}
+
 function truncate(text, max) {
   const s = String(text || '')
   return s.length <= max ? s : s.slice(0, max) + `\n…[truncated ${s.length - max} chars]`
@@ -686,7 +750,12 @@ function runEngine(argv, { python, engineDir, timeoutMs, maxOutputChars, signal 
 // preset-ctf-deep 各有 persona 与工具集；/ctf-solve-start 先经
 // agentPresets 服务 select(agent, agentPreset) 切换 blank 会话预设，
 // 再注入纯题面文本（切换失败即终止，不降级注入）。
-const PRESETS_BY_MODE = { quick: 'ctf-quick', deep: 'ctf-deep', redrill: 'ctf-redrill' }
+  const PRESETS_BY_MODE = {
+    quick: 'ctf-quick', deep: 'ctf-deep', redrill: 'ctf-redrill',
+    // [ablation 2026-12-01] 消融工作流三个专职预设（cordis.patch.yml order 8/9/10）：
+    // gen 生成知识候选 / evaluate 评审 / create 创造模式（万物皆可演进）。
+    gen: 'ctf-gen', evaluate: 'ctf-evaluate', create: 'ctf-create',
+  }
 
 /** 取 agentPresets 服务。2026-11-19 18:42 实锤（ctfpilot-errors.log
  * via=throw）：cordis 服务属性访问要求插件 `inject` 列表先声明——
@@ -1434,7 +1503,7 @@ function toolDescription() {
   return [
     'Run the local CTFPilot engine for CTF challenges (authorized competitions / local practice only).',
     'Fast deterministic path solves encoding chains, Caesar, XOR, gzip/zip unpacking and PNG LSB stego in seconds with zero LLM calls; the deep channel injects top-3 relevant case cards (signal-scored) and re-retrieves every 4 steps / 2 failures; flags identical to original challenge files are rejected as raw-echo and do not count.',
-    'Commands: solve <challenge_dir> (auto routes fast then deep; --mode fast for known-trivial encodings; write_trace saves a replayable trace json on success AND failure),',
+    'Commands: solve <challenge_dir> (auto routes fast then deep; --mode fast for known-trivial encodings; write_trace saves a replayable trace json on success AND failure; stdout is a diagnostic timeline only — solved/flag come solely from the fresh evidence_path JSON bound to this run_id, challenge_dir, mode and exit code),',
     'recall [--category] [--query <signal keywords>] (query past experience, ranked by signal relevance — pass magic numbers / protocol names / technique names e.g. "NTRU lattice LLL"; case cards carry evidence pointers: drill down into the writeup source when a card lacks detail, its source is a failed case, two cards conflict, or the previous action failed),',
     'learn-writeup <file> (ingest a writeup into versioned skill cards + checkpoints; parses template fields, tags, and failure paths),',
     'rebuild-knowledge <writeups_dir> (batch rebuild the case-card knowledge base from a directory of writeups — 4-format parser, idempotent, safe to rerun after adding writeups),',
@@ -1586,6 +1655,13 @@ async function registerCtfpilot(ctx, config = {}) {
           elapsed: { type: 'string' },
           summary: { type: 'string' },
           output: { type: 'string' },
+          run_id: { type: 'string', description: 'solve: unique id binding the process, sidecar and verdict' },
+          challenge_dir: { type: 'string' },
+          evidence_path: { type: 'string', description: 'solve: per-run JSON evidence file read back by the Host' },
+          exit_code: { type: 'number' },
+          attempts: { type: 'number' },
+          mode: { type: 'string' },
+          provenance: { type: 'object', additionalProperties: true },
           category: { type: 'string' },
           confidence: { type: 'number' },
           evidence_count: { type: 'number' },
@@ -1634,7 +1710,8 @@ async function registerCtfpilot(ctx, config = {}) {
       }
       const engineDir = resolveEngine(cfg.engineDir)
       const python = cfg.python || resolvePython(engineDir)
-      const argv = buildArgs(args)
+      const runId = args.command === 'solve' ? randomUUID() : ''
+      const argv = buildArgs(args, runId)
       const { code, stdout, stderr } = await runEngine(argv, {
         python,
         engineDir,
@@ -1645,11 +1722,34 @@ async function registerCtfpilot(ctx, config = {}) {
       const value = parseEngineResult(stdout)
       value.command = args.command
       value.output = truncate(value.output, cfg.maxOutputChars)
-      // Engine prints its own errors distinctly; non-zero exit without a
-      // [result] line means infrastructure failure (bad path, missing python pkg).
-      // Exception: eval-retrieval / eval-suite report a domain-level regression
-      // FAIL with exit 1 — normal values, not infrastructure errors.
-      if (code !== 0 && !RESULT_LINE.test(stdout) && !/^\[eval-retrieval\]/m.test(stdout) && !/^\[eval-suite\]/m.test(stdout)) {
+      if (args.command === 'solve') {
+        // 0=solved / 1=not-solved are domain outcomes, but the verdict is
+        // accepted only from a fresh sidecar matching this run and directory.
+        // Any other exit is infrastructure failure and keeps its raw error.
+        if (code !== 0 && code !== 1) {
+          throw new Error(`engine exited ${code}: ${truncate(stderr || stdout || '(no output)', 500)}`)
+        }
+        const physical = readSolveEvidence(args.challenge, runId, args.mode || 'auto', code)
+        const evidence = physical.data
+        value.solved = evidence.solved
+        value.flag = evidence.flag
+        value.elapsed = String(evidence.time_seconds)
+        value.attempts = evidence.attempts
+        value.category = typeof evidence.category === 'string' ? evidence.category : value.category
+        value.mode = evidence.mode
+        value.provenance = evidence.provenance || {}
+        value.run_id = runId
+        value.challenge_dir = physical.challengeDir
+        value.evidence_path = physical.evidencePath
+        value.exit_code = code
+        value.summary = evidence.solved
+          ? `[evidence] SOLVED run_id=${runId}`
+          : `[evidence] NOT SOLVED run_id=${runId}`
+      } else if (code !== 0 && !RESULT_LINE.test(stdout) && !/^\[eval-retrieval\]/m.test(stdout) && !/^\[eval-suite\]/m.test(stdout)) {
+        // Engine prints its own errors distinctly; non-zero exit without a
+        // [result] line means infrastructure failure (bad path, missing python pkg).
+        // Exception: eval-retrieval / eval-suite report a domain-level regression
+        // FAIL with exit 1 — normal values, not infrastructure errors.
         throw new Error(`engine exited ${code}: ${truncate(stderr || stdout || '(no output)', 500)}`)
       }
       // 写账本子命令成功：作废看板快照（mtime 签名本会自动失效，这里是
@@ -1821,6 +1921,102 @@ async function registerCtfpilot(ctx, config = {}) {
   })
 
   // ------------------------------------------------------------------
+  // [ablation 2026-12-01] 消融测试 runner 工具（题库精炼/系统演进共用）。
+  // 动词白名单按角色开放，但真正的守门在引擎：trial 状态机校验候选提交
+  // 时序、report 物理复核 flag、eval-submit 校验 verdict schema。
+  //   submit-candidates：ctf-gen 预设（refine 候选描述，缺字段/缺 direction 拒）
+  //   submit            ：ctf-create 预设（evolve 候选变更，rel 必须命中白名单）
+  //   report            ：ctf-quick 消融会话（指标机器采集，自报 correct 被复核覆盖）
+  //   eval-submit       ：ctf-evaluate 预设（verdict=pass|concern|fail）
+  //   status            ：任意会话只读
+  // ------------------------------------------------------------------
+  const ABLATION_ACTIONS = ['submit-candidates', 'submit', 'report', 'eval-submit', 'status']
+  ctx.tools.register({
+    name: 'ablation',
+    description: 'Ablation-bench runner for the CTFpilot refinery/evolution workflow. submit-candidates(trial, json): knowledge engineer submits N candidate case-card descriptions [{direction, name, payload{signals…attempts}}]; submit(trial, json): create engineer registers a candidate harness change {intent, expected_gain, complexity_note, files:[{rel, staging, summary}]} (rel must hit the target whitelist); report(trial, variant, round, item, correct): quick-solve ablation session reports one run — the engine physically re-verifies the flag against the ledger and aggregates tokens/steps from the trial tag, the self-reported value is advisory only; eval-submit(trial, variant, json): evaluation officer submits {verdict pass|concern|fail, score 0..1, defects[], complexity_note "O(...)"}; status(trial): read the trial state.',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', description: 'One of: submit-candidates, submit, report, eval-submit, status.' },
+        trial: { type: 'string', description: 'Trial id (ab-NNNN refine / ev-NNNN evolve).' },
+        variant: { type: 'string', description: 'report/eval-submit: variant id (v0..vN).' },
+        round: { type: 'number', description: 'report: round number (1-based).' },
+        item: { type: 'string', description: 'report: challenge name of this run.' },
+        correct: { type: 'number', description: 'report: 1 if you extracted the flag, 0 otherwise (engine re-verifies).' },
+        json: { type: 'string', description: 'submit-candidates/submit/eval-submit: the JSON payload as a string.' },
+      },
+      required: ['action'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string' },
+          ok: { type: 'boolean' },
+          output: { type: 'string' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: String((value && value.output) || '') }],
+    },
+    async execute(args, exec) {
+      const action = String(args.action || '').trim()
+      if (ABLATION_ACTIONS.indexOf(action) < 0) {
+        throw new Error(`unknown ablation action ${JSON.stringify(action)}; expected one of: ${ABLATION_ACTIONS.join(', ')}`)
+      }
+      if (action === 'submit-candidates' || action === 'submit') {
+        if (!args.trial || !args.json) throw new Error(`ablation ${action} requires \`trial\` and \`json\``)
+      }
+      if (action === 'report' && (!args.trial || !args.variant)) {
+        throw new Error('ablation report requires `trial` and `variant`')
+      }
+      if (action === 'eval-submit' && (!args.trial || !args.variant || !args.json)) {
+        throw new Error('ablation eval-submit requires `trial`, `variant` and `json`')
+      }
+      if (action !== 'status' && !args.trial) throw new Error(`ablation ${action} requires \`trial\``)
+      const engineDir = resolveEngine(cfg.engineDir)
+      const python = cfg.python || resolvePython(engineDir)
+      let argv
+      if (action === 'submit-candidates') argv = ['refine', 'submit', '--trial', String(args.trial), '--json', String(args.json)]
+      else if (action === 'submit') argv = ['evolve', 'submit', '--trial', String(args.trial), '--json', String(args.json)]
+      else if (action === 'report') {
+        argv = ['refine', 'report', '--trial', String(args.trial), '--variant', String(args.variant)]
+        if (args.round) argv.push('--round', String(Math.max(1, Math.round(args.round))))
+        if (args.item) argv.push('--item', String(args.item))
+        if (args.correct === 0 || args.correct === 1) argv.push('--correct', String(args.correct))
+      } else if (action === 'eval-submit') {
+        argv = ['refine', 'eval-submit', '--trial', String(args.trial), '--variant', String(args.variant), '--json', String(args.json)]
+      } else {
+        argv = ['refine', 'status']
+        if (args.trial) argv.push('--trial', String(args.trial), '--as-json')
+      }
+      const { code, stdout, stderr } = await runEngine(argv, {
+        python, engineDir, timeoutMs: Math.max(cfg.timeoutSeconds * 1000, 60000), maxOutputChars: cfg.maxOutputChars,
+        signal: exec.signal,
+      })
+      // 拒绝类（rc=2 + [error] 行）是领域结果：正常返回交给 agent 修正重交。
+      const infraFail = code !== 0 && !/\[error\]|\[refine\]|\[evolve\]|\[ablation\]/m.test(String(stdout || ''))
+      if (infraFail) {
+        throw new Error(`ablation ${action} engine failure (rc=${code}): ${truncate(stderr || stdout || '(no output)', 400)}`)
+      }
+      return { action, ok: code === 0, output: truncate(String(stdout || stderr || ''), cfg.maxOutputChars) }
+    },
+    presentCall(args) {
+      const v = args.variant ? ` ${args.variant}` : ''
+      return { card: 'terminal', title: `ablation ${args.action}${args.trial ? ' ' + args.trial : ''}${v}`, description: 'Ablation bench runner (engine-gated)' }
+    },
+    presentResult(args, { isError, content }) {
+      const value = typeof content === 'object' ? content : {}
+      return {
+        card: 'terminal',
+        title: `ablation ${args.action} ${args.trial || ''}`.trim(),
+        rawOutput: String(value.output || '').slice(0, 4000),
+        exit: { code: isError ? 1 : 0 },
+      }
+    },
+  })
+
+  // ------------------------------------------------------------------
   // submit-confirmation gate: model proposes a submit; a human card
   // under the answer confirms before anything reaches the ledger.
   // ------------------------------------------------------------------
@@ -1913,67 +2109,98 @@ async function registerCtfpilot(ctx, config = {}) {
   if (ctx.sessionProjections && typeof ctx.sessionProjections.register === 'function') {
     await ctx.sessionProjections.register({
       key: 'ctfpilot',
-    stateSchema: zod.object({}),
-    stateVersion: 1,
-    init: () => ({ live: {}, confirmed: [] }),
-    apply: (state, event) => {
-      switch (event.type) {
-        case 'tool/call': {
-          // The executor logs this BEFORE execute runs (batch.ts start), with
-          // the model's raw arguments — folding it admits the proposal.
-          const d = event.data || {}
-          if (d.name !== 'propose_submit') return state
-          const args = parseArguments(d.arguments)
-          if (!args || !args.flag) return state
-          const id = String(d.callId)
-          const cur = state.live[id]
-          if (!cur || !cur.proposal) {
-            const entry = { callId: id, turn: d.turn, title: String(args.title || '提交确认'),
-              brief: String(args.brief || ''), flag: String(args.flag), category: String(args.category || ''),
-              challenge: String(args.challenge || '') }
-            const live = Object.assign({}, state.live)
-            live[id] = { proposal: entry }
-            return { live, confirmed: state.confirmed }
+      stateSchema: zod.object({}),
+      // Additive internal pending map: old checkpoints self-heal without a
+      // version reset, and the public wire shape remains proposals/confirmed.
+      stateVersion: 1,
+      init: () => ({ live: {}, confirmed: [], pending: {} }),
+      apply: (state, event) => {
+        const prev = state && typeof state === 'object' ? state : {}
+        const live = prev.live && typeof prev.live === 'object' ? prev.live : {}
+        const confirmed = Array.isArray(prev.confirmed) ? prev.confirmed : []
+        const pending = prev.pending && typeof prev.pending === 'object' && !Array.isArray(prev.pending) ? prev.pending : {}
+        switch (event.type) {
+          case 'tool/call': {
+            // The executor logs this BEFORE execute runs (batch.ts start), with
+            // the model's raw arguments — folding it admits the proposal.
+            const d = event.data || {}
+            if (d.name !== 'propose_submit') return state
+            const args = parseArguments(d.arguments)
+            if (!args || !args.flag) return state
+            const id = String(d.callId || '')
+            if (!id) return state
+            const cur = live[id]
+            if (!cur || !cur.proposal) {
+              const entry = { callId: id, turn: d.turn, title: String(args.title || '提交确认'),
+                brief: String(args.brief || ''), flag: String(args.flag), category: String(args.category || ''),
+                challenge: String(args.challenge || '') }
+              const nextLive = Object.assign({}, live)
+              nextLive[id] = { proposal: entry }
+              return { live: nextLive, confirmed, pending }
+            }
+            return state
           }
-          return state
+          case 'command/run': {
+            // A run event is intent only. Pair it by commandId and wait for the
+            // official command/done settlement before showing confirmation.
+            const d = event.data || {}
+            if (d.name !== 'ctf-record-win') return state
+            const commandId = String(d.commandId || '')
+            if (!commandId || Object.prototype.hasOwnProperty.call(pending, commandId)) return state
+            const line = String(d.args || '')
+            // optArg lives inside the later command-registration block and is
+            // not visible here in an ES module. Keep this parser local.
+            const readOption = (name) => {
+              const m = line.match(new RegExp(`(?:^|\\s)--${name}\\s+(?:"([^"]*)"|(\\S+))`))
+              return m ? (m[1] !== undefined ? m[1] : m[2]) : null
+            }
+            const flag = readOption('flag')
+            if (!flag) return state
+            const nextPending = Object.assign({}, pending)
+            nextPending[commandId] = {
+              flag,
+              category: readOption('category') || '',
+              name: readOption('name') || '',
+            }
+            return { live, confirmed, pending: nextPending }
+          }
+          case 'command/done': {
+            const d = event.data || {}
+            const commandId = String(d.commandId || '')
+            if (!commandId || !Object.prototype.hasOwnProperty.call(pending, commandId)) return state
+            const entry = pending[commandId]
+            const nextPending = Object.assign({}, pending)
+            delete nextPending[commandId]
+            // Error, orphan and replayed settlements fail closed. Once a run is
+            // settled, a later done with the same id cannot resurrect it.
+            if (d.kind !== 'success' || !entry || !entry.flag) {
+              return { live, confirmed, pending: nextPending }
+            }
+            const at = event.seq ?? 0
+            const nextConfirmed = confirmed.slice()
+            const index = nextConfirmed.findIndex((c) => c && c.flag === entry.flag && c.category === entry.category)
+            if (index >= 0) {
+              nextConfirmed[index] = { ...nextConfirmed[index], name: nextConfirmed[index].name || entry.name, at }
+            } else {
+              nextConfirmed.push({ flag: entry.flag, category: entry.category, name: entry.name, at })
+            }
+            return { live, confirmed: nextConfirmed, pending: nextPending }
+          }
+          default:
+            return state
         }
-        case 'command/run': {
-          // The human gate executes /ctf-record-win; its lifecycle events are
-          // folded into the confirmed ledger that drives card settlement.
-          // Logged name = the slash command name (dsh-commands:375).
-          const d = event.data || {}
-          if (d.name !== 'ctf-record-win') return state
-          const line = String(d.args || '')
-          const flagVal = optArg(line, 'flag')
-          if (!flagVal) return state
-          const catVal = optArg(line, 'category') || ''
-          const nameVal = optArg(line, 'name') || ''
-          const at = event.seq ?? 0
-          const confirmed = [].concat(state.confirmed)
-          let found = false
-          for (const c of confirmed) {
-            if (c.flag === flagVal && c.category === catVal) { c.at = at; found = true }
-          }
-          if (!found) {
-            confirmed.push({ flag: flagVal, category: catVal, name: nameVal, at })
-          }
-          return { live: state.live, confirmed }
-        }
-        default:
-          return state
-      }
-    },
-    wire: {
-      viewSchema: zod.object({}),
-      view: s => ({
-        proposals: Object.fromEntries(
-          Object.entries(s.live || {})
-            .filter(([, r]) => r && r.proposal)
-            .map(([callId, r]) => [callId, r.proposal])),
-        confirmed: s.confirmed || [],
-      }),
-    },
-  })
+      },
+      wire: {
+        viewSchema: zod.object({}),
+        view: s => ({
+          proposals: Object.fromEntries(
+            Object.entries(s.live || {})
+              .filter(([, r]) => r && r.proposal)
+              .map(([callId, r]) => [callId, r.proposal])),
+          confirmed: s.confirmed || [],
+        }),
+      },
+    })
 
   // 正在解题状态板（界面 2）：投影是【按会话】单元——官方 API：init(header)
   // 每会话调一次、apply(state, event) 喂该会话的原始事件；会话事件从不带
@@ -3130,6 +3357,458 @@ async function registerCtfpilot(ctx, config = {}) {
         return out
       } catch (err) {
         return { kind: 'error', text: `RSI 提案流动作失败（${sub}）：${err.message || err}` }
+      }
+    },
+  })
+
+  // ------------------------------------------------------------------
+  // [ablation 2026-12-01] ctf-refine / ctf-evolve 面板命令族。
+  // 消融工作流的统一形态：plan（建 trial）→ gen（派发专职预设会话产候选）
+  // → ablate（消融：refine 走 ctf-quick 会话 + 影子库检索；evolve 走引擎
+  // 机器口径 eval-suite，可选 apply/release 锚点做会话口径复测）→ eval
+  // （派发评价官）→ verdict（判优）→ finalize/adopt（择优落地）。
+  // 协议注入零 flag：refine 的正解只存在引擎侧，agent 只见形式化材料。
+  // ------------------------------------------------------------------
+
+  /** 引擎 ablation 系子命令的 JSON 出口助手：取 stdout 首行 {…}。 */
+  async function ablationJson(argv, engineDir, python, signal) {
+    const { code, stdout, stderr } = await runEngine(argv, { python, engineDir, timeoutMs: 120000, maxOutputChars: 60000, signal })
+    const first = String(stdout || '').split('\n').find((x) => x.trim().startsWith('{'))
+    if (code === 0 && first) {
+      try { return { ok: true, blob: JSON.parse(first) } } catch (_e) { /* fallthrough */ }
+    }
+    return { ok: false, code, text: String(stdout || stderr || '(no output)').slice(0, 600) }
+  }
+
+  function presetSwitchError(mode, verb, detail) {
+    const hints = {
+      locked: `该会话已开始过对话、预设锁定——面板为每一步新建专用对话不受此限`,
+      'not-found': `预设 '${PRESETS_BY_MODE[mode]}' 未注册（重启 DSH 让 cordis.patch.yml 的三个新预设挂上，再跑 /ctf-preset-audit 确认）`,
+      invalid: `预设组合损坏`,
+      'no-service': `agentPresets 服务不可达`,
+    }
+    return `✗ 预设未切到「${mode}」，${verb}已终止（不降级注入）。\n原因：${hints[detail && detail.reason] || (detail && detail.reason) || detail}\n${detail && detail.detail ? `详情：${detail.detail}\n` : ''}定位：/ctf-preset-audit。`
+  }
+
+  /** 统一的三层派发：切预设（失败终止）→ 注入协议文本。返回 {ok, text}。 */
+  async function dispatchPresetProtocol(agent, mode, verb, text, signal) {
+    if (!agent || typeof agent.followup !== 'function') {
+      return { ok: false, text: `无活动会话 agent，${verb}未能注入。请在面板发起（会自动建立专用工作区会话），或手动在对话中发送：\n${text}` }
+    }
+    const sw = await switchSolvePresetEx(ctx, agent, PRESETS_BY_MODE[mode])
+    if (!sw.ok) return { ok: false, text: presetSwitchError(mode, verb, { reason: sw.reason, detail: sw.detail }) }
+    const injected = injectAgentMessage(agent, text)
+    if (signal && signal.aborted) return { ok: false, text: '命令已取消（协议可能仍在收件箱）。' }
+    if (!injected.injected) return { ok: false, text: `注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${text}` }
+    return { ok: true, text: '' }
+  }
+
+  const ABL_ENGINE_CMD = 'ctfpilot.py'
+
+  // —— refine 协议文本：gen（知识工程师）/ ablate（ctf-quick 消融）/ eval（评价官）——
+  function buildRefineGenText(eb, trial, writeupRel) {
+    const lines = []
+    lines.push('【题库精炼 · 知识描述生成 · trial ' + trial.trial + '】')
+    lines.push('')
+    lines.push(`目标题：${trial.target}（分类 ${trial.category || 'misc'}，已解出）。`)
+    lines.push('材料（先读再写，禁止编造来源里没有的技术事实）：')
+    lines.push(`- 题目详情：跑 \`${eb} challenge-detail --name "${trial.target}"\` 可看历史轨迹与 writeup 路径`)
+    if (writeupRel) lines.push(`- writeup 原文（只读）：writeups/${writeupRel}`)
+    lines.push('')
+    lines.push('任务：产出 2~4 个候选知识描述（case 卡），供消融测试选出最优者进生产知识库。')
+    lines.push('每个候选的字段：signals / chain / pitfalls / transferable / variants / failure / gain / limits / carrier / attempts（全部非空、短而准——检索窗口有限，长描述会被截断）。')
+    lines.push('候选间必须有真实差异：direction 是思路方向标签（如「编码链指纹速攻」vs「密文统计侧写」），不同 direction 才有备选价值；同方向不同表达也算一个候选，但 direction 填同一个词。')
+    if (trial.user_prompt) {
+      lines.push('')
+      lines.push(`用户额外指示（优先级高于以上默认取向）：${trial.user_prompt}`)
+    }
+    lines.push('')
+    lines.push('完成后调用 ablation 工具一次性提交：')
+    lines.push(`  ablation { action: "submit-candidates", trial: "${trial.trial}", json: "<候选JSON数组字符串>" }`)
+    lines.push('json 形如：[{"direction":"…","name":"…","payload":{"signals":"…","chain":"…",…}}]，全部 10 个字段齐。')
+    lines.push('引擎会 schema 校验：空字段或缺 direction 会被拒——拒绝后修正重交，不要转发错误。')
+    lines.push('纪律：不修改任何生产文件；不运行解题；只在本 staging 语境工作。提交完成即收工。')
+    return lines.join('\n')
+  }
+
+  function buildRefineAblateText(eb, job, trial, cat, dirPath, round, rounds) {
+    const lines = []
+    lines.push(`【题库精炼 · 消融测试 · trial ${trial} · 变体 ${job.vid}（${job.role === 'incumbent' ? '现役基准' : job.name}）· 第 ${round}/${rounds} 轮】`)
+    lines.push('')
+    lines.push('你运行在标准测试环境（ctf-quick 竞赛节奏）。本会话只做一件事：测量一个知识描述变体对解题的增益。')
+    lines.push('')
+    lines.push('步骤：')
+    lines.push('1. 变体检索面（专用影子库，不是生产库——本变体的知识只有它）：')
+    lines.push(`   \`${eb} recall --category ${cat} --query <从题面提取的信号词> --db "${job.kb}"\``)
+    lines.push('2. 解目标题（解题前设标记，否则成绩作废）：')
+    lines.push(`   PowerShell 里：$env:CTFPILOT_TRIAL_TAG = "${job.tag}"; 然后跑 \`${eb} solve "${dirPath}" --mode auto\``)
+    lines.push('3. 上报（解没解出都要报）：')
+    lines.push(`   ablation { action: "report", trial: "${trial}", variant: "${job.vid}", round: ${round}, item: "${job.item}", correct: <0|1> }`)
+    lines.push('')
+    lines.push('规则：')
+    lines.push('- correct 只报你的自判；引擎会按台账正解物理复核 flag 并覆盖（虚报直接判 0）。')
+    lines.push('- 不读 writeup、不搜题解文本；recall 用变体库，不碰生产库。')
+    lines.push('- 预算 8 次工具调用；超预算如实 correct=0 上报。')
+    lines.push('- 上报完成即收工，不做其他事。')
+    return lines.join('\n')
+  }
+
+  function buildRefineEvalText(brief) {
+    const lines = []
+    lines.push(`【题库精炼 · 评价 · trial ${brief.trial}】`)
+    lines.push('')
+    lines.push('下面是同一道已解题的知识描述变体（含现役基准 v0）。逐个评价并各自提交，每个变体一次调用：')
+    lines.push(`  ablation { action: "eval-submit", trial: "${brief.trial}", variant: "<vid>", json: "{...}" }`)
+    lines.push('json 形如：{"verdict":"pass|concern|fail","score":0.0~1.0,"defects":["定位+理由",…],"complexity_note":"O(…)","note":"…"}')
+    lines.push('维度：① 正确性风险——会不会把快解 agent 带向错误答案；② 达标性——信号是否真比现役敏锐、链路是否更短；③ 复杂度——主操作（检索/判定）标 O(…)；④ 表达质量——抗截断、判断条件无歧义。')
+    lines.push('verdict=fail 是一票否决，只用于真正确性风险；风格不满用 concern。')
+    if (brief.user_prompt) lines.push(`用户对本轮精炼的原始指示（背景）：${brief.user_prompt}`)
+    lines.push('')
+    for (const v of brief.variants || []) {
+      lines.push(`=== ${v.vid}（${v.role === 'incumbent' ? '现役基准' : (v.direction || '候选')} / ${v.name}）===`)
+      lines.push(JSON.stringify(v.payload, null, 1))
+      lines.push('')
+    }
+    lines.push('全部变体各提交一次后收工。')
+    return lines.join('\n')
+  }
+
+  // —— evolve 协议文本：gen（创造模式）/ eval（评价官）——
+  function buildEvolveGenText(eb, brief, stagingDir) {
+    const t = brief
+    const lines = []
+    lines.push(`【系统演进 · CTF创造模式 · trial ${t.trial} · 目标：${t.target}】`)
+    lines.push('')
+    lines.push(`演进对象：${t.target}。本插件万物皆可演进——你只改这一个目标，本轮产出 1 个候选变体。`)
+    lines.push('生产面（只读!）：')
+    for (const f of t.target_files || []) lines.push(`  - ${f}`)
+    lines.push(`staging 区（候选写这里，Host 已建好）：${stagingDir}`)
+    lines.push('')
+    lines.push('步骤：')
+    lines.push('1. 读上述生产文件现状（相对插件根 ' + t.plugins_root + ' 解析绝对路径）。')
+    lines.push('2. 理解目标与任务意图，产出 1 个候选变体：把改后的**完整文件**写进 staging 区（文件名与生产文件同名）。')
+    lines.push('3. 自检可运行：python 文件过 python -m py_compile；js 文件过 node --check；yml 确认真加载结构。')
+    lines.push('4. 登记：')
+    lines.push(`  ablation { action: "submit", trial: "${t.trial}", json: "{"intent":"…","expected_gain":"…","complexity_note":"O(…)","files":[{"rel":"<白名单相对路径>","staging":"<staging绝对路径>","summary":"一句话变更"}]}" }`)
+    if (t.user_prompt) {
+      lines.push('')
+      lines.push(`用户演进指令（本轮的唯一需求来源）：${t.user_prompt}`)
+    }
+    lines.push('')
+    lines.push('纪律：')
+    lines.push('- 只写 staging 区；生产位严禁写入——引擎负责 apply→评测→rollback，中途改生产等于破坏测量。')
+    lines.push('- rel 必须逐字命中上面的文件清单（白名单），其他路径一律被拒。')
+    lines.push('- 变更最小、聚焦机制级增益（更少步数/更少 token/更低复杂度/更快路径），拒绝cosmetic重写。')
+    lines.push('- 提交完成即收工；判优属于评价官，测速属于消融台。')
+    return lines.join('\n')
+  }
+
+  /** evolve 会话口径复测协议：变体已 apply 保持中（生产位临时=候选），
+   * 在冻结题集（台账已解题，有正解可复核）上以 ctf-quick 节奏逐题测。 */
+  function buildEvolveBenchText(eb, trial, vid, round, tag, freeze) {
+    const lines = []
+    lines.push(`【系统演进 · 会话口径消融 · trial ${trial} · 变体 ${vid} · 第 ${round} 轮】`)
+    lines.push('')
+    lines.push('候选 harness 变更当前已临时应用到生产位（测完引擎自动还原）。你运行在标准测试环境（ctf-quick），逐一测冻结题集：')
+    for (const it of freeze || []) {
+      lines.push(`【题 ${it.name}（${it.category}）】`)
+      lines.push(`  1. 解题前设标记（不设则成绩作废）：$env:CTFPILOT_TRIAL_TAG = "${tag}"`)
+      lines.push(`  2. 检索（生产库，本轮测的是 harness 变更，知识面不变）：\`${eb} recall --category ${it.category} --query <题面信号词>\``)
+      lines.push(`  3. 解题：\`${eb} solve "${it.dir_path}" --mode auto\``)
+      lines.push(`  4. 上报：ablation { action: "report", trial: "${trial}", variant: "${vid}", round: ${round}, item: "${it.name}", correct: <0|1> }`)
+    }
+    if (!(freeze || []).length) {
+      lines.push('（本 trial 未设冻结题集——无需会话复测，直接收工，面板点「结束复测并还原」。）')
+    }
+    lines.push('')
+    lines.push('规则：不读 writeup/不搜题解；每题预算 8 次工具调用；全部上报后收工（release 由面板执行）。')
+    lines.push('引擎物理复核 flag 并聚合 tokens/steps；自报 correct 只作参考。')
+    return lines.join('\n')
+  }
+
+  function buildEvolveEvalText(brief) {    const lines = []
+    lines.push(`【系统演进 · 评价 · trial ${brief.trial} · 目标 ${brief.target}】`)
+    lines.push('')
+    lines.push('评价对象是 harness/预设/插件自身的候选变更（diff 形态）。每个候选变体单独评价一次：')
+    lines.push(`  ablation { action: "eval-submit", trial: "${brief.trial}", variant: "<vid>", json: "{...}" }`)
+    lines.push('json 形如：{"verdict":"pass|concern|fail","score":0.0~1.0,"defects":["文件+定位+理由",…],"complexity_note":"O(…)","note":"…"}')
+    lines.push('对于每个候选：读它的 staging 文件（payload.files[].staging）并与生产同名文件（payload.files[].rel 相对插件根 ' + brief.plugins_root + '）对比。')
+    lines.push('维度：① 正确性风险——会不会引入 bug 功能/破坏既有能力（对照 incumbent）；② 达标性——是否真达成 intent 声称的改进；③ 复杂度——变更后的主导操作标 O(…)（用 complexity_note）；④ 可回滚性与变更卫生。')
+    lines.push('verdict=fail 是一票否决：仅当候选会导致错误行为/坏功能时使用。')
+    if (brief.user_prompt) lines.push(`用户演进指令（背景）：${brief.user_prompt}`)
+    lines.push('')
+    for (const v of brief.variants || []) {
+      if (v.role === 'incumbent') continue
+      lines.push(`=== 候选 ${v.vid}（${v.direction || v.name}）===`)
+      lines.push(JSON.stringify(v.payload, null, 1))
+      lines.push('')
+    }
+    lines.push('每个候选各提交一次后收工。')
+    return lines.join('\n')
+  }
+
+  async function refineRunSub(line) {
+    return ['plan', 'gen', 'ablate', 'eval', 'verdict', 'finalize', 'status', 'abort'].find((a) => line === a || new RegExp(`(^|\\s)${a}(\\s|$)`).test(line)) || ''
+  }
+
+  registerCommand({
+    name: 'ctf-refine',
+    description: 'Ablation-driven knowledge refinery: plan a trial on a solved challenge, dispatch the knowledge-engineer preset to draft candidate descriptions, run ctf-quick ablation rounds on shadow-KB retrieval, dispatch the evaluation officer, then finalize (champion -> production KB, alternate -> library, same-direction expression dupes dropped).',
+    input: { hint: 'plan --name N [--rounds 2] [--prompt P] | gen --trial T | ablate --trial T --variant V [--round R] | eval --trial T | verdict --trial T | finalize --trial T [--confirm] | status [--trial T] | abort --trial T' },
+    handler: async ({ agent, rawInput, signal }) => {
+      const line = String(rawInput || '').trim()
+      const sub = await refineRunSub(line)
+      if (!sub) return { kind: 'error', text: 'ctf-refine 需要子动作 plan|gen|ablate|eval|verdict|finalize|status|abort。' }
+      const engineDir = engineRoot()
+      const python = cfg.python || resolvePython(engineDir)
+      const trialId = flagArg(line, '--trial') || ''
+      try {
+        if (sub === 'status') {
+          const argv = ['refine', 'status', '--as-json']
+          if (trialId) argv.push('--trial', trialId)
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `refine status 失败：${r.text}` }
+          return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+        }
+        if (sub === 'plan') {
+          const name = flagArg(line, '--name')
+          if (!name) return { kind: 'error', text: 'refine plan 需要 --name <台账里已解出且有 flag 的题名>。' }
+          let rounds = 2
+          const rm = /(?:^|\s)--rounds\s+(\d+)/.exec(line)
+          if (rm) rounds = Math.max(1, Math.min(Number(rm[1]), 9))
+          const prompt = flagArg(line, '--prompt') || ''
+          const argv = ['refine', 'plan', '--name', name, '--rounds', String(rounds)]
+          if (prompt) argv.push('--prompt', prompt)
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `建档失败：${r.text}` }
+          cacheDel('refine-status')
+          return { kind: 'success', text: `✓ 精炼 trial ${r.blob.trial} 建档：题「${name}」，${rounds} 轮消融。\n下一步：面板点「生成候选描述」（ctf-gen 预设），或 /ctf-refine gen --trial ${r.blob.trial}。` }
+        }
+        if (sub === 'gen') {
+          if (!trialId) return { kind: 'error', text: 'refine gen 需要 --trial（先 plan 建档）。' }
+          const r = await ablationJson(['refine', 'status', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `读 trial 失败：${r.text}` }
+          const tr = r.blob
+          if (!tr || !tr.trial) return { kind: 'error', text: `trial ${trialId} 不存在。` }
+          const scope = tr.scope || {}
+          const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
+          const text = buildRefineGenText(eb, { trial: trialId, target: tr.target, category: scope.category, user_prompt: scope.user_prompt || tr.user_prompt || '' }, scope.writeup || '')
+          const dp = await dispatchPresetProtocol(agent, 'gen', '生成候选', text, signal)
+          if (!dp.ok) return { kind: 'error', text: dp.text }
+          redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'gen', trial: trialId })
+          return { kind: 'success', text: `✓ 已给「知识生成」预设会话注入 trial ${trialId} 的生成协议（目标题「${tr.target}」）。\n候选产出/提交后回到面板发起消融（每变体一个新会话）。注：候选提交由 agent 调 ablation 工具完成。` }
+        }
+        if (sub === 'ablate') {
+          if (!trialId) return { kind: 'error', text: 'refine ablate 需要 --trial。' }
+          const vid = flagArg(line, '--variant')
+          let round = 1
+          const rm = /(?:^|\s)--round\s+(\d+)/.exec(line)
+          if (rm) round = Math.max(1, Number(rm[1]))
+          const r = await ablationJson(['refine', 'status', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `读 trial 失败：${r.text}` }
+          const tr = r.blob
+          if (tr.rounds && tr.round_done >= tr.rounds && tr.status === 'done') return { kind: 'error', text: `trial ${trialId} 已结算。` }
+          const rr = await ablationJson(['refine', 'ablate-begin', '--trial', trialId, '--round', String(round), '--as-json'], engineDir, python, signal)
+          if (!rr.ok) return { kind: 'error', text: `消融轮准备失败：${rr.text}` }
+          const jobs = rr.blob.jobs || []
+          const job = vid ? jobs.find((j) => j.vid === vid) : jobs.find((j) => j.role !== 'incumbent')
+          if (!job) return { kind: 'error', text: `trial ${trialId} 没有${vid ? `变体 ${vid}` : '候选变体'}（先 gen 产候选）。` }
+          const scope = tr.scope || {}
+          if (!scope.dir_path) return { kind: 'error', text: `trial 缺 dir_path（plan 时台账无目录）——该题无法跑 solve 消融。` }
+          const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
+          const text = buildRefineAblateText(eb, job, trialId, job.category || scope.category || 'misc', scope.dir_path, round, rr.blob.rounds || tr.rounds || 1)
+          const dp = await dispatchPresetProtocol(agent, 'quick', '消融派发', text, signal)
+          if (!dp.ok) return { kind: 'error', text: dp.text }
+          redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'ablate', trial: trialId, vid: job.vid, round })
+          return { kind: 'success', text: `✓ 消融协议已注入（ctf-quick 会话）：变体 ${job.vid} 第 ${round} 轮，影子检索库就位（生产零污染）。\nagent 会 recall(影子库)→solve(带 trial 标记)→report；引擎物理计时+复核 flag。\n会话工作收尾后回面板看进度（下一个变体再派发）。` }
+        }
+        if (sub === 'eval') {
+          if (!trialId) return { kind: 'error', text: 'refine eval 需要 --trial。' }
+          const rr = await ablationJson(['refine', 'eval-brief', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!rr.ok) return { kind: 'error', text: `取评价原料失败：${rr.text}` }
+          const text = buildRefineEvalText(rr.blob)
+          const dp = await dispatchPresetProtocol(agent, 'evaluate', '评价派发', text, signal)
+          if (!dp.ok) return { kind: 'error', text: dp.text }
+          redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'eval', trial: trialId })
+          return { kind: 'success', text: `✓ 评价协议已注入（ctf-evaluate 预设）：trial ${trialId} 共 ${rr.blob.variants.length} 个变体待评。\n评价官逐变体提交 verdict；全部评完后回面板跑判优。` }
+        }
+        if (sub === 'verdict') {
+          if (!trialId) return { kind: 'error', text: 'refine verdict 需要 --trial。' }
+          const r = await ablationJson(['refine', 'verdict', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `判优失败：${r.text}` }
+          cacheDel('refine-status')
+          return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+        }
+        if (sub === 'finalize') {
+          if (!trialId) return { kind: 'error', text: 'refine finalize 需要 --trial。' }
+          const confirm = /(?:^|\s)--confirm(?:\s|$)/.test(line)
+          const argv = ['refine', 'finalize', '--trial', trialId]
+          if (confirm) argv.push('--confirm', '--as-json')
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `结算失败：${r.text}` }
+          cacheDel('refine-status')
+          if (r.blob.confirm_required) {
+            return { kind: 'success', text: `champion 预览（未写入，加 --confirm 落地）：\n${(r.blob.preview || []).join('\n')}` }
+          }
+          return { kind: 'success', text: `✓ ${r.blob.applied ? 'champion 已写入生产知识库' : '未应用'}：${(r.blob.lines || [r.blob.reason]).join('；')}` }
+        }
+        if (sub === 'abort') {
+          if (!trialId) return { kind: 'error', text: 'refine abort 需要 --trial。' }
+          const r = await ablationJson(['refine', 'abort', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `abort 失败：${r.text}` }
+          cacheDel('refine-status')
+          return { kind: 'success', text: `✓ trial ${trialId} 已中止。` }
+        }
+        return { kind: 'error', text: `未知子动作 ${sub}` }
+      } catch (err) {
+        return { kind: 'error', text: `refine ${sub} 失败：${err.message || err}` }
+      }
+    },
+  })
+
+  registerCommand({
+    name: 'ctf-evolve',
+    description: 'RSI evolution bench (create-mode preset): plan a trial against any whitelisted target (solve harness / session presets / refinery harness / the plugin UI-UX and host bridge itself), dispatch ctf-create to author candidate changes in staging, run engine auto-ablation (eval-suite) plus optional ctf-quick session re-test via apply/release anchors, evaluate, then adopt winners through the RSI version-chain.',
+    input: { hint: 'targets | plan --target K [--prompt P] | gen --trial T | ablate --trial T | apply --trial T --variant V | release --trial T | eval --trial T | verdict --trial T | adopt --trial T [--confirm] | revert --trial T | status [--trial T] | abort --trial T' },
+    handler: async ({ agent, rawInput, signal }) => {
+      const line = String(rawInput || '').trim()
+      const verbs = ['targets', 'plan', 'gen', 'ablate', 'apply', 'release', 'bench', 'eval', 'verdict', 'adopt', 'revert', 'status', 'abort']
+      const sub = verbs.find((a) => line === a || new RegExp(`(^|\\s)${a}(\\s|$)`).test(line)) || ''
+      if (!sub) return { kind: 'error', text: `ctf-evolve 需要子动作 ${verbs.join('|')}。` }
+      const engineDir = engineRoot()
+      const python = cfg.python || resolvePython(engineDir)
+      const trialId = flagArg(line, '--trial') || ''
+      try {
+        if (sub === 'targets') {
+          const r = await ablationJson(['evolve', 'targets', '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `targets 失败：${r.text}` }
+          return { kind: 'success', text: r.blob.targets.map((t) => `- ${t.key}：${t.label} — ${t.desc}（${t.files.length} 文件，${t.warm ? '需重启 DSH 生效' : '热生效'}，bench=${t.bench}）`).join('\n') }
+        }
+        if (sub === 'status') {
+          const argv = ['evolve', 'status', '--as-json']
+          if (trialId) argv.push('--trial', trialId)
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `evolve status 失败：${r.text}` }
+          return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+        }
+        if (sub === 'plan') {
+          const target = flagArg(line, '--target')
+          if (!target) return { kind: 'error', text: 'evolve plan 需要 --target（/ctf-evolve targets 看注册表）。' }
+          const prompt = flagArg(line, '--prompt') || ''
+          const argv = ['evolve', 'plan', '--target', target]
+          if (prompt) argv.push('--prompt', prompt)
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `建档失败：${r.text}` }
+          cacheDel('evolve-status')
+          return { kind: 'success', text: `✓ 演进 trial ${r.blob.trial} 建档：目标 ${target}（${r.blob.label}），incumbent 已快照。\n下一步：面板点「派发创造模式」或 /ctf-evolve gen --trial ${r.blob.trial}。` }
+        }
+        if (sub === 'gen') {
+          if (!trialId) return { kind: 'error', text: 'evolve gen 需要 --trial。' }
+          const r = await ablationJson(['evolve', 'status', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `读 trial 失败：${r.text}` }
+          // staging 区 Host 建好（协议要求 agent 只在那里写）
+          const stageDir = path.join(engineDir, 'memory', 'ablation', trialId, 'cand')
+          mkdirSync(stageDir, { recursive: true })
+          const rr = r.blob
+          const text = buildEvolveGenText(`& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`, {
+            trial: trialId, target: rr.target, plugins_root: path.dirname(engineDir),
+            target_files: (rr.scope && rr.scope.files) || [], user_prompt: rr.user_prompt || '',
+          }, stageDir)
+          const dp = await dispatchPresetProtocol(agent, 'create', '演进创造', text, signal)
+          if (!dp.ok) return { kind: 'error', text: dp.text }
+          redrillHostLog(engineDir, 'ctf-evolve', 'ok', { sub: 'gen', trial: trialId })
+          return { kind: 'success', text: `✓ 创造模式协议已注入（ctf-create 预设）：目标 ${rr.target}，staging=${stageDir}。\nagent 读生产现状→staging 写候选→自检→ablation submit 登记；引擎负责生产交换与回滚。` }
+        }
+        if (sub === 'ablate') {
+          if (!trialId) return { kind: 'error', text: 'evolve ablate 需要 --trial。' }
+          const { code, stdout, stderr } = await runEngine(['evolve', 'ablate', '--trial', trialId, '--as-json'], { python, engineDir, timeoutMs: 1500000, maxOutputChars: 40000, signal })
+          if (code !== 0) return { kind: 'error', text: `机器口径消融失败：${String(stderr || stdout).slice(0, 500)}` }
+          cacheDel('evolve-status')
+          const first = String(stdout).split('\n').find((x) => x.trim().startsWith('{'))
+          const blob = first ? JSON.parse(first) : null
+          const rows = blob && blob.machine ? blob.machine.map((m) => `${m.vid}:${m.item}=${m.correct ? 'PASS' : 'FAIL'} (${m.duration_ms}ms)`).join(' · ') : '(无输出)'
+          return { kind: 'success', text: `✓ 机器口径消融完成（apply→eval-suite/smoke→rollback 全自动）：${rows}\n会话口径（可选）：/ctf-evolve apply --trial ${trialId} --variant V 后派发 ctf-quick 会话复测，完毕 release。之后派发评价。` }
+        }
+        if (sub === 'bench') {
+          if (!trialId) return { kind: 'error', text: 'evolve bench 需要 --trial。' }
+          const vid = flagArg(line, '--variant')
+          let round = 1
+          const rm = /(?:^|\s)--round\s+(\d+)/.exec(line)
+          if (rm) round = Math.max(1, Number(rm[1]))
+          // 先 apply（保持），拿冻结题细节，再注入会话复测协议
+          const ap = await ablationJson(['evolve', 'apply', '--trial', trialId, '--variant', vid || 'v1', '--round', String(round), '--as-json'], engineDir, python, signal)
+          if (!ap.ok) return { kind: 'error', text: `apply 失败：${ap.text}` }
+          const blob = ap.blob
+          const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
+          const text = buildEvolveBenchText(eb, trialId, blob.vid, blob.round, blob.tag, blob.freeze)
+          const dp = await dispatchPresetProtocol(agent, 'quick', '会话复测派发', text, signal)
+          if (!dp.ok) {
+            // 派发失败必须立刻回滚（不留 hold 态污染生产）
+            try { await runEngine(['evolve', 'release', '--trial', trialId], { python, engineDir, timeoutMs: 60000, maxOutputChars: 4000 }) } catch (_e) { /* release 失败时下一条命令兜底 */ }
+            return { kind: 'error', text: `${dp.text}\n（apply 已自动回滚——重试即可）` }
+          }
+          redrillHostLog(engineDir, 'ctf-evolve', 'ok', { sub: 'bench', trial: trialId, vid: blob.vid, freeze: (blob.freeze || []).length })
+          return { kind: 'success', text: `✓ 会话口径复测已派发（ctf-quick）：变体 ${blob.vid} 已临时应用，冻结题 ${(blob.freeze || []).length} 道逐题测（带 trial 标记）。\nagent 完成后回面板点「结束复测并还原」release。` }
+        }
+        if (sub === 'apply' || sub === 'release') {
+          if (!trialId) return { kind: 'error', text: `evolve ${sub} 需要 --trial。` }
+          const argv = sub === 'apply' ? ['evolve', 'apply', '--trial', trialId] : ['evolve', 'release', '--trial', trialId]
+          const vid = flagArg(line, '--variant')
+          if (sub === 'apply') {
+            if (!vid) return { kind: 'error', text: 'evolve apply 需要 --variant。' }
+            argv.push('--variant', vid)
+          }
+          const r = await ablationJson([...argv, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `evolve ${sub} 失败：${r.text}` }
+          return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+        }
+        if (sub === 'eval') {
+          if (!trialId) return { kind: 'error', text: 'evolve eval 需要 --trial。' }
+          const rr = await ablationJson(['evolve', 'eval-brief', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!rr.ok) return { kind: 'error', text: `取评价原料失败：${rr.text}` }
+          const text = buildEvolveEvalText(rr.blob)
+          const dp = await dispatchPresetProtocol(agent, 'evaluate', '演进评价', text, signal)
+          if (!dp.ok) return { kind: 'error', text: dp.text }
+          redrillHostLog(engineDir, 'ctf-evolve', 'ok', { sub: 'eval', trial: trialId })
+          return { kind: 'success', text: `✓ 评价协议已注入（ctf-evaluate 预设）：trial ${trialId} 候选变更待评（对照生产文件读 diff）。` }
+        }
+        if (sub === 'verdict') {
+          if (!trialId) return { kind: 'error', text: 'evolve verdict 需要 --trial。' }
+          const r = await ablationJson(['evolve', 'verdict', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `判优失败：${r.text}` }
+          cacheDel('evolve-status')
+          return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+        }
+        if (sub === 'adopt') {
+          if (!trialId) return { kind: 'error', text: 'evolve adopt 需要 --trial。' }
+          const confirm = /(?:^|\s)--confirm(?:\s|$)/.test(line)
+          const argv = ['evolve', 'adopt', '--trial', trialId, '--as-json']
+          if (confirm) argv.push('--confirm')
+          const r = await ablationJson(argv, engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `adopt 失败：${r.text}` }
+          cacheDel('evolve-status')
+          if (r.blob.confirm_required) {
+            return { kind: 'success', text: `champion：${r.blob.champion}（${r.blob.intent}）\n涉及文件：${(r.blob.files || []).join('、')}）\n生效：${r.blob.warm_note}。加 --confirm 正式采纳（走 RSI version-chain，可回滚）。` }
+          }
+          if (!r.blob.adopted) return { kind: 'success', text: `未采纳：${r.blob.reason}` }
+          return { kind: 'success', text: `✓ champion ${r.blob.champion} 已采纳（RSI ${r.blob.pid}，chain_entry ${r.blob.chain_entry}）；${r.blob.warm_note}。\n采纳后立即跑 /ctf-eval-suite 复核是强制纪律。` }
+        }
+        if (sub === 'revert') {
+          if (!trialId) return { kind: 'error', text: 'evolve revert 需要 --trial。' }
+          const r = await ablationJson(['evolve', 'revert', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `revert 失败：${r.text}` }
+          return { kind: 'success', text: `✓ 生产面已还原（${r.blob.reverted} 个文件回 incumbent）。` }
+        }
+        if (sub === 'abort') {
+          if (!trialId) return { kind: 'error', text: 'evolve abort 需要 --trial。' }
+          const r = await ablationJson(['evolve', 'abort', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `abort 失败：${r.text}` }
+          cacheDel('evolve-status')
+          return { kind: 'success', text: `✓ trial ${trialId} 已中止（生产面已还原）。` }
+        }
+        return { kind: 'error', text: `未知子动作 ${sub}` }
+      } catch (err) {
+        return { kind: 'error', text: `evolve ${sub} 失败：${err.message || err}` }
       }
     },
   })

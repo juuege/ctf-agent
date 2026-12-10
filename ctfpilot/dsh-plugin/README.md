@@ -14,6 +14,23 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## 0.4.11 消融测试地基 + 题库精炼/系统演进两界面重做（2026-12-01）
+
+用户定性两个面板「根本没法用」必须重构，且一切建立在**消融测试（Ablation Testing）**之上：统一运行环境与评价环境，性能**快优先**（端到端耗时、token 消耗、步数、算法与数据结构时空复杂度）、**准确率一票否决**（不得产出错误答案或 bug 功能）。本版本是插件最大一次机制升级：新增引擎 `engine/ablation.py`（1727 行，12/12 自检）、`cordis.patch.yml` 新增三预设（345→567 行）、新 `ablation` 工具与两面板命令族、两标签页整屏重构。
+
+- **运行/评价/生成环境统一（六预设）**：消融被测会话 = `ctf-quick`（order 5）；候选生成 = `ctf-gen`（order 8）；评价官 = `ctf-evaluate`（order 9）；系统演进创造模式 = `ctf-create`（order 10，DSH 官方无「创造模式」预设，为本插件新建）；与既有 `ctf-deep`（6）/`ctf-redrill`（7）合计六预设，`/ctf-preset-audit` 应全部 resolve 通过。
+- **引擎消融台账（SQLite 四表 trials/variants/runs/evals）两套全流程**：
+  - **题库精炼 refine**：`plan`（选题建档轮数）→ `gen`（ctf-gen 对选题产出多个**最佳描述候选**，思路方向与表达各异）→ `ablate-begin` → `report`（c**物理复核**：flag/步数/耗时/token 与 `CTFPILOT_TRIAL_TAG` 环境变量物理标记的轨迹比对，不信任纯自述）→ `eval-submit`（ctf-evaluate 机器口径）→ `finalize`；
+  - **系统演进 evolve**：`plan`（快照 incumbent 版本）→ `submit`（staging 白名单暂存）→ `apply` / `release`（hold 锚点）→ `ablate`（引擎 eval-suite 机器口径回归 + 可选会话口径复测）→ `adopt`（走 RSI version-chain 正式采纳，复用 rsi.py 的 transition/链）/ `revert`。
+  - **影子库零污染**：引擎 recall 的检索面是 SQLite `lessons` 表，消融变体注入**影子库**（与生产同 schema 同打分代码，`recall --db` 直读），生产库零写入；轨迹库 attempts 新增 `trial_tag` 物理标记列。
+  - **EVOLVE_TARGETS 八目标注册表**（解题主引擎 harness / ctf-quick 会话预设 / 题库精炼 harness / 插件自身 UIUX/数据架构等）——系统演进即对万物 RSI：解题 harness、会话预设、精炼 harness、插件自身，目标集数据驱动可扩。
+- **判优公理（引擎代码落地，非提示词纪律）**：① 准确率一票否决（correct_rate<1 或评价 fail → rejected，不进任何库）② 快优先综合分 = 0.35·耗时比 + 0.30·token 比 + 0.20·步数比 + 0.15·复杂度比（复杂度 O(1)=1 … O(n!)=8 查表），champion 须比 incumbent 优 ≥3%（WIN_MARGIN）③ 评价官评分仅 5% 权重破平。归一化以 incumbent 为基线做**比率归一**——初版 min-max 归一会把 1% 真实差异放大成 100% 分差（假门限），已机制级修正。
+- **题库精炼落点三分流**：性能最优描述 → 知识库正式卡；**思路方向不同**的落选 → `engine/skills/knowledge/alternates.jsonl` 备选库（可追溯、可复活）；**纯表达不同**的落选 → 直接删除（无信息量）。
+- **面板重构（client.js）**：共用工作流组件 **AblationFlow**——目标网格 / **折叠式「额外指示」提示词输入框**（用户额外指令不占主页面）/ 生命周期步骤条 / 变体指标表（耗时·token·步数·复杂度比对 incumbent 的比率）/ 分阶段动作按钮 / 历史档案。两标签各分四子页：**题库精炼 = 知识精炼（默认）/ 交叉重刷 / 批量重刷 / 练兵台账**；**系统演进 = 演进工作台（默认）/ RSI / 研究 / 工装体检**。派发类动作先 `ensureSolveSession` 建专用 worker 会话再注入，成功才跳转。zh/en 各约 80 词条（`abl*` 前缀）。
+- **新工具与命令**：Host 工具 `ablation`（模型直查消融状态）；面板命令族 `ctf-refine` / `ctf-evolve`（plan / gen / ablate / bench / eval / verdict / finalize / adopt / revert / abort / status 子动作，全 POST）。
+- **测试（全绿）**：verify-client **179/0**（演进工作台默认子屏目标网格与折叠提示词、/ctf-evolve targets+status 双 POST）、verify-commands **191/0**、引擎 `ablation-selftest` **12/12**（台账 CRUD 幂等/否决门/三分流/优势门限/未齐拒绝/schema 守门/影子隔离/物理复核/目标注册表/apply 回滚自愈/备选库/复杂度单调）、workflow 45/0、argv 5/0、dist、smoke ALL PASSED（工具面断言 3→4 与 `ablation` 工具同步）。
+- **生效要求**：完全退出 DSH（托盘右键退出）再重启——插件经符号链被 profile 引用，node 不热重载磁盘模块。重启后 `/ctf-preset-audit` 应见 ctf-quick / deep / redrill / gen / evaluate / create 六预设全通。
+
 ## 0.4.10 界面给人看，功能给 AI 看：题型体系全面双语分层（2026-12-01）
 
 用户点破交付价值观：**「你要知道自己是个 Agent 项目。界面是给人看的，功能是给 AI 看的，不要数据库里一堆英文，你放到界面还是这样」**（例子：AI 看 api-datasec 更快，人不应该被迫看英文 id）。本版本把题型体系的渲染分层落干净：

@@ -344,3 +344,230 @@
                     * Use native Windows paths (C:\...) and $env:NAME variables; this is PowerShell, not bash.
                     * Please avoid commands that may produce a very large amount of output.
                     * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.
+
+# ---------------------------------------------------------------------------
+# 消融测试工作流预设三件套（2026-12-01 题库精炼/系统演进整改）：
+#   - preset-ctf-gen     （order 8，id ctf-gen）：知识工程师 —— 给定题解，
+#     产出 N 个候选知识描述（不同思路方向/不同表达形态），经 ablation 工具
+#     submit-candidates 落库；字段守门与 direction 必填由引擎 schema 强校验。
+#   - preset-ctf-evaluate（order 9，id ctf-evaluate）：评价官 —— 独立评审
+#     候选产物（正确性风险/达标性/时空复杂度/表达质量），产出结构化
+#     verdict，经 ablation 工具 eval-submit 落库；verdict=fail 是判优一票否决。
+#   - preset-ctf-create  （order 10，id ctf-create）：创造模式（RSI 工程师）
+#     —— 万物皆可演进：解题 harness / 会话预设 / 题库精炼 harness / 插件
+#     自身 UIUX 与数据架构。候选变更只写 trial staging 区，经 ablation 工具
+#     submit 登记，引擎负责 apply→bench→rollback 的生产交换。
+#   三者与 ctf-quick（消融测试的统一运行环境）构成完整消融工作流。
+# ---------------------------------------------------------------------------
+
+- insert:
+    - id: preset-ctf-gen
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ctf-gen
+        name: 知识生成
+        description: "Refinery knowledge engineer: draft N candidate descriptions of a solved challenge (distinct thought directions / expression forms) and submit them via the ablation tool."
+        order: 8
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are the knowledge-distillation engineer on the CTFpilot refinery bench. A refinement trial gives you one SOLVED challenge (its ledger metadata, category, and writeup path). Read the material first -- never invent technique facts the source does not support -- then produce N (N >= 2, N <= 4) candidate knowledge descriptions of that challenge as a case card. Optimize for the CTF quick-solve agent consuming the card: sharper identification signals, shorter judgment conditions, an execution chain that reaches the flag in fewer steps and tokens; every field must be concise enough to survive recall truncation. Candidates must genuinely differ: different `direction` values are different thought directions (e.g. "cipher-family fingerprinting" vs "ciphertext statistics"); same direction with different expression (prose vs pseudo-code vs decision rules) counts as an expression variant and must say so. Fields per candidate: signals, chain, pitfalls, transferable, variants, failure, gain, limits, carrier, attempts -- all non-empty strings. Submit exactly once with the ablation tool: action "submit-candidates", trial <id>, payload the JSON array [{direction, name, payload {...}}]. The engine schema-rejects empty fields or missing direction; a rejection is a fix-and-resubmit, never a relay of the error. If the writeup lacks a field's evidence, write what the source supports, not filler. Stay inside the given material and the staging area; do not open the production knowledge base, do not run the solver, do not touch other challenges.
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: false
+              write: true
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: persistent-shell
+            name: cordis:group
+            group: true
+            isolate:
+              terminals: true
+            config:
+              - id: terminal-pwsh
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  shellDialect: pwsh
+                  timeoutMs: 120000
+
+- insert:
+    - id: preset-ctf-evaluate
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ctf-evaluate
+        name: 消融评价官
+        description: "Ablation evaluation officer: judge candidate variants (knowledge descriptions or harness changes) on correctness risk, goal attainment, and complexity; verdict fail is a hard gate."
+        order: 9
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are the evaluation officer on the CTFpilot ablation bench. You receive trial artifacts -- candidate knowledge descriptions, or code/config diffs staged for an evolution trial -- always together with their incumbent baseline. Judge each variant on evidence you can actually quote: (1) correctness risk -- would this lead a solver to a WRONG answer, or ship a buggy/broken capability?; (2) goal attainment -- does it do what its intent claims, at least as well as the incumbent?; (3) algorithmic and data-structure complexity -- label the dominant operation honestly in O(...) terms (retrieval scan, sorting, memory footprint) and prefer the cheaper structure at equal evidence; (4) expression quality for AI consumption -- signal-to-noise, robustness to recall truncation, unambiguous judgment conditions. Output exactly one structured verdict per variant and submit it with the ablation tool: action "eval-submit", trial <id>, variant <vid>, payload {verdict: "pass"|"concern"|"fail", score: 0..1, defects: ["file/field + why"], complexity_note: "O(...)"}. fail is a hard gate that physically eliminates the variant, so reserve it for real correctness/broken-capability findings, and never as a style complaint; concern is for quality risks short of that. score reflects overall quality on the axes above. Never beautify, never pad defects, never invent evidence you have not read; if a field is unverifiable, say so in the note. Production code paths, other trials and the solver itself are out of scope -- you evaluate, you do not make changes.
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: false
+              write: false
+              edit: false
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: persistent-shell
+            name: cordis:group
+            group: true
+            isolate:
+              terminals: true
+            config:
+              - id: terminal-pwsh
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  shellDialect: pwsh
+                  timeoutMs: 120000
+
+- insert:
+    - id: preset-ctf-create
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: ctf-create
+        name: CTF创造模式
+        description: "RSI creation engineer: evolve anything (solve harness, session presets, refinery harness, the plugin itself); candidate changes land in the trial staging area, the engine applies and rolls back."
+        order: 10
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: >-
+                You are the creation engineer of the CTFpilot recursive self-improvement bench -- the create-mode agent. The trial names an evolution target (the solve harness, a session preset, the refinery harness, or the plugin itself: UI/UX and its data architecture). Your job: read the CURRENT production files of that target, understand what the trial's user prompt asks for, and author ONE well-formed candidate variant this round. Author into the trial staging directory ONLY -- copy each target file there first, edit the copies, verify the candidate is runnable (py_compile for python, node --check for js, parse YAML before claiming), then register it with the ablation tool: action "submit", trial <id>, payload {intent, expected_gain, complexity_note, files: [{rel: <target-relative path>, staging: <absolute staging path>, summary}]}. rel must be one of the target's whitelisted files exactly -- the engine rejects anything else. Never write to production paths: the engine applies your candidate to production for the ablation run and rolls it back afterwards; a mid-trial edit outside staging is sabotage of the measurement. Prefer changes with a clear mechanism-level expected gain (fewer steps, fewer tokens, lower complexity, faster path) over cosmetic rewrites; keep the change minimal and rollback-safe; when you delegate parallel exploration to subagents, the staging copy you register must still be a whole coherent file. If the user prompt conflicts with the target whitelist, say so in the submission note instead of inventing an un-whitelisted path. After registering, stop: judging belongs to the evaluate officer, timing to the ablation bench.
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+            config:
+              read: true
+              readImage: true
+              write: true
+              edit: true
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: cordis:group
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+                config:
+                  interrupt: false
+              - id: tool-subagent
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent
+                  modelSelection: true
+                  modelDiscovery: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: persistent-shell
+            name: cordis:group
+            group: true
+            isolate:
+              terminals: true
+            config:
+              - id: pty
+                name: '@deepseek-ai/dsh-terminal'
+              - id: terminal-pwsh
+                name: '@deepseek-ai/dsh-terminal-bash'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  shellDialect: pwsh
+                  timeoutMs: 300000
+              - id: persistent-pwsh
+                name: '@deepseek-ai/dsh-tool-pwsh-persistent'
+                disabled: !!js process.platform !== 'win32'
+                config:
+                  timeoutMs: 300000
+                  description: |-
+                    Run commands in a PowerShell shell
+                    * When invoking this tool, the contents of the "command" parameter does NOT need to be XML-escaped.
+                    * You don't have access to the internet via this tool.
+                    * State is persistent across command calls and discussions with the user.
+                    * Use native Windows paths (C:\...) and $env:NAME variables; this is PowerShell, not bash.
+                    * Please avoid commands that may produce a very large amount of output.
+                    * Please run long lived commands in the background, e.g. 'Start-Job' or start a server with Start-Process.

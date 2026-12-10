@@ -42,9 +42,16 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 
 
 class TrajStore:
-    def __init__(self, db_path):
+    def __init__(self, db_path, trial_tag=None):
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self.conn = sqlite3.connect(db_path)
+        # [ablation 2026-12-01] 消融运行的进程级轨迹标记：ablation 协议经
+        # $env:CTFPILOT_TRIAL_TAG='trial:vid:rN' 启动时把本进程全部 attempts
+        # 打上标记，report 时按标记物理聚合 tokens/steps/flag（agent 不可虚报）。
+        # trial_tag=None 时回落读环境变量；显式传空串可关闭标记。
+        if trial_tag is None:
+            trial_tag = os.environ.get("CTFPILOT_TRIAL_TAG", "") or ""
+        self.trial_tag = str(trial_tag or "")
         # evolve-20261116-14: per-row commit was the dominant write cost
         # (audit 2022-xhlj-web-real_ez_node: 18.6s of a 60.7s unsolved solve
         # spent in conn.commit fsync for 4378 fast-phase rows; microbench
@@ -82,6 +89,9 @@ class TrajStore:
         if "cost_tokens" not in acols:
             self.conn.execute(
                 "ALTER TABLE attempts ADD COLUMN cost_tokens INTEGER DEFAULT 0")
+        if "trial_tag" not in acols:
+            self.conn.execute(
+                "ALTER TABLE attempts ADD COLUMN trial_tag TEXT DEFAULT ''")
 
     # ---------- challenges ----------
     def new_challenge(self, name, category, dir_path, mode, summary):
@@ -126,17 +136,23 @@ class TrajStore:
 
     # ---------- attempts ----------
     def log_attempt(self, cid, phase, detector, detail, success, flag=None,
-                    error_class=None, evidence=None, cost_tokens=0):
+                    error_class=None, evidence=None, cost_tokens=0,
+                    trial_tag=None):
         """cost_tokens: work-volume accounting for this attempt (LLM tokens when
         the channel reports usage; 0 for native/offline compute). It is the
         environment-normalized cost axis -- same trajectory, same number, no
-        wall-clock noise."""
+        wall-clock noise.
+        trial_tag: ablation marker; None = process default (self.trial_tag).
+        [ablation] 消融报告据此聚合 SUM(cost_tokens)/COUNT(*) 物理指标，
+        因此标记列是成本轴之外的第二条机器口征记录面。"""
+        tag = trial_tag if trial_tag is not None else self.trial_tag
         self.conn.execute(
-            "INSERT INTO attempts(challenge_id, ts, phase, detector, detail, success, flag, error_class, evidence, cost_tokens) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO attempts(challenge_id, ts, phase, detector, detail, success, flag, error_class, evidence, cost_tokens, trial_tag) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
             (cid, time.time(), phase, detector, str(detail)[:2000],
              1 if success else 0, flag or "", error_class or "",
-             (evidence or "")[:8000], int(cost_tokens or 0)))
+             (evidence or "")[:8000], int(cost_tokens or 0),
+             str(tag or "")[:60]))
         self.conn.commit()
 
     def retract_attempts_by_flag(self, cid, flag):
