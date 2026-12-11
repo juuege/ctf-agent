@@ -667,6 +667,19 @@ function truncate(text, max) {
   const s = String(text || '')
   return s.length <= max ? s : s.slice(0, max) + `\n…[truncated ${s.length - max} chars]`
 }
+
+// 基础设施 traceback 的根因通常在最后一行。只保留开头会让 agent 盲试参数；
+// 此处仅用于异常诊断，长度含截断标记，且始终保留末部落点。
+function truncateDiagnostic(text, max) {
+  const s = String(text || '')
+  const limit = Math.max(80, Number(max) || 400)
+  if (s.length <= limit) return s
+  const marker = '\n…[middle truncated]…\n'
+  const budget = Math.max(2, limit - marker.length)
+  const headN = Math.floor(budget * 0.35)
+  const tailN = budget - headN
+  return s.slice(0, headN) + marker + s.slice(-tailN)
+}
 //#endregion
 
 //#region subprocess bridge
@@ -1507,7 +1520,7 @@ function toolDescription() {
     'recall [--category] [--query <signal keywords>] (query past experience, ranked by signal relevance — pass magic numbers / protocol names / technique names e.g. "NTRU lattice LLL"; case cards carry evidence pointers: drill down into the writeup source when a card lacks detail, its source is a failed case, two cards conflict, or the previous action failed),',
     'learn-writeup <file> (ingest a writeup into versioned skill cards + checkpoints; parses template fields, tags, and failure paths),',
     'rebuild-knowledge <writeups_dir> (batch rebuild the case-card knowledge base from a directory of writeups — 4-format parser, idempotent, safe to rerun after adding writeups),',
-    'eval-retrieval [writeups_dir] (retrieval regression gate — MANDATORY after changing retrieval/cards: top1/top3/MRR vs baseline, FAIL when drifting beyond 5pp; --save-baseline stores a new baseline after intentional improvements),',
+    'eval-retrieval [writeups_dir] (retrieval regression gate — MANDATORY after changing retrieval/cards: top1/top3/MRR vs baseline, FAIL when drifting beyond 5pp; a changed query cohort is INCOMPARABLE and can never PASS numerically; inspect eval-latest.json added/removed/changed evidence; --save-baseline stores a new baseline only after explicit human review),',
     'stats (global bookkeeping), selftest (verify the engine install, isolated memory), fixations --min N (techniques repeatedly used/succeeded — hard-coding candidates, frequency from the trajectory store),',
     'bench-pull --source <local:dir|gh-org:CTF-Archives|gh:owner/repo> --dest <dir> [--tag t] (pull one unused challenge from a local pool or GitHub CTF-Archives repo/org into a working dir, with a _bench_ledger.json pull ledger; legacy --pool <dir> equals --source local:<dir>)',
     'dashboard (generate interactive HTML dashboard from SQLite trajectory data — open in browser)',
@@ -1556,11 +1569,14 @@ function renderResult(value) {
       return `NOT SOLVED${value.elapsed ? ` in ${value.elapsed}s` : ''} — ${hint}。引擎尝试明细（继续分析前先看这里，再 recall 同题型经验）：\n${renderExcerpt(output, 1800) || '(引擎未产出明细)'}`
     case 'eval-retrieval': {
       const pass = /RESULT\s*:\s*PASS/.test(output)
+      const incomparable = /RESULT\s*:\s*FAIL \(INCOMPARABLE/.test(output)
       const m = /signal\s+top1=([\d.]+%?) top3=([\d.]+%?)/.exec(output)
       const scores = m ? `top1=${m[1]} top3=${m[2]}` : 'no scores parsed'
-      return pass
-        ? `eval-retrieval PASS — ${scores}（检索质量在基线容差内）`
-        : `eval-retrieval FAIL — ${scores}。检索回归超容差（意外回退需查检索/卡片变更；故意改进后可 --save-baseline 更新基线），drift 细节：\n${renderExcerpt(output, 1600)}`
+      if (pass) return `eval-retrieval PASS — ${scores}（同队列检索质量在基线容差内）`
+      if (incomparable) {
+        return `eval-retrieval INCOMPARABLE — ${scores}。评测查询队列已变化，top-k 数值只能描述、不能判定回归或通过；先查看 eval-latest.json 的 added/removed/changed 证据，未经明确复核不得重对齐基线。\n${renderExcerpt(output, 1600)}`
+      }
+      return `eval-retrieval FAIL — ${scores}。同队列检索回归超容差（意外回退需查检索/卡片变更；故意改进后需明确复核才可 --save-baseline 更新基线），drift 细节：\n${renderExcerpt(output, 1600)}`
     }
     case 'eval-suite': {
       const pass = /RESULT\s*:\s*PASS/.test(output)
@@ -1997,7 +2013,7 @@ async function registerCtfpilot(ctx, config = {}) {
       // 拒绝类（rc=2 + [error] 行）是领域结果：正常返回交给 agent 修正重交。
       const infraFail = code !== 0 && !/\[error\]|\[refine\]|\[evolve\]|\[ablation\]/m.test(String(stdout || ''))
       if (infraFail) {
-        throw new Error(`ablation ${action} engine failure (rc=${code}): ${truncate(stderr || stdout || '(no output)', 400)}`)
+        throw new Error(`ablation ${action} engine failure (rc=${code}): ${truncateDiagnostic(stderr || stdout || '(no output)', 400)}`)
       }
       return { action, ok: code === 0, output: truncate(String(stdout || stderr || ''), cfg.maxOutputChars) }
     },
@@ -3406,27 +3422,30 @@ async function registerCtfpilot(ctx, config = {}) {
   const ABL_ENGINE_CMD = 'ctfpilot.py'
 
   // —— refine 协议文本：gen（知识工程师）/ ablate（ctf-quick 消融）/ eval（评价官）——
-  function buildRefineGenText(eb, trial, writeupRel) {
+  function buildRefineGenText(trial, material) {
     const lines = []
     lines.push('【题库精炼 · 知识描述生成 · trial ' + trial.trial + '】')
     lines.push('')
     lines.push(`目标题：${trial.target}（分类 ${trial.category || 'misc'}，已解出）。`)
-    lines.push('材料（先读再写，禁止编造来源里没有的技术事实）：')
-    lines.push(`- 题目详情：跑 \`${eb} challenge-detail --name "${trial.target}"\` 可看历史轨迹与 writeup 路径`)
-    if (writeupRel) lines.push(`- writeup 原文（只读）：writeups/${writeupRel}`)
+    lines.push('材料（Host 已从目标题安全提取，不含引擎正解）：')
+    if (material.summary) lines.push(`- 本题台账摘要：${String(material.summary).slice(0, 4000)}`)
+    if (material.writeup_path) lines.push(`- 本题 writeup 原文（只读，绝对路径）：${material.writeup_path}`)
+    lines.push('- 只允许使用上述本题材料；不得搜索或读取其他题、生产知识库，也不得用 recall / solve / eval-suite 代替材料阅读。')
+    lines.push('- 材料不足以支撑可靠候选时，停止并明确报告缺口；不得借用其他题内容或用通用猜测凑齐字段。')
     lines.push('')
     lines.push('任务：产出 2~4 个候选知识描述（case 卡），供消融测试选出最优者进生产知识库。')
     lines.push('每个候选的字段：signals / chain / pitfalls / transferable / variants / failure / gain / limits / carrier / attempts（全部非空、短而准——检索窗口有限，长描述会被截断）。')
     lines.push('候选间必须有真实差异：direction 是思路方向标签（如「编码链指纹速攻」vs「密文统计侧写」），不同 direction 才有备选价值；同方向不同表达也算一个候选，但 direction 填同一个词。')
     if (trial.user_prompt) {
       lines.push('')
-      lines.push(`用户额外指示（优先级高于以上默认取向）：${trial.user_prompt}`)
+      lines.push(`用户额外取向（不得覆盖材料边界与零正解纪律）：${trial.user_prompt}`)
     }
     lines.push('')
     lines.push('完成后调用 ablation 工具一次性提交：')
     lines.push(`  ablation { action: "submit-candidates", trial: "${trial.trial}", json: "<候选JSON数组字符串>" }`)
-    lines.push('json 形如：[{"direction":"…","name":"…","payload":{"signals":"…","chain":"…",…}}]，全部 10 个字段齐。')
-    lines.push('引擎会 schema 校验：空字段或缺 direction 会被拒——拒绝后修正重交，不要转发错误。')
+    lines.push('json 参数本身是字符串，其内容形如：[{"direction":"…","name":"…","payload":{"signals":"…","chain":"…",…}}]，全部 10 个字段齐。')
+    lines.push('不要改用 json_payload / payload 等字段名，不要重复提交相同载荷。')
+    lines.push('引擎会 schema 校验：空字段或缺 direction 会被拒——按原始拒绝原因修正后再提交。')
     lines.push('纪律：不修改任何生产文件；不运行解题；只在本 staging 语境工作。提交完成即收工。')
     return lines.join('\n')
   }
@@ -3586,17 +3605,18 @@ async function registerCtfpilot(ctx, config = {}) {
         }
         if (sub === 'gen') {
           if (!trialId) return { kind: 'error', text: 'refine gen 需要 --trial（先 plan 建档）。' }
-          const r = await ablationJson(['refine', 'status', '--trial', trialId, '--as-json'], engineDir, python, signal)
-          if (!r.ok) return { kind: 'error', text: `读 trial 失败：${r.text}` }
-          const tr = r.blob
-          if (!tr || !tr.trial) return { kind: 'error', text: `trial ${trialId} 不存在。` }
-          const scope = tr.scope || {}
-          const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
-          const text = buildRefineGenText(eb, { trial: trialId, target: tr.target, category: scope.category, user_prompt: scope.user_prompt || tr.user_prompt || '' }, scope.writeup || '')
+          const r = await ablationJson(['refine', 'material', '--trial', trialId, '--as-json'], engineDir, python, signal)
+          if (!r.ok) return { kind: 'error', text: `读取安全材料失败，已终止派发：${r.text}` }
+          const material = r.blob || {}
+          if (!material.trial) return { kind: 'error', text: `trial ${trialId} 不存在。` }
+          const text = buildRefineGenText({
+            trial: trialId, target: material.target, category: material.category,
+            user_prompt: material.user_prompt || '',
+          }, material)
           const dp = await dispatchPresetProtocol(agent, 'gen', '生成候选', text, signal)
           if (!dp.ok) return { kind: 'error', text: dp.text }
           redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'gen', trial: trialId })
-          return { kind: 'success', text: `✓ 已给「知识生成」预设会话注入 trial ${trialId} 的生成协议（目标题「${tr.target}」）。\n候选产出/提交后回到面板发起消融（每变体一个新会话）。注：候选提交由 agent 调 ablation 工具完成。` }
+          return { kind: 'success', text: `✓ 已给「知识生成」预设会话注入 trial ${trialId} 的生成协议（目标题「${material.target}」）。\n候选产出/提交后回到面板发起消融（每变体一个新会话）。注：候选提交由 agent 调 ablation 工具完成。` }
         }
         if (sub === 'ablate') {
           if (!trialId) return { kind: 'error', text: 'refine ablate 需要 --trial。' }
@@ -3682,6 +3702,10 @@ async function registerCtfpilot(ctx, config = {}) {
         if (sub === 'targets') {
           const r = await ablationJson(['evolve', 'targets', '--as-json'], engineDir, python, signal)
           if (!r.ok) return { kind: 'error', text: `targets 失败：${r.text}` }
+          // 面板需要结构化目标；对话命令保留原有人类可读清单。
+          if (/(^|\s)--as-json(\s|$)/.test(line)) {
+            return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
+          }
           return { kind: 'success', text: r.blob.targets.map((t) => `- ${t.key}：${t.label} — ${t.desc}（${t.files.length} 文件，${t.warm ? '需重启 DSH 生效' : '热生效'}，bench=${t.bench}）`).join('\n') }
         }
         if (sub === 'status') {

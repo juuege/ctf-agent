@@ -189,6 +189,75 @@ def compute_metrics(db_path, knowledge=None, smoke=None):
     return m
 
 
+def _cohort_diff(baseline_cohort, current_cohort):
+    """Small, serializable explanation for a cohort fingerprint mismatch."""
+    def indexed(cohort):
+        return {q.get("query_id"): q for q in (cohort or {}).get("queries", [])
+                if q.get("query_id")}
+    base = indexed(baseline_cohort)
+    cur = indexed(current_cohort)
+    return {
+        "baseline_queries": len(base) or (baseline_cohort or {}).get("query_count"),
+        "current_queries": len(cur) or (current_cohort or {}).get("query_count"),
+        "added": sorted(set(cur) - set(base)),
+        "removed": sorted(set(base) - set(cur)),
+        "changed": sorted(qid for qid in set(base) & set(cur)
+                          if base[qid] != cur[qid]),
+    }
+
+
+def retrieval_cohort_check(current, baseline):
+    """Decide whether two retrieval snapshots may be numerically compared.
+
+    New baselines carry a cohort fingerprint and fail closed on any mismatch.
+    Legacy baselines remain usable for numeric comparison only when no known
+    evaluable-count mismatch exists; the missing identity evidence is surfaced
+    as a warning instead of being presented as a verified cohort match.
+    Returns {comparable, check, warning}; check is a normal gate check.
+    """
+    cur = current or {}
+    base = baseline or {}
+    empty = {"comparable": True, "check": None, "warning": None}
+    if not base:
+        return empty
+    bc = base.get("cohort") or {}
+    cc = cur.get("cohort") or {}
+    bf = bc.get("fingerprint")
+    cf = cc.get("fingerprint")
+    bn = base.get("evaluable", bc.get("query_count"))
+    cn = cur.get("evaluable", cc.get("query_count"))
+    if bc and not bf:
+        return {"comparable": False, "warning": None, "check": {
+            "metric": "retrieval_cohort", "base": "invalid cohort",
+            "now": cf, "ok": False,
+            "note": "INCOMPARABLE: baseline cohort has no fingerprint"}}
+    if bf:
+        if not cf:
+            return {"comparable": False, "warning": None, "check": {
+                "metric": "retrieval_cohort", "base": bf, "now": None,
+                "ok": False,
+                "note": "INCOMPARABLE: current cohort fingerprint is missing"}}
+        if bf != cf or bc.get("protocol") != cc.get("protocol"):
+            return {"comparable": False, "warning": None, "check": {
+                "metric": "retrieval_cohort", "base": bf, "now": cf,
+                "ok": False, "details": _cohort_diff(bc, cc),
+                "note": "INCOMPARABLE: evaluation queries or protocol changed"}}
+        return {"comparable": True, "warning": None, "check": {
+            "metric": "retrieval_cohort", "base": bf, "now": cf,
+            "ok": True, "note": "cohort fingerprint matched (%s)" %
+                                  (cc.get("protocol") or "unknown protocol")}}
+    if bn is not None and cn is not None and int(bn) != int(cn):
+        return {"comparable": False, "warning": None, "check": {
+            "metric": "retrieval_cohort", "base": bn, "now": cn,
+            "delta": int(cn) - int(bn), "ok": False,
+            "note": "INCOMPARABLE: legacy evaluable count changed; "
+                    "query fingerprints unavailable"}}
+    return {"comparable": True, "check": None, "warning": {
+        "metric": "retrieval_cohort",
+        "note": "LEGACY: baseline has no cohort fingerprint; numeric "
+                "comparison is allowed but cohort identity is unverified"}}
+
+
 def gate_metrics(current, baseline, tolerances=None):
     """Compare current snapshot vs baseline per gated metric.
     Returns {passed, checks:[{metric, base, now, delta?, ok, note?}]}."""
@@ -196,6 +265,14 @@ def gate_metrics(current, baseline, tolerances=None):
     if tolerances:
         tol.update(tolerances)
     checks = []
+    warnings = []
+    cur_retrieval = (current or {}).get("retrieval", {})
+    base_retrieval = (baseline or {}).get("retrieval", {})
+    cohort_verdict = retrieval_cohort_check(cur_retrieval, base_retrieval)
+    if cohort_verdict["check"]:
+        checks.append(cohort_verdict["check"])
+    if cohort_verdict["warning"]:
+        warnings.append(cohort_verdict["warning"])
 
     def cmp_pp(key, base_v, now_v):
         if base_v is None or now_v is None:
@@ -221,7 +298,7 @@ def gate_metrics(current, baseline, tolerances=None):
                                ("retrieval_top3", "retrieval", "top3")):
         b_v = (baseline or {}).get(bucket, {}).get(field)
         n_v = (current or {}).get(bucket, {}).get(field)
-        if b_v is not None:
+        if b_v is not None and cohort_verdict["comparable"]:
             cmp_pp(key, b_v, n_v)
 
     # Knowledge health: these counts must never shrink (knowledge only grows;
@@ -254,7 +331,7 @@ def gate_metrics(current, baseline, tolerances=None):
                            "now": n_cost, "delta": None, "ok": False,
                            "note": "zero-cost incumbent must stay zero-cost"})
     passed = all(c["ok"] for c in checks)
-    return {"passed": passed, "checks": checks}
+    return {"passed": passed, "checks": checks, "warnings": warnings}
 
 
 def _axis(m, *keys):

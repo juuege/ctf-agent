@@ -262,8 +262,9 @@ if (existsSync(bulkDir)) {
 
 // 5c. eval-retrieval returns its regression verdict as a VALUE (a FAIL
 // verdict is a domain result with exit 1 — must not throw as infra error).
-// The source writeups dir (engineDir/writeups) matches the shipped case
-// cards 1:1, so it must evaluate 28 cases and PASS against the baseline.
+// A same-cohort quality regression remains a smoke failure. An INCOMPARABLE
+// cohort is reported explicitly as a domain verdict, not mislabeled as a
+// bridge failure or a numeric retrieval regression.
 const srcWriteups = join(engineDir, 'writeups')
 if (existsSync(srcWriteups)) {
   const ev = await def.execute(
@@ -277,7 +278,11 @@ if (existsSync(srcWriteups)) {
   if (evaluableN > 0) {
     assert.ok(/evaluable=(\d+)/.test(ev.output) && evaluableN > 0,
       `evaluable set empty — writeups dir does not match case cards: ${ev.summary}`)
-    assert.ok(/RESULT\s*:\s*PASS/.test(ev.output), `retrieval regressed against baseline: ${ev.summary}`)
+    if (/RESULT\s*:\s*FAIL \(INCOMPARABLE/.test(ev.output)) {
+      console.log('eval-retrieval domain INCOMPARABLE (not a bridge failure):', ev.summary)
+    } else {
+      assert.ok(/RESULT\s*:\s*PASS/.test(ev.output), `retrieval regressed against baseline: ${ev.summary}`)
+    }
   } else {
     // evaluable=0：生产知识库与 writeups 集合漂移（引擎数据域——用户每写
     // 新 writeup / learn 新卡片都可能触发；2026-12-01 实测同状态直接跑引擎
@@ -288,6 +293,10 @@ if (existsSync(srcWriteups)) {
   }
   const evText = def.output.render({}, ev)[0].text
   assert.ok(evText.includes('eval-retrieval'), 'render must identify eval-retrieval')
+  if (/RESULT\s*:\s*FAIL \(INCOMPARABLE/.test(ev.output)) {
+    assert.ok(evText.includes('INCOMPARABLE') && !evText.includes('同队列检索回归超容差'),
+      `render mislabeled cohort mismatch as a numeric regression: ${evText}`)
+  }
   console.log('eval-retrieval ok:', ev.summary)
 } else {
   console.log('eval-retrieval skipped (no source writeups dir)')

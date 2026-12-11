@@ -20,9 +20,13 @@ import time
 
 from learn.writeup_learner import parse_writeup
 
-CASE_TEXT_KEYS = ("name", "signals", "chain", "pitfalls",
+# Recall uses challenge evidence, not the card's display name. Otherwise a
+# different challenge's title can outrank the card whose signals match the
+# live query; the name remains available for display and evidence descent.
+CASE_TEXT_KEYS = ("signals", "chain", "pitfalls",
                   "transferable", "variants", "carrier", "attempts",
                   "distinct", "excludes")
+EVAL_COHORT_PROTOCOL = "retrieval-cohort-v1"
 REFINED_FIELDS = ("signals", "distinct", "excludes", "chain", "pitfalls",
                   "transferable", "variants", "failure", "gain", "limits",
                   "carrier", "attempts", "category", "category_inferred")
@@ -210,7 +214,16 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
     100/evaluable pp (5.3pp at evaluable=19) and cannot attribute a flat
     delta to "insensitive metric" vs "dead payload channel" vs "poisoned
     cards outside the evaluable set". Additive opt-in: per_item=False keeps
-    the returned dict byte-compatible for every existing caller."""
+    the returned dict byte-compatible for every existing caller.
+
+    [retrieval-cohort-v1] per_item=True also returns a deterministic cohort
+    identity. A case id is the stable query id (one held-out query per case);
+    query_sha256 hashes the canonical sorted scorer tokens after title-token
+    removal, not whitespace in the source Markdown. The cohort fingerprint
+    covers sorted query id + query hash + target id + category tuples. Thus a
+    changed/added/removed evaluable query is INCOMPARABLE, while adding an
+    ordinary distractor card remains a legitimate same-cohort ranking test.
+    """
     qs = []
     for c in cases:
         p = os.path.join(writeups_dir, c["source"])
@@ -218,10 +231,13 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
             continue
         q = tokenize(_eval_query_text(p)) - tokenize(c["name"])
         if len(q) >= 6:
-            qs.append((c, q))
+            canonical_q = json.dumps(sorted(q), ensure_ascii=False,
+                                     separators=(",", ":"))
+            q_sha = hashlib.sha256(canonical_q.encode("utf-8")).hexdigest()
+            qs.append((c, q, q_sha))
     ranks = {"signal": [], "recency": []}
     per = []
-    for target, q in qs:
+    for target, q, q_sha in qs:
         pool = [c for c in cases if c.get("category") == target.get("category")]
         if len(pool) < 2:
             pool = cases
@@ -237,6 +253,8 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
         if per_item:
             per.append({"id": target["id"], "name": target.get("name"),
                         "category": target.get("category"),
+                        "source": target.get("source"),
+                        "query_id": target["id"], "query_sha256": q_sha,
                         "signal_rank": r, "recency_rank": rr})
     out = {"evaluable": len(qs), "total": len(cases)}
     for k, rr in ranks.items():
@@ -247,6 +265,20 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
             "mrr": round(sum(1.0 / r for r in rr) / n, 4) if n else 0.0,
         }
     if per_item:
+        queries = sorted(({
+            "query_id": row["query_id"],
+            "query_sha256": row["query_sha256"],
+            "target_id": row["id"],
+            "category": row.get("category"),
+        } for row in per), key=lambda row: row["query_id"])
+        canonical = json.dumps(queries, ensure_ascii=False, sort_keys=True,
+                               separators=(",", ":"))
+        out["cohort"] = {
+            "protocol": EVAL_COHORT_PROTOCOL,
+            "fingerprint": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+            "query_count": len(queries),
+            "queries": queries,
+        }
         out["per_item"] = per
     return out
 

@@ -410,6 +410,8 @@
             isolate:
               terminals: true
             config:
+              - id: pty
+                name: '@deepseek-ai/dsh-terminal'
               - id: terminal-pwsh
                 name: '@deepseek-ai/dsh-terminal-bash'
                 disabled: !!js process.platform !== 'win32'
@@ -467,6 +469,8 @@
             isolate:
               terminals: true
             config:
+              - id: pty
+                name: '@deepseek-ai/dsh-terminal'
               - id: terminal-pwsh
                 name: '@deepseek-ai/dsh-terminal-bash'
                 disabled: !!js process.platform !== 'win32'

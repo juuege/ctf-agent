@@ -19,7 +19,7 @@
 | 领域级召回 | `ctfpilot.py recall --domain data-sec [--query 关键词]` | 聚合该领域全部题型经验卡，信号分排序 |
 | 题型级召回 | `ctfpilot.py recall --category <id>` | 支持题型 id、中文别名、`domain/category` 复合形式 |
 | 全量重建 case 索引 | `ctfpilot.py rebuild-knowledge writeups` | 幂等；输出各题型 case 数 |
-| 召回质量回归门 | `ctfpilot.py eval-retrieval` | top1/top3 对基线回归超 5pp 触发 FAIL |
+| 召回质量回归门 | `ctfpilot.py eval-retrieval` | 同队列 top1/top3 回归超 5pp 触发 FAIL；查询队列变化触发 INCOMPARABLE/FAIL，不做数值通过 |
 | 六维回归门 | `ctfpilot.py eval-suite` / 面板「回归门禁」 | 知识库大改后必跑 |
 
 ## 1. 数据流（谁在消费 taxonomy）
@@ -95,8 +95,8 @@ learn-writeup 解析以下字段（A/B 格式皆可，B 格式逐行 `- 字段: 
 
 - **毒卡排查**：面板经验卡详情看「被召回 N 次 · 计功 M 次」，M/N 长期为 0 的卡考虑下线或重写；`hit_count=0` 的卡检查 signals 是否路由词面写偏。
 - **category_inferred=True 的卡**：跑 `taxonomy suggest` 拿引擎建议后 reclassify，或在 writeup 补 `- 题型:` 重学。
-- **新卡信号词面自查**：retrieval 的 signal 打分是「题面 token × 卡 signals/snippet 词面重合」——写卡时 `识别信号:` 用**词面信号串**（`逗号数字数组 + 超界回绕 + 凯撒变体题面话术`），不要写成完整场景长句（长句里大量虚词挤占比）。扩容一批卡后 evaluable 集合翻倍属正常漂移：跑 `eval-retrieval` 确认没有算法级回归后 `--save-baseline` 重对齐（evaluable 数变了旧基线不可比，属集合变化非回归）。
-- **回归门**：任何 rebuild 后 `eval-retrieval` 若 FAIL 超 5pp，先怀疑新卡的 signals 写偏（把高频通用词写进 signals 会污染排序）。
+- **新卡信号词面自查**：retrieval 的 signal 打分是「题面 token × 卡 signals/snippet 词面重合」——写卡时 `识别信号:` 用**词面信号串**（`逗号数字数组 + 超界回绕 + 凯撒变体题面话术`），不要写成完整场景长句（长句里大量虚词挤占比）。扩容一批卡后 evaluable 集合变化会得到 `INCOMPARABLE/FAIL`，不是数值 PASS，也不等同于算法回归。先查看 `skills/knowledge/eval-latest.json` 的队列指纹、逐项排名及 added/removed/changed 证据，在固定队列上完成算法 A/B；只有维护者明确确认重对齐后，才可执行 `--save-baseline`。
+- **回归门**：任何 rebuild 后 `eval-retrieval` 若在同队列上 FAIL 超 5pp，先怀疑新卡的 signals 写偏（把高频通用词写进 signals 会污染排序）；若是 INCOMPARABLE，先处理队列身份，不得用调分或重置基线掩盖。
 
 ## 6. 新增领域/题型的六步法（零代码，AI 可执行）
 
@@ -130,5 +130,7 @@ learn-writeup 解析以下字段（A/B 格式皆可，B 格式逐行 `- 字段: 
 ## 7. 校验与门禁（防 AI 改坏）
 
 - `taxonomy audit`：坏正则 / 题型 id 重复 / 账本孤儿 category（学了未注册题型会报）三查，退出码非零即有问题；`/ctf-doctor` 的 taxonomy 段同源。
-- `eval-retrieval`：召回质量对基线的回归门（top1/top3 容忍 5pp）。
+- `eval-retrieval`：召回质量对基线的回归门（同队列 top1/top3 容忍 5pp）；每次运行落盘 `eval-latest.json`，含队列指纹与 per-item 证据。旧基线无指纹时只作带 LEGACY 警告的数值比较，已知 evaluable 数不同仍直接 INCOMPARABLE/FAIL。
 - `verify-commands`（插件测试）内含**零代码扩展门**：临时副本草拟 test 领域 + 一张 writeup → learn → recall 全链路，证明「只改数据文件真的能扩展」——AI 把扩展流程做坏（漏登记 patterns / 孤儿 category）测试会红。
+
+> AI生成

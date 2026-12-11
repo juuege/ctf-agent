@@ -97,16 +97,167 @@ prog('phase:engine-copy done')
 
 async function main() {
   const commands = []
+  const tools = []
   const ctx = {
-    tools: { register: () => {} },
+    tools: { register: (t) => tools.push(t) },
     commands: { register: (c) => commands.push(c) },
   }
   await MOD.apply(ctx, { python: PYTHON, engineDir: dst })
 
   const byName = Object.fromEntries(commands.map((c) => [c.name, c]))
+  const toolByName = Object.fromEntries(tools.map((t) => [t.name, t]))
   check('four training commands registered',
     ['ctf-arena', 'ctf-eval-suite', 'ctf-research', 'ctf-rsi'].every((n) => byName[n]),
     'missing: ' + commands.map((c) => c.name).join(','))
+
+  // 生产实锤回归：ablation submit-candidates → ctfpilot refine submit →
+  // 默认 AblationStore。只在临时引擎副本建 trial，不触碰生产账本。
+  check('ablation tool registered for refine candidate submission', Boolean(toolByName.ablation))
+  const fixtureCode = [
+    'import sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'import ablation as A',
+    'st = A.AblationStore()',
+    'st.trial_new("ab-bridge", "refine", "fixture", 1, "", {})',
+    'st.variant_add("ab-bridge", "v0", "inc", "incumbent", "current", "", {})',
+    'print("fixture-ok")',
+  ].join('\n')
+  const fixture = await spawnAsync(PYTHON, ['-X', 'utf8', '-c', fixtureCode, dst])
+  check('ablation bridge: isolated trial fixture created',
+    fixture.status === 0 && /fixture-ok/.test(fixture.stdout), fixture.stdout)
+  const candidatePayload = JSON.stringify([{
+    direction: 'bridge-regression', name: 'bridge-regression',
+    payload: Object.fromEntries(['signals', 'chain', 'pitfalls', 'transferable', 'variants',
+      'failure', 'gain', 'limits', 'carrier', 'attempts'].map((k) => [k, 'x'])),
+  }])
+  let submitted = null
+  let submitError = ''
+  try {
+    submitted = await toolByName.ablation.execute(
+      { action: 'submit-candidates', trial: 'ab-bridge', json: candidatePayload },
+      { signal: AbortSignal.timeout(30_000) })
+  } catch (error) { submitError = String((error && error.message) || error) }
+  check('ablation bridge: submit-candidates succeeds through real CLI default store',
+    !submitError && submitted && submitted.ok === true && /"added"\s*:/.test(String(submitted.output || '')),
+    submitError || String((submitted && submitted.output) || '').slice(0, 500))
+  const submittedStatus = await toolByName.ablation.execute(
+    { action: 'status', trial: 'ab-bridge' }, { signal: AbortSignal.timeout(30_000) })
+  check('ablation bridge: submitted trial becomes generated with candidate variant',
+    submittedStatus && submittedStatus.ok === true && /"status"\s*:\s*"generated"/.test(String(submittedStatus.output || '')) &&
+      /"vid"\s*:\s*"v1"/.test(String(submittedStatus.output || '')),
+    String((submittedStatus && submittedStatus.output) || '').slice(0, 500))
+
+  // 基础设施异常必须保留 traceback 的最终异常行；旧实现只截取 stderr 前 400
+  // 字符，生产 TypeError 根因全被切掉，agent 只能盲试参数。假引擎完全隔离。
+  const infraDir = path.join(dst, '.infra-traceback-stub')
+  mkdirSync(infraDir, { recursive: true })
+  writeFileSync(path.join(infraDir, 'ctfpilot.py'), [
+    'import sys',
+    'print("Traceback (most recent call last):", file=sys.stderr)',
+    'for i in range(80): print("  File synthetic.py, line", i, "in synthetic_frame", file=sys.stderr)',
+    'print("TypeError: synthetic-root-cause", file=sys.stderr)',
+    'raise SystemExit(1)',
+  ].join('\n'), 'utf8')
+  const infraTools = []
+  await MOD.apply({
+    tools: { register: (t) => infraTools.push(t) },
+    commands: { register: () => {} },
+  }, { python: PYTHON, engineDir: infraDir })
+  const infraTool = infraTools.find((t) => t.name === 'ablation')
+  let infraError = ''
+  try {
+    await infraTool.execute({ action: 'status', trial: 'ab-bridge' },
+      { signal: AbortSignal.timeout(30_000) })
+  } catch (error) { infraError = String((error && error.message) || error) }
+  check('ablation bridge: long traceback retains both header and root-cause tail',
+    /Traceback \(most recent call last\)/.test(infraError) &&
+      /TypeError: synthetic-root-cause/.test(infraError),
+    infraError.slice(0, 700) || 'tool did not throw')
+
+  // 旧 trial 没有 scope.summary：gen 必须经 Host 的安全材料接口补取本题摘要，
+  // 而不是把含正解的 challenge-detail 命令交给生成会话。
+  const materialWriteup = path.join(dst, 'writeups', 'material-fixture.md')
+  mkdirSync(path.dirname(materialWriteup), { recursive: true })
+  writeFileSync(materialWriteup, '# material fixture\n\nOnly synthetic evidence.\n', 'utf8')
+  const materialDb = path.join(dst, 'memory', 'material-legacy-traj.sqlite')
+  const materialFixtureCode = [
+    'import sys',
+    'sys.path.insert(0, sys.argv[1])',
+    'from memory.trajstore import TrajStore',
+    'import ablation as A',
+    'ts = TrajStore(sys.argv[2])',
+    'cid = ts.new_challenge("material-fixture", "crypto", "", "auto", "safe-material-summary")',
+    'ts.finish_challenge(cid, 1, "flag{synthetic-material-secret}")',
+    'st = A.AblationStore()',
+    'st.trial_new("ab-material", "refine", "material-fixture", 1, "", {"category":"crypto", "flag":"flag{synthetic-material-secret}", "writeup":"material-fixture.md"})',
+    'st.variant_add("ab-material", "v0", "inc", "incumbent", "current", "", {})',
+    'print("material-fixture-ok")',
+  ].join('\n')
+  const materialFixture = await spawnAsync(PYTHON, ['-X', 'utf8', '-c', materialFixtureCode, dst, materialDb])
+  check('refine gen: isolated legacy-trial material fixture created',
+    materialFixture.status === 0 && /material-fixture-ok/.test(materialFixture.stdout), materialFixture.stdout)
+  const genSent = []
+  const genCmds = []
+  await MOD.apply({
+    tools: { register: () => {} },
+    commands: { register: (c) => genCmds.push(c) },
+    agentPresets: {
+      select: async (_agent, preset) => preset,
+      list: async () => [{ id: 'ctf-gen' }],
+      resolve: async (id) => ({ id }),
+    },
+  }, { python: PYTHON, engineDir: dst })
+  const savedMaterialDb = process.env.CTFPILOT_DB
+  let genResult
+  try {
+    process.env.CTFPILOT_DB = materialDb
+    genResult = await genCmds.find((c) => c.name === 'ctf-refine').handler({
+      agent: { followup: (m) => { genSent.push(m) } },
+      rawInput: 'gen --trial ab-material',
+    })
+  } finally {
+    if (savedMaterialDb === undefined) delete process.env.CTFPILOT_DB
+    else process.env.CTFPILOT_DB = savedMaterialDb
+  }
+  const genText = String(genSent[0] && genSent[0].content && genSent[0].content[0] && genSent[0].content[0].text || '')
+  check('refine gen: injects only target summary and never asks for unsafe challenge-detail',
+    genResult.kind === 'success' && genSent.length === 1 &&
+      genText.includes('safe-material-summary') && genText.includes(materialWriteup) &&
+      !genText.includes('challenge-detail') && !genText.includes('synthetic-material-secret'),
+    `kind=${genResult.kind} sent=${genSent.length} summary=${genText.includes('safe-material-summary')} writeupAbs=${genText.includes(materialWriteup)} detailCmd=${genText.includes('challenge-detail')}`)
+  const materialStatus = await toolByName.ablation.execute(
+    { action: 'status', trial: 'ab-material' }, { signal: AbortSignal.timeout(30_000) })
+  const materialStatusText = String((materialStatus && materialStatus.output) || '')
+  check('ablation status: public output omits scope.flag and its value',
+    materialStatus && materialStatus.ok === true && /"category"\s*:\s*"crypto"/.test(materialStatusText) &&
+      !materialStatusText.includes('synthetic-material-secret') && !/"flag"\s*:/.test(materialStatusText),
+    `ok=${materialStatus && materialStatus.ok} secret=${materialStatusText.includes('synthetic-material-secret')} flagKey=${/"flag"\s*:/.test(materialStatusText)}`)
+
+  // ctf-gen / ctf-evaluate 的 terminal-bash 注入 terminals；同一 isolate realm
+  // 必须挂载 @deepseek-ai/dsh-terminal，否则预设 resolve 直接 waiting for terminals。
+  const patchSrc = readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8')
+  for (const preset of ['gen', 'evaluate']) {
+    const start = patchSrc.indexOf(`- id: preset-ctf-${preset}`)
+    const next = patchSrc.indexOf('\n- insert:', start + 1)
+    const block = start >= 0 ? patchSrc.slice(start, next >= 0 ? next : patchSrc.length) : ''
+    check(`preset ctf-${preset}: terminal backend has same-realm terminals provider`,
+      /- id: terminal-pwsh\s+name: '@deepseek-ai\/dsh-terminal-bash'/.test(block) &&
+        /- id: pty\s+name: '@deepseek-ai\/dsh-terminal'/.test(block),
+      'missing pty (@deepseek-ai/dsh-terminal) beside terminal-pwsh')
+  }
+
+  // ---- ctf-evolve targets：面板 JSON 契约 + 对话文字契约并存 ----
+  const targetsJsonResult = await byName['ctf-evolve'].handler({ rawInput: 'targets --as-json' })
+  let targetsJson = null
+  try { targetsJson = JSON.parse(String(targetsJsonResult.text || '')) } catch {}
+  check('evolve targets --as-json returns structured targets for panel',
+    targetsJsonResult.kind === 'success' && targetsJson && Array.isArray(targetsJson.targets) && targetsJson.targets.length > 0 &&
+      targetsJson.targets.every((row) => row && typeof row.key === 'string' && Array.isArray(row.files)),
+    `kind=${targetsJsonResult.kind} text=${String(targetsJsonResult.text || '').slice(0, 180)}`)
+  const targetsTextResult = await byName['ctf-evolve'].handler({ rawInput: 'targets' })
+  check('evolve targets keeps human-readable conversation output',
+    targetsTextResult.kind === 'success' && /^\s*- \S+：/.test(String(targetsTextResult.text || '')),
+    `kind=${targetsTextResult.kind} text=${String(targetsTextResult.text || '').slice(0, 180)}`)
   prog('phase:engine-cmds done')
 
   // ---- ctf-arena ----

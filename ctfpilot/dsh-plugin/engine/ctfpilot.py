@@ -1244,7 +1244,11 @@ def do_taxonomy(args, cfg):
 def do_eval_retrieval(args, cfg):
     """Retrieval regression (固化留出评测): query = each writeup's 题面描述,
     target = its own case card; compare against the saved baseline and fail
-    if top1/top3 regress beyond a 5pp tolerance. 先测试后上线."""
+    if top1/top3 regress beyond a 5pp tolerance. 先测试后上线.
+
+    A changed query cohort is INCOMPARABLE, never a numeric PASS. Every run
+    writes eval-latest.json with cohort + per-item evidence; only the explicit
+    --save-baseline face changes the baseline itself."""
     from knowledge import load_cases, eval_retrieval
     skill_dir = path_under_project("skills")
     cases = load_cases(skill_dir)
@@ -1259,39 +1263,79 @@ def do_eval_retrieval(args, cfg):
     if not wdir or not os.path.isdir(wdir):
         log("[error] writeups dir not found -- pass it or rerun rebuild-knowledge")
         return 2
-    res = eval_retrieval(cases, wdir)
+    res = eval_retrieval(cases, wdir, per_item=True)
     log("[eval-retrieval] writeups=%s cases=%d evaluable=%d" %
         (wdir, res["total"], res["evaluable"]))
+    log("  cohort   : %s fingerprint=%s per_item=%d" %
+        (res["cohort"]["protocol"], res["cohort"]["fingerprint"],
+         len(res["per_item"])))
     for k in ("signal", "recency"):
         m = res[k]
         log("  %-8s top1=%.1f%% top3=%.1f%% mrr=%.3f" %
             (k, m["top1"] * 100, m["top3"] * 100, m["mrr"]))
     base_path = path_under_project(os.path.join("skills", "knowledge", "eval-baseline.json"))
     ok = True
+    comparison = {"status": "NO_BASELINE", "check": None, "warning": None}
     if os.path.exists(base_path):
         with open(base_path, "r", encoding="utf-8") as f:
             b = json.load(f)
         s = res["signal"]
-        if b.get("evaluable") and abs(res["evaluable"] - b["evaluable"]) > 3:
-            log("  note     : evaluable set changed (%d vs %d) -- baseline comparison may shift" %
-                (res["evaluable"], b["evaluable"]))
-        ok = s["top1"] >= b["top1"] - 0.05 and s["top3"] >= b["top3"] - 0.05
+        current_view = dict(s)
+        current_view.update({"evaluable": res["evaluable"],
+                             "cohort": res["cohort"]})
+        cohort_verdict = M.retrieval_cohort_check(current_view, b)
+        comparison = {"status": "COMPARED",
+                      "check": cohort_verdict["check"],
+                      "warning": cohort_verdict["warning"]}
+        ok = cohort_verdict["comparable"]
+        if cohort_verdict["check"]:
+            c = cohort_verdict["check"]
+            log("  cohort   : %s -- %s" %
+                ("MATCH" if c["ok"] else "INCOMPARABLE", c["note"]))
+            if c.get("details"):
+                log("  cohort diff: %s" % json.dumps(
+                    c["details"], ensure_ascii=False, sort_keys=True))
+        if cohort_verdict["warning"]:
+            log("  cohort   : %s" % cohort_verdict["warning"]["note"])
+        if ok:
+            ok = s["top1"] >= b["top1"] - 0.05 and s["top3"] >= b["top3"] - 0.05
         log("  baseline : top1=%.1f%% top3=%.1f%% mrr=%.3f (%s)" %
             (b["top1"] * 100, b["top3"] * 100, b["mrr"], b.get("date", "")))
-        log("  drift    : top1%+.1fpp top3%+.1fpp mrr%+.3f" %
+        log("  drift    : top1%+.1fpp top3%+.1fpp mrr%+.3f%s" %
             ((s["top1"] - b["top1"]) * 100, (s["top3"] - b["top3"]) * 100,
-             s["mrr"] - b["mrr"]))
-        log("  RESULT   : %s" % ("PASS" if ok else "FAIL (retrieval regressed beyond 5pp tolerance)"))
+             s["mrr"] - b["mrr"],
+             " (descriptive only; INCOMPARABLE)" if not cohort_verdict["comparable"] else ""))
+        comparison["status"] = "PASS" if ok else (
+            "INCOMPARABLE" if not cohort_verdict["comparable"] else "FAIL")
+        log("  RESULT   : %s" % ("PASS" if ok else (
+            "FAIL (INCOMPARABLE evaluation cohort)"
+            if not cohort_verdict["comparable"]
+            else "FAIL (retrieval regressed beyond 5pp tolerance)")))
     else:
         log("  (no baseline yet -- run with --save-baseline to set one)")
     if args.save_baseline:
         s = res["signal"]
         with open(base_path, "w", encoding="utf-8") as f:
             json.dump({"top1": s["top1"], "top3": s["top3"], "mrr": s["mrr"],
-                      "evaluable": res["evaluable"],
-                      "date": time.strftime("%Y-%m-%d %H:%M:%S")}, f,
-                     ensure_ascii=False, indent=2)
+                       "evaluable": res["evaluable"],
+                       "cohort": res["cohort"], "per_item": res["per_item"],
+                       "date": time.strftime("%Y-%m-%d %H:%M:%S")}, f,
+                      ensure_ascii=False, indent=2)
         log("[eval-retrieval] baseline saved: %s" % base_path)
+    latest_path = path_under_project(os.path.join(
+        "skills", "knowledge", "eval-latest.json"))
+    latest = {"date": time.strftime("%Y-%m-%d %H:%M:%S"),
+              "writeups_dir": os.path.abspath(wdir),
+              "total": res["total"], "evaluable": res["evaluable"],
+              "cohort": res["cohort"], "signal": res["signal"],
+              "recency": res["recency"], "per_item": res["per_item"],
+              "baseline_path": base_path, "baseline_comparison": comparison}
+    with open(latest_path, "w", encoding="utf-8") as f:
+        json.dump(latest, f, ensure_ascii=False, indent=2)
+    with open(latest_path, "r", encoding="utf-8") as f:
+        if json.load(f) != latest:
+            raise ValueError("eval latest readback mismatch: %s" % latest_path)
+    log("[eval-retrieval] evidence saved: %s" % latest_path)
     return 0 if ok else 1
 
 
@@ -2133,10 +2177,13 @@ def do_eval_suite(args, cfg):
             cases = load_cases(path_under_project("skills"))
             wdir = knowledge.get("writeups_dir") or ""
             if cases and wdir and os.path.isdir(wdir):
-                res = eval_retrieval(cases, wdir)
+                res = eval_retrieval(cases, wdir, per_item=True)
                 retrieval = {"top1": res["signal"]["top1"],
                              "top3": res["signal"]["top3"],
-                             "mrr": res["signal"]["mrr"]}
+                             "mrr": res["signal"]["mrr"],
+                             "evaluable": res["evaluable"],
+                             "cohort": res["cohort"],
+                             "per_item": res["per_item"]}
         except Exception as e:
             log("[eval-suite] retrieval eval skipped: %s" % e)
 
@@ -2179,9 +2226,13 @@ def do_eval_suite(args, cfg):
             log("[eval-suite] BASELINE: MISSING; ordinary comparison cannot pass")
         for c in verdict["checks"]:
             mark = "ok" if c["ok"] else "REGRESSION"
-            log("  %-22s base=%s now=%s delta=%s %s" %
+            suffix = "" if c["ok"] and c["metric"] != "retrieval_cohort" \
+                else " " + (c.get("note") or "")
+            log("  %-22s base=%s now=%s delta=%s %s%s" %
                 (c["metric"], c.get("base"), c.get("now"), c.get("delta"),
-                 mark if not c["ok"] else ""))
+                 mark if not c["ok"] else "", suffix))
+        for warning in verdict.get("warnings", []):
+            log("  %-22s %s" % (warning["metric"], warning["note"]))
 
         if args.save_baseline:
             out = dict(snap)
@@ -2416,6 +2467,8 @@ def do_refine(args, cfg):
                                      payload_json=args.json_payload or "")
             return _ab_json({"trial": args.trial, "added": added,
                              "hint": "候选已就绪：可发起消融（ablate-begin）"})
+        if action == "material":
+            return _ab_json(AB.refine_material(cfg=cfg, tid=args.trial or ""))
         if action == "ablate-begin":
             blob = AB.refine_ablate_begin(cfg=cfg, tid=args.trial or "",
                                           rnd=int(args.round or 1))
@@ -9525,6 +9578,189 @@ def do_selftest(args, cfg):
         log("selftest p0-evalsuite-contract failed:"); traceback.print_exc()
         mod_results.append(False)
 
+    # [retrieval-20261210] case recall must rank live challenge evidence above
+    # an unrelated card whose display title alone collides with the query.
+    try:
+        from knowledge import case_tokens, rank_cases, tokenize
+        matching = {
+            "id": "case-signal-match", "name": "unrelated-display-name",
+            "category": "crypto", "signals": "rsa modulus small private key",
+            "chain": "", "pitfalls": "", "transferable": "", "variants": "",
+            "carrier": "", "attempts": "", "distinct": "", "excludes": "",
+            "created": 1,
+        }
+        name_only = {
+            "id": "case-name-only", "name": "rsa modulus small private key",
+            "category": "crypto", "signals": "", "chain": "", "pitfalls": "",
+            "transferable": "", "variants": "", "carrier": "", "attempts": "",
+            "distinct": "", "excludes": "", "created": 999,
+        }
+        ranked = rank_cases([matching, name_only], "crypto",
+                            tokenize("rsa modulus small private key"), 2)
+        assert ranked[0]["id"] == matching["id"], [c["id"] for c in ranked]
+        assert "rsa" not in case_tokens(name_only), case_tokens(name_only)
+        assert name_only["name"] == "rsa modulus small private key"
+        # Repeated evidence across fields remains a set, not additive scoring.
+        assert case_tokens(matching) == tokenize(matching["signals"])
+        mod_results.append(True)
+    except Exception:
+        log("selftest retrieval-name-noise failed:"); traceback.print_exc()
+        mod_results.append(False)
+
+    # [retrieval-cohort-v1] aggregate scores may only be gated on the same
+    # evaluation queries. Exercise metadata, the pure gate, and the real CLI
+    # against isolated fixtures; production baselines are never touched.
+    try:
+        import contextlib as _ctx_cohort
+        import copy as _copy_cohort
+        import io as _io_cohort
+        from knowledge import eval_retrieval as _eval_cohort
+        _cohort_root = os.path.join(scratch, "retrieval-cohort-v1")
+        _cohort_wu = os.path.join(_cohort_root, "writeups")
+        _cohort_kd = os.path.join(_cohort_root, "skills", "knowledge")
+        os.makedirs(_cohort_wu, exist_ok=True)
+        os.makedirs(_cohort_kd, exist_ok=True)
+        _texts_cohort = {
+            "a.md": "题目: alpha beta gamma delta epsilon zeta\n",
+            "b.md": "题目: one two three four five six\n",
+        }
+        for _fn_cohort, _text_cohort in _texts_cohort.items():
+            with open(os.path.join(_cohort_wu, _fn_cohort), "w",
+                      encoding="utf-8") as _f_cohort:
+                _f_cohort.write(_text_cohort)
+        _cases_cohort = []
+        for _cid_cohort, _src_cohort, _created_cohort in (
+                ("case-a", "a.md", 1), ("case-b", "b.md", 2)):
+            _cases_cohort.append({
+                "id": _cid_cohort, "name": "fixture-" + _cid_cohort,
+                "category": "crypto", "source": _src_cohort,
+                "signals": "shared fixture evidence", "chain": "",
+                "pitfalls": "", "transferable": "", "variants": "",
+                "carrier": "", "attempts": "", "distinct": "",
+                "excludes": "", "created": _created_cohort,
+            })
+        _plain_cohort = _eval_cohort(_cases_cohort, _cohort_wu)
+        assert "cohort" not in _plain_cohort and "per_item" not in _plain_cohort, \
+            "per_item=False compatibility was broken"
+        _first_cohort = _eval_cohort(_cases_cohort, _cohort_wu, per_item=True)
+        _reverse_cohort = _eval_cohort(list(reversed(_cases_cohort)),
+                                       _cohort_wu, per_item=True)
+        assert _first_cohort["evaluable"] == 2 and \
+            len(_first_cohort["per_item"]) == 2
+        assert _first_cohort["cohort"]["fingerprint"] == \
+            _reverse_cohort["cohort"]["fingerprint"], \
+            "case input order changed the cohort identity"
+        assert [q["query_id"] for q in _first_cohort["cohort"]["queries"]] == \
+            ["case-a", "case-b"]
+
+        def _retrieval_view_cohort(result):
+            _view = dict(result["signal"])
+            _view.update({"evaluable": result["evaluable"],
+                          "cohort": result["cohort"]})
+            return _view
+
+        _current_cohort = _retrieval_view_cohort(_first_cohort)
+        _same_cohort = M.gate_metrics({"retrieval": _current_cohort},
+                                      {"retrieval": _current_cohort})
+        assert _same_cohort["passed"] is True and any(
+            c["metric"] == "retrieval_cohort" and c["ok"]
+            for c in _same_cohort["checks"]), _same_cohort
+        with open(os.path.join(_cohort_wu, "b.md"), "w", encoding="utf-8") as _f_cohort:
+            _f_cohort.write("题目: one two three four five seven\n")
+        _changed_result_cohort = _eval_cohort(_cases_cohort, _cohort_wu,
+                                              per_item=True)
+        _changed_cohort = _retrieval_view_cohort(_changed_result_cohort)
+        assert _changed_cohort["cohort"]["fingerprint"] != \
+            _current_cohort["cohort"]["fingerprint"]
+        _bad_cohort = M.gate_metrics({"retrieval": _changed_cohort},
+                                     {"retrieval": _current_cohort})
+        assert _bad_cohort["passed"] is False, _bad_cohort
+        _bad_check_cohort = next(c for c in _bad_cohort["checks"]
+                                 if c["metric"] == "retrieval_cohort")
+        assert not _bad_check_cohort["ok"] and \
+            "INCOMPARABLE" in _bad_check_cohort["note"] and \
+            _bad_check_cohort["details"]["changed"] == ["case-b"], _bad_cohort
+        assert not any(c["metric"] in ("retrieval_top1", "retrieval_top3")
+                       for c in _bad_cohort["checks"]), \
+            "incomparable top-k values must not be gated numerically"
+        _legacy_bad_cohort = M.gate_metrics(
+            {"retrieval": _current_cohort},
+            {"retrieval": {"top1": 0.0, "top3": 0.0, "evaluable": 1}})
+        assert _legacy_bad_cohort["passed"] is False, _legacy_bad_cohort
+        _legacy_ok_cohort = M.gate_metrics(
+            {"retrieval": _current_cohort},
+            {"retrieval": {"top1": 0.0, "top3": 0.0, "evaluable": 2}})
+        assert _legacy_ok_cohort["passed"] is True and \
+            any("LEGACY" in w["note"] for w in _legacy_ok_cohort["warnings"]), \
+            _legacy_ok_cohort
+
+        # Real do_eval_retrieval contract, all under .temp/selftest_modules.
+        with open(os.path.join(_cohort_wu, "b.md"), "w", encoding="utf-8") as _f_cohort:
+            _f_cohort.write(_texts_cohort["b.md"])
+        with open(os.path.join(_cohort_kd, "cases.jsonl"), "w",
+                  encoding="utf-8") as _f_cohort:
+            for _case_cohort in _cases_cohort:
+                _f_cohort.write(json.dumps(_case_cohort, ensure_ascii=False) + "\n")
+        _cohort_base = os.path.join(_cohort_kd, "eval-baseline.json")
+        with open(_cohort_base, "w", encoding="utf-8") as _f_cohort:
+            json.dump({"top1": 0.0, "top3": 0.0, "mrr": 0.0,
+                       "evaluable": 1, "date": "legacy-fixture"}, _f_cohort)
+        with open(_cohort_base, "rb") as _f_cohort:
+            _legacy_bytes_cohort = _f_cohort.read()
+        _old_root_cohort = PROJECT_ROOT
+        _old_path_cohort = path_under_project
+
+        def _project_path_cohort(rel):
+            return os.path.abspath(rel) if os.path.isabs(rel) else \
+                os.path.join(_cohort_root, rel)
+
+        def _run_eval_cohort(save=False):
+            _buf_cohort = _io_cohort.StringIO()
+            with _ctx_cohort.redirect_stdout(_buf_cohort):
+                _rc_cohort = do_eval_retrieval(
+                    _NS(writeups=_cohort_wu, save_baseline=save), cfg)
+            return _rc_cohort, _buf_cohort.getvalue()
+
+        try:
+            globals()["PROJECT_ROOT"] = _cohort_root
+            globals()["path_under_project"] = _project_path_cohort
+            _rc_legacy_cohort, _out_legacy_cohort = _run_eval_cohort()
+            assert _rc_legacy_cohort == 1 and \
+                "FAIL (INCOMPARABLE evaluation cohort)" in _out_legacy_cohort, \
+                _out_legacy_cohort
+            with open(_cohort_base, "rb") as _f_cohort:
+                assert _f_cohort.read() == _legacy_bytes_cohort, \
+                    "ordinary comparison modified the legacy baseline"
+            with open(os.path.join(_cohort_kd, "eval-latest.json"),
+                      "r", encoding="utf-8") as _f_cohort:
+                _latest_cohort = json.load(_f_cohort)
+            assert len(_latest_cohort["per_item"]) == 2 and \
+                _latest_cohort["baseline_comparison"]["status"] == "INCOMPARABLE"
+            with open(_cohort_base, "w", encoding="utf-8") as _f_cohort:
+                json.dump({"top1": 0.0, "top3": 0.0, "mrr": 0.0,
+                           "evaluable": 2, "date": "legacy-fixture"}, _f_cohort)
+            _rc_same_legacy_cohort, _out_same_legacy_cohort = _run_eval_cohort()
+            assert _rc_same_legacy_cohort == 0 and \
+                "LEGACY" in _out_same_legacy_cohort, _out_same_legacy_cohort
+            os.remove(_cohort_base)
+            _rc_init_cohort, _out_init_cohort = _run_eval_cohort(save=True)
+            assert _rc_init_cohort == 0, _out_init_cohort
+            with open(_cohort_base, "r", encoding="utf-8") as _f_cohort:
+                _new_base_cohort = json.load(_f_cohort)
+            assert _new_base_cohort["cohort"]["fingerprint"] == \
+                _first_cohort["cohort"]["fingerprint"] and \
+                len(_new_base_cohort["per_item"]) == 2
+            _rc_new_cohort, _out_new_cohort = _run_eval_cohort()
+            assert _rc_new_cohort == 0 and "cohort   : MATCH" in _out_new_cohort, \
+                _out_new_cohort
+        finally:
+            globals()["PROJECT_ROOT"] = _old_root_cohort
+            globals()["path_under_project"] = _old_path_cohort
+        mod_results.append(True)
+    except Exception:
+        log("selftest retrieval-cohort-gate failed:"); traceback.print_exc()
+        mod_results.append(False)
+
     log("module selftests: %d/%d" % (sum(mod_results), len(mod_results)))
     rc = 0 if (ok == len(results) and results and all(mod_results)) else 1
     return rc
@@ -9819,7 +10055,7 @@ def main():
     # 动作实现全部收口 engine/ablation.py，CLI 只透传。
     p = sub.add_parser("refine")
     p.add_argument("action", nargs="?", default="status",
-                   choices=["plan", "submit", "ablate-begin", "report",
+                   choices=["plan", "submit", "material", "ablate-begin", "report",
                             "eval-submit", "eval-brief", "verdict",
                             "finalize", "status", "list", "abort"])
     p.add_argument("--name", help="plan: 台账目标题名（已解且有 flag 才可精炼）")
@@ -9840,7 +10076,7 @@ def main():
                    help="finalize: 确认写入生产知识库")
     p.add_argument("--limit", type=int, default=50)
     p.add_argument("--as-json", dest="as_json", action="store_true",
-                   help="status/list/verdict: 首行单行 JSON（面板/Host 桥用）")
+                   help="status/list/material/verdict: 首行单行 JSON（面板/Host 桥用）")
 
     p = sub.add_parser("evolve")
     p.add_argument("action", nargs="?", default="status",

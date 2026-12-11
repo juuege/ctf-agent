@@ -737,6 +737,13 @@ def _challenge_row(store, name):
             "summary": r[5] or "", "dir_path": r[6] or ""}
 
 
+def _safe_material_summary(text, flag):
+    """生成材料只给技术摘要；若台账摘要误含本题正解，按已知值精确脱敏。"""
+    summary = str(text or "").strip()
+    secret = str(flag or "").strip()
+    return summary.replace(secret, "[REDACTED-FLAG]") if secret else summary
+
+
 def _case_of(cases, name):
     for c in cases or []:
         if c.get("name") == name:
@@ -780,6 +787,7 @@ def refine_plan(cfg=None, store=None, name="", rounds=2, user_prompt=""):
     ab.trial_new(tid, "refine", name, rounds, user_prompt,
                  {"names": [name], "category": ch["category"],
                   "challenge_id": ch["id"], "flag": ch["flag"],
+                  "summary": _safe_material_summary(ch["summary"], ch["flag"]),
                   "dir_path": ch["dir_path"],
                   "writeup": (case or {}).get("source", "")})
     ab.variant_add(tid, "v0", "%s（现役描述）" % name, "incumbent", origin, "",
@@ -789,7 +797,45 @@ def refine_plan(cfg=None, store=None, name="", rounds=2, user_prompt=""):
     return tid
 
 
-def refine_submit(store, tid, payload_json):
+def refine_material(cfg=None, traj=None, store=None, tid=""):
+    """给 Host 的只读生成材料面：不含正解、题目录、历史尝试或其他题数据。
+
+    旧 trial 没有 scope.summary 时从目标题的当前台账摘要补取；没有任何可靠
+    材料就失败，绝不靠生成 agent 搜索生产知识库或借用其他题内容。
+    """
+    ab = store or AblationStore()
+    trial = ab.trial_get(tid)
+    if not trial or trial["kind"] != "refine":
+        raise ValueError("no such refine trial: %s" % tid)
+    scope = trial.get("scope", {}) or {}
+    summary = _safe_material_summary(scope.get("summary"), scope.get("flag"))
+    ch = None
+    if not summary:
+        ch = _challenge_row(traj or _load_traj(cfg), trial["target"])
+        if ch:
+            summary = _safe_material_summary(ch["summary"], ch["flag"])
+    writeup = str(scope.get("writeup") or "").strip()
+    writeup_path = ""
+    if writeup:
+        root = os.path.abspath(os.path.join(ENGINE_ROOT, "writeups"))
+        candidate = os.path.abspath(os.path.join(root, writeup))
+        try:
+            inside = os.path.commonpath([root, candidate]) == root
+        except ValueError:
+            inside = False
+        if not inside or not os.path.isfile(candidate):
+            raise ValueError("目标题 writeup 不存在或越出 writeups 目录：%s" % writeup)
+        writeup_path = candidate
+    if not summary and not writeup_path:
+        raise ValueError("没有可用材料：目标题台账摘要与有效 writeup 均为空；"
+                         "已拒绝派发，禁止猜测或借用其他题内容")
+    return {"trial": tid, "target": trial["target"],
+            "category": scope.get("category") or (ch or {}).get("category") or "misc",
+            "summary": summary, "writeup_path": writeup_path,
+            "user_prompt": trial.get("user_prompt") or ""}
+
+
+def refine_submit(store=None, tid="", payload_json=""):
     """gen 预设 agent 的候选提交入口。schema 强校验：payload 每字段非空 +
     direction 必填（判优时区分“思路不同/表达不同”的依据）。"""
     try:
@@ -1565,13 +1611,19 @@ def trial_status(store=None, tid=""):
         }
     rounds_planned = int(trial["rounds"] or 1)
     want_runs = rounds_planned * max(len(variants), 1)
+    # 对外状态只是只读投影：正解仍留在 trial_get() 的内部 scope 供物理裁判，
+    # 但不随 ablation status 暴露给生成/评价会话；摘要若误含同值也一并脱敏。
+    public_scope = dict(trial.get("scope", {}) or {})
+    secret = public_scope.pop("flag", "")
+    if "summary" in public_scope:
+        public_scope["summary"] = _safe_material_summary(public_scope["summary"], secret)
     t = {"trial": trial["id"], "kind": trial["kind"],
          "target": trial["target"],
          "target_label": (EVOLVE_TARGETS.get(trial["target"], {})
                           .get("label", trial["target"])),
          "status": trial["status"], "rounds": trial["rounds"],
          "round_done": trial["round_done"], "user_prompt": trial["user_prompt"],
-         "scope": trial.get("scope", {}),
+         "scope": public_scope,
           "runs_planned": want_runs,
           # evolve 会话口径复测中（变体临时应用未 release）：面板高亮提醒。
           "hold": (_hold_snapshot(tid) if trial["kind"] == "evolve" else None),
@@ -1762,6 +1814,52 @@ def selftest(root=None):
                  "payload": {k: "x" for k in REFINE_FIELDS}}]
         added = refine_submit(store=st, tid="ab-0006", payload_json=json.dumps(good))
         assert len(added) == 1 and added[0]["vid"] == "v1"
+
+    def t_refine_default_store_binding():
+        # 生产 CLI（ctfpilot.do_refine）按关键字只传 tid/payload_json；
+        # 默认 AblationStore 必须可用，且本用例由 selftest 的 MEMORY_DIR 隔离。
+        st = AblationStore()
+        st.trial_new("ab-default-store", "refine", "s", 1, "", {})
+        st.variant_add("ab-default-store", "v0", "inc", "incumbent", "current", "", {})
+        good = [{"direction": "A", "name": "default-store",
+                 "payload": {k: "x" for k in REFINE_FIELDS}}]
+        added = refine_submit(tid="ab-default-store", payload_json=json.dumps(good))
+        assert len(added) == 1 and added[0]["vid"] == "v1"
+        assert st.trial_get("ab-default-store")["status"] == "generated"
+
+    def t_refine_material_safe():
+        # 旧 trial 的 scope 没有摘要；安全材料接口应从台账补取，且不透传正解。
+        from memory.trajstore import TrajStore
+        ts = TrajStore(os.path.join(tmp, "material-traj.sqlite"))
+        cid = ts.new_challenge("material-safe", "crypto", "", "auto",
+                               "safe-ledger-summary")
+        ts.finish_challenge(cid, 1, "flag{synthetic-material-secret}")
+        st = AblationStore(os.path.join(tmp, "ab-material.sqlite"))
+        st.trial_new("ab-material", "refine", "material-safe", 1, "",
+                     {"category": "crypto", "flag": "flag{synthetic-material-secret}"})
+        out = refine_material(traj=ts, store=st, tid="ab-material")
+        assert out["summary"] == "safe-ledger-summary"
+        assert "flag" not in out
+        assert "synthetic-material-secret" not in json.dumps(out)
+        st.trial_new("ab-no-material", "refine", "not-in-ledger", 1, "", {})
+        try:
+            refine_material(traj=ts, store=st, tid="ab-no-material")
+            raise AssertionError("无摘要且无 writeup 时必须拒绝生成")
+        except ValueError as e:
+            assert "没有可用材料" in str(e)
+
+    def t_trial_status_redacts_flag():
+        st = AblationStore(os.path.join(tmp, "ab-status.sqlite"))
+        st.trial_new("ab-status", "refine", "status-safe", 1, "",
+                     {"category": "misc", "summary": "safe-summary",
+                      "flag": "flag{synthetic-status-secret}"})
+        st.variant_add("ab-status", "v0", "inc", "incumbent", "current", "", {})
+        out = trial_status(store=st, tid="ab-status")
+        assert "flag" not in out["scope"]
+        assert "synthetic-status-secret" not in json.dumps(out)
+        assert out["scope"]["summary"] == "safe-summary"
+        # 仅净化输出副本；内部 trial_get 仍须拿到正解供物理复核。
+        assert st.trial_get("ab-status")["scope"]["flag"] == "flag{synthetic-status-secret}"
 
     def t_kb_isolation():
         st = AblationStore(os.path.join(tmp, "ab-0007.sqlite"))
@@ -1962,6 +2060,9 @@ def selftest(root=None):
             ("verdict-优势门限", t_verdict_no_margin),
             ("verdict-消融未齐拒绝", t_verdict_incomplete),
             ("refine-候选schema守门", t_refine_schema_guard),
+            ("refine-生产CLI默认store绑定", t_refine_default_store_binding),
+            ("refine-安全材料补取与零flag", t_refine_material_safe),
+            ("status-输出脱敏且保留内部正解", t_trial_status_redacts_flag),
             ("kb-影子隔离零污染", t_kb_isolation),
             ("report-物理复核(flag/token/steps/耗时)", t_report_physical_check),
             ("evolve-目标注册表完整性", t_evolve_targets_guard),

@@ -165,7 +165,11 @@ window.__ModuleLoader__.load({
       'refineryRoleNote': '分工：这里优化「题库 / 经验卡 / 探测器」；插件、对话预设等工装本身在「系统演进」。',
       'arenaTitle': '演练台账',
       'arenaFormTitle': '手工记练',
+      'arenaOpenBtn': '+ 手工记练',
+      'arenaOpenHint': '打开弹窗，补记一次演练结果；关闭弹窗不会清空尚未提交的内容。',
       'arenaFormSub': '补记一次演练（引擎要求题目名 + 分类）',
+      'arenaCancel': '取消',
+      'arenaCloseDialog': '关闭手工记练弹窗',
       'arenaSub': '练兵台账独立于生产账本，只记录刻意的演练结果',
       'arenaNamePh': '题目名',
       'arenaCatPh': '分类（crypto / web / misc …）',
@@ -215,10 +219,10 @@ window.__ModuleLoader__.load({
       'redrillDiagHint': '一键运维快照：引擎环境/state/沙箱/ops 日志尾部/最近错误 + Host 侧 staging 与注入事件',
       'redrillRecentErrors': '最近引擎错误',
       // —— 消融工作流（2026-12-01 题库精炼/系统演进重做：共用统一消融引擎）——
-      'ablRefineryTitle': '知识精炼 · 消融工作流',
-      'ablRefinerySub': '选题 → 「知识生成」预设产出多个候选描述 → ctf-quick 同一环境逐变体多轮消融 → 「评价官」独立评审 → 择优进生产知识库（异思路转备选库，纯表达重复删除）',
-      'ablEvolutionTitle': '演进工作台 · 万物皆可演进',
-      'ablEvolutionSub': '选目标（解业主引擎 / 会话预设 / 精炼harness / 插件自身UIUX与数据架构）→「创造模式」出候选 → 机器口径 eval-suite + 会话口径 ctf-quick 双通道消融 → 评价 → RSI version-chain 采纳',
+      'ablRefineryTitle': '知识精炼工作台',
+      'ablRefinerySub': '为已解题目生成候选经验，经多轮消融与独立评价后再入库。',
+      'ablEvolutionTitle': '演进工作台',
+      'ablEvolutionSub': '为引擎、预设或插件创建实验档案；完成评测与复测后，再由人审采纳。',
       'ablStepPlan': '建档',
       'ablStepGen': '生成候选',
       'ablStepAblate': '消融测试',
@@ -228,14 +232,19 @@ window.__ModuleLoader__.load({
       'ablPickChallengePh': '搜索题目名…',
       'ablRounds': '消融轮数',
       'ablPickTarget': '演进目标',
+      'ablTargetsFailed': '演进目标读取失败：',
+      'ablTargetsStale': '目标列表刷新失败，当前显示上次结果：',
+      'ablTargetsBadShape': '接口未返回 JSON 目标列表；请完全重启客户端，使新 Host 与面板同时生效。',
+      'ablTargetsEmpty': '暂无已注册的演进目标，请检查引擎注册表后重试。',
+      'ablSolvedEmpty': '未读取到已解题目：请先刷新看板，或在「知识库」确认题目台账可用。',
       'ablGoalHot': '热生效',
       'ablGoalWarm': '重启生效',
       'ablGoalFreeze': '会话复测题集（可选，选 1-3 道已解题）',
-      'ablPromptLegend': '额外指示（可选，不占主流程）',
+      'ablPromptLegend': '额外指示（可选）',
       'ablPromptPh': '给生成/创造/评价的额外提示词：侧重方向、风格、约束…（仅派发时随协议带给 agent）',
       'ablNewTrialBtn': '建立精炼档案',
       'ablNewEvolveBtn': '建立演进档案',
-      'ablTrialEmpty': '还没有进行中的档案：上方选题/选目标后「建档」开始',
+      'ablTrialEmpty': '还没有选中档案。点击「新建档案」开始，或展开「历史档案」继续已有实验。',
       'ablTrialLabel': '当前档案',
       'ablBtnGenRefine': '✨ 生成候选描述',
       'ablBtnGenEvolve': '✨ 派发创造模式',
@@ -279,6 +288,33 @@ window.__ModuleLoader__.load({
       'ablVerdictNotes': '判优门：①全对（错答案/评价fail一票否决）②综合分比现役优 ≥3%（耗时0.35 · token0.30 · 步数0.20 · 复杂度0.15）③异思路转备选库、纯表达重复删除',
       'ablHoldNote': '变体已临时应用到生产位（复测期间生效）——测完记得「结束复测并还原」',
       'ablHistTitle': '历史档案（点击切换）',
+      'ablNewArchive': '新建档案',
+      'ablFlowLabel': '实验流程',
+      'ablMoreControls': '全部运行控制',
+      'ablMetricsFold': '指标与判优（{n}）',
+      'ablHistoryFold': '历史档案（{n}）',
+      'ablNoPrimary': '当前没有可推荐的下一步；可展开「全部运行控制」查看可用操作。',
+      'ablWizardTitleRefine': '新建精炼档案',
+      'ablWizardTitleEvolve': '新建演进档案',
+      'ablWizardClose': '关闭建档弹窗',
+      'ablWizardProgress': '建档步骤，当前第 {step} 步，共 3 步',
+      'ablWizardStepTarget': '选择对象',
+      'ablWizardStepConfig': '实验配置',
+      'ablWizardStepReview': '核对并创建',
+      'ablWizardStepProgress': '第 {step} 步，共 3 步 · {label}',
+      'ablWizardNextConfig': '下一步：实验配置',
+      'ablWizardNextReview': '下一步：核对档案',
+      'ablWizardBack': '上一步',
+      'ablWizardCancel': '取消',
+      'ablPickChallengeRequired': '请选择一道已解题。',
+      'ablPickTargetRequired': '请选择一个演进目标。',
+      'ablWizardReviewTarget': '实验对象',
+      'ablWizardReviewFreeze': '会话复测题集',
+      'ablWizardReviewPrompt': '额外指示',
+      'ablWizardFreezeEmpty': '不使用',
+      'ablWizardPromptSet': '已填写',
+      'ablWizardPromptEmpty': '未填写',
+      'ablWizardCreateNote': '仅创建档案，不会自动派发任务。创建后返回工作台，由你明确启动下一步。',
       'ablNeedTrial': '还没有档案：先建档',
       'ablFreezeNone': '未设',
       'ablGateLegend': '判优门：快优先（耗时/tokens/步数/复杂度加权）+ 准确率一票否决',
@@ -299,18 +335,38 @@ window.__ModuleLoader__.load({
       'opsSub': '只读诊断：引擎 / 解释器 / 账本 / 预设 / 日志一屏看清；输出可直接交给 AI 运维。',
       'opsBtnDoctor': '一键体检',
       'opsBtnLogs': '错误日志',
-      'opsBtnPreset': '预设审计',
-      'opsBtnCopy': '复制结果',
+      'opsBtnPreset': '检查解题预设',
+      'opsBtnCopy': '复制原始结果',
       'opsCopied': '已复制',
-      'opsEmpty': '点上方按钮运行一次诊断（只读，不改任何状态）。',
+      'opsEmpty': '点上方按钮运行一次只读诊断；先看结论，需要排查时再展开原始输出。',
       'opsBusy': '诊断中…',
       'opsFailed': '诊断失败：',
-      'opsDoctorHint': '检查引擎目录、Python、账本、网关、预设与最近错误；失败项以 ✗ 标记。',
+      'opsDoctorHint': '检查引擎目录、Python、账本、网关、预设与最近错误；只读，不会自动修复。',
       'opsLogHint': '读取 ctfpilot-errors.log 尾部；完整机器可读事件在 ctfpilot-ops.log。',
-      'opsPresetHint': '检查 agentPresets 服务、roster 与三个 CTF 预设的 resolve 结果。',
+      'opsPresetHint': '只读定位预设未注册、组合损坏、解析失败或当前会话锁定；不会切换或改写预设。',
+      'opsRaw': '查看原始诊断输出',
+      'opsRunError': '诊断执行失败',
+      'opsRunErrorSub': '未获得可读的诊断结果。请展开原始输出排查后重试；面板不会自动修复或修改配置。',
+      'opsDoctorPass': '体检通过：未发现失败项',
+      'opsDoctorWarn': '体检完成：通过，但有警告',
+      'opsDoctorFail': '体检未通过：有项目需要处理',
+      'opsDoctorError': '体检结果无法识别',
+      'opsDoctorNote': '这是只读检查，不会自动修复或改写预设。失败项与警告已优先列出。',
+      'opsTerminalNote': '输出包含 waiting for terminals：这是外部终端服务依赖尚未就绪，不等同于题库或 Python 引擎损坏；请恢复对应终端连接后复查。',
+      'opsPresetPass': '预设检查通过：三个 CTF 预设均可解析',
+      'opsPresetFail': '预设检查发现问题',
+      'opsPresetNote': '用于定位预设未注册、组合损坏、解析失败或会话锁定；只读，不会自动切换或改写预设。',
+      'opsLogsWithErrors': '已读取日志：发现错误记录',
+      'opsLogsEmpty': '已读取日志：暂无错误记录',
+      'opsLogsNote': '这里展示历史错误尾部，不代表当前所有功能都失败。请结合时间与命令定位，原始日志默认折叠。',
       'researchTitle': '知识研究队列',
-      'researchSub': '人引导的学习专题：两条证据指针且草稿通过校验后才入知识库',
-      'researchEmpty': '暂无研究专题：与助手对话，让引擎 add 一个专题',
+      'researchSub': '把论文、开源项目或实验假设先放进待验证队列：两条证据指针且草稿通过结构校验后，才放行入库路由。',
+      'researchHowTitle': '它解决什么问题',
+      'researchHow': '先沉淀候选机制与证据，避免未经本域复现就改生产库。队列不会自动联网抓取，也不会自动修改题库或引擎。',
+      'researchStep1': '添加专题：在对话中给出论文、项目或假设，让助手执行 /ctf-research add。',
+      'researchStep2': '补证据与草稿：登记本地文件、URL 或 writeup 指针，至少两条，并填好自动生成的研究草稿。',
+      'researchStep3': '校验后入库：运行 /ctf-research ingest 做双门校验，再按输出命令人工学习并重建知识库。',
+      'researchEmpty': '暂无专题。可在对话中发送：“把这篇论文加入 CTFPilot 研究队列，先只做资料调研，不改生产库”，并附上链接。',
       'researchEvidence': '证据',
       'researchStQueued': '排队中',
       'researchStDrafting': '草拟中',
@@ -411,10 +467,20 @@ window.__ModuleLoader__.load({
       'pwRetryBusy': '补记账中…',
       'pwGoDoctor': '去体检',
       'pwNone': '暂无待补战绩。',
-      // —— 题库精炼：回归门禁按钮（0.4.3 唯一零 UI 命令补齐）——
-      'arenaEvalBtn': '回归门禁',
-      'arenaEvalBusy': '门禁运行中…',
-      'arenaEvalHint': '改动知识库/探测器后运行的六维回归门禁（预计 1~3 分钟，结果在下方回执区显示；PASS 才算改没改坏）',
+      // —— 题库精炼：只读质量检查（不会重置基线）——
+      'arenaEvalTitle': '题库质量检查',
+      'arenaEvalSub': '检查题库能否正常自检、检索是否退化、知识卡是否意外减少或丢失识别信号。与批量重刷无关，也不会自动修改题库或重对齐基线。',
+      'arenaEvalBtn': '检查题库质量',
+      'arenaEvalBusy': '正在检查题库质量…',
+      'arenaEvalHint': '改动知识卡、检索逻辑或探测器后运行。通常需 1~3 分钟；只读检查，不带 --save-baseline，不会重置基线。',
+      'arenaEvalPass': '检查通过：未发现阻断性回归',
+      'arenaEvalFail': '检查未通过：请先处理下列项目',
+      'arenaEvalError': '检查执行失败：未获得有效门禁结论',
+      'arenaEvalPassSub': '引擎结论为 PASS。本次仅检查，没有修改题库或基线。',
+      'arenaEvalFailSub': '引擎结论保持 FAIL；请先修复失败项再复查。本次没有重置基线。',
+      'arenaEvalErrorSub': '命令没有正常完成，或输出中缺少 RESULT: PASS/FAIL。请展开原始输出排查。',
+      'arenaEvalRaw': '查看原始引擎输出',
+      'arenaEvalEmpty': '尚未运行检查。修改题库后建议运行一次；FAIL 不代表界面崩溃，而是质量门禁未满足。',
       'solvingRefresh': '刷新快照',
       'solvingEmpty': '暂无在解题的会话：用主面板的「开始解题」标签发起一题即可。',
       'solvingRunning': '运行中',
@@ -579,7 +645,11 @@ window.__ModuleLoader__.load({
       'arenaTitle': 'Practice Ledger',
       'arenaSub': 'Practice data is kept separate from the production ledger; only deliberate drill results land here',
       'arenaFormTitle': 'Manual drill entry',
+      'arenaOpenBtn': '+ Manual drill entry',
+      'arenaOpenHint': 'Open a dialog to backfill one drill. Closing it keeps the unsubmitted fields.',
       'arenaFormSub': 'Backfill one drill (the engine requires both challenge name and category)',
+      'arenaCancel': 'Cancel',
+      'arenaCloseDialog': 'Close manual drill dialog',
       'arenaNamePh': 'challenge name',
       'arenaCatPh': 'category (crypto / web / misc …)',
       'arenaRecFail': 'solved this attempt: no',
@@ -620,10 +690,10 @@ window.__ModuleLoader__.load({
       'redrillDiagHint': 'One-shot ops snapshot: engine env/state/sandbox/ops-log tail/recent errors + host-side staging & injection events',
       'redrillRecentErrors': 'recent engine errors',
       // —— Ablation workflow (2026-12-01 refinery/evolution rebuild)——
-      'ablRefineryTitle': 'Knowledge Refinery · Ablation Workflow',
-      'ablRefinerySub': 'Pick a solved challenge → the knowledge-engineer preset drafts N candidate descriptions → ctf-quick ablation rounds on a shadow KB → the evaluation officer judges → champion lands in the production KB (different-direction losers to the alternate library, expression-only dupes dropped)',
-      'ablEvolutionTitle': 'Evolution Bench · Evolve Anything',
-      'ablEvolutionSub': 'Pick a target (solve harness / session presets / refinery harness / the plugin UI-UX and data architecture itself) → create-mode authors candidates → engine eval-suite plus ctf-quick session re-test → evaluate → adopt via the RSI version-chain',
+      'ablRefineryTitle': 'Knowledge Refinery',
+      'ablRefinerySub': 'Generate candidate lessons for solved challenges, then admit them only after repeated ablation and independent review.',
+      'ablEvolutionTitle': 'Evolution Bench',
+      'ablEvolutionSub': 'Create an experiment for the engine, presets, or plugin. Human review happens only after evaluation and re-testing.',
       'ablStepPlan': 'Plan',
       'ablStepGen': 'Generate',
       'ablStepAblate': 'Ablate',
@@ -633,14 +703,19 @@ window.__ModuleLoader__.load({
       'ablPickChallengePh': 'search challenge name…',
       'ablRounds': 'ablation rounds',
       'ablPickTarget': 'Evolution target',
+      'ablTargetsFailed': 'Could not load evolution targets: ',
+      'ablTargetsStale': 'Target refresh failed; showing the last result: ',
+      'ablTargetsBadShape': 'The command did not return a JSON target list. Fully restart the client so the new Host and panel load together.',
+      'ablTargetsEmpty': 'No evolution targets are registered. Check the engine registry and retry.',
+      'ablSolvedEmpty': 'No solved challenges were loaded. Refresh the dashboard or check the challenge ledger in Knowledge.',
       'ablGoalHot': 'hot',
       'ablGoalWarm': 'restart to apply',
       'ablGoalFreeze': 'Session re-test set (optional, 1-3 solved challenges)',
-      'ablPromptLegend': 'Extra instructions (optional, folded away)',
+      'ablPromptLegend': 'Extra instructions (optional)',
       'ablPromptPh': 'Extra prompt for gen/create/evaluate agents: focus, style, constraints… (delivered with the dispatch protocol only)',
       'ablNewTrialBtn': 'Create refinery trial',
       'ablNewEvolveBtn': 'Create evolution trial',
-      'ablTrialEmpty': 'No active trial: pick above and press create to start',
+      'ablTrialEmpty': 'No trial is selected. Create a new trial or expand Past trials to continue an existing experiment.',
       'ablTrialLabel': 'Active trial',
       'ablBtnGenRefine': '✨ Generate candidates',
       'ablBtnGenEvolve': '✨ Dispatch create mode',
@@ -684,6 +759,33 @@ window.__ModuleLoader__.load({
       'ablVerdictNotes': 'Gates: ① all-correct (wrong answers / evaluator fail are hard vetoes) ② score ≥3% better than incumbent (time .35 · tokens .30 · steps .20 · complexity .15) ③ different-direction losers to the alternate library, expression-only dupes dropped',
       'ablHoldNote': 'Variant temporarily applied to production for the re-test — remember to finish & rollback afterwards',
       'ablHistTitle': 'Past trials (click to switch)',
+      'ablNewArchive': 'New trial',
+      'ablFlowLabel': 'Experiment workflow',
+      'ablMoreControls': 'All run controls',
+      'ablMetricsFold': 'Metrics and verdict ({n})',
+      'ablHistoryFold': 'Past trials ({n})',
+      'ablNoPrimary': 'No recommended next action. Expand All run controls to review available operations.',
+      'ablWizardTitleRefine': 'New refinery trial',
+      'ablWizardTitleEvolve': 'New evolution trial',
+      'ablWizardClose': 'Close trial wizard',
+      'ablWizardProgress': 'Trial setup, step {step} of 3',
+      'ablWizardStepTarget': 'Choose target',
+      'ablWizardStepConfig': 'Configure experiment',
+      'ablWizardStepReview': 'Review and create',
+      'ablWizardStepProgress': 'Step {step} of 3 · {label}',
+      'ablWizardNextConfig': 'Next: configuration',
+      'ablWizardNextReview': 'Next: review trial',
+      'ablWizardBack': 'Back',
+      'ablWizardCancel': 'Cancel',
+      'ablPickChallengeRequired': 'Choose a solved challenge.',
+      'ablPickTargetRequired': 'Choose an evolution target.',
+      'ablWizardReviewTarget': 'Target',
+      'ablWizardReviewFreeze': 'Session re-test set',
+      'ablWizardReviewPrompt': 'Extra instructions',
+      'ablWizardFreezeEmpty': 'None',
+      'ablWizardPromptSet': 'Provided',
+      'ablWizardPromptEmpty': 'None',
+      'ablWizardCreateNote': 'This only creates the trial; it does not dispatch work. Return to the bench and explicitly start the next step.',
       'ablNeedTrial': 'No trial yet (plan first)',
       'ablFreezeNone': 'none',
       'ablGateLegend': 'Verdict gates: speed-first weighted score + correctness hard veto',
@@ -711,18 +813,38 @@ window.__ModuleLoader__.load({
       'opsSub': 'Read-only diagnostics: engine / interpreter / ledger / presets / logs at a glance; the output is ready to hand to an AI operator.',
       'opsBtnDoctor': 'Run checkup',
       'opsBtnLogs': 'Error log',
-      'opsBtnPreset': 'Preset audit',
-      'opsBtnCopy': 'Copy result',
+      'opsBtnPreset': 'Check solving presets',
+      'opsBtnCopy': 'Copy raw result',
       'opsCopied': 'Copied',
-      'opsEmpty': 'Run a checkup above (read-only; changes nothing).',
+      'opsEmpty': 'Run a read-only check above. Review the conclusion first and expand raw output only when needed.',
       'opsBusy': 'Checking…',
       'opsFailed': 'Checkup failed: ',
-      'opsDoctorHint': 'Checks engine dir, Python, ledger, gateway, presets and recent errors; failures are marked ✗.',
+      'opsDoctorHint': 'Checks engine dir, Python, ledger, gateway, presets and recent errors. Read-only; never auto-repairs.',
       'opsLogHint': 'Tails ctfpilot-errors.log; full machine-readable events live in ctfpilot-ops.log.',
-      'opsPresetHint': 'Checks the agentPresets service, roster, and resolve results for the three CTF presets.',
+      'opsPresetHint': 'Read-only diagnosis for missing presets, broken compositions, resolve failures, or a locked session; never switches or rewrites presets.',
+      'opsRaw': 'View raw diagnostic output',
+      'opsRunError': 'Diagnostic failed to run',
+      'opsRunErrorSub': 'No readable diagnostic result was returned. Expand raw output, diagnose, and retry; the panel never auto-repairs or changes configuration.',
+      'opsDoctorPass': 'Checkup passed: no failed checks',
+      'opsDoctorWarn': 'Checkup passed with warnings',
+      'opsDoctorFail': 'Checkup failed: items need attention',
+      'opsDoctorError': 'Checkup result is not recognizable',
+      'opsDoctorNote': 'This read-only check never auto-repairs or rewrites presets. Failures and warnings are listed first.',
+      'opsTerminalNote': 'The output contains waiting for terminals: an external terminal-service dependency is not ready. This is not equivalent to a damaged knowledge library or Python engine; restore the relevant terminal connection and rerun.',
+      'opsPresetPass': 'Preset check passed: all three CTF presets resolve',
+      'opsPresetFail': 'Preset check found problems',
+      'opsPresetNote': 'Diagnoses missing presets, broken compositions, resolve failures, or session locks. Read-only: never switches or rewrites presets.',
+      'opsLogsWithErrors': 'Log loaded: error entries found',
+      'opsLogsEmpty': 'Log loaded: no error entries',
+      'opsLogsNote': 'This is a historical error tail, not a verdict that every feature is currently broken. Use timestamps and commands to locate issues; raw logs are collapsed.',
       'researchTitle': 'Knowledge Research Queue',
-      'researchSub': 'Human-guided study topics: only enter the knowledge base once two evidence pointers exist and the draft passes validation',
-      'researchEmpty': 'No research topics yet: ask the assistant to have the engine add one',
+      'researchSub': 'Stage papers, open-source projects, or hypotheses for validation: two evidence pointers and a structurally valid draft are required before the ingest route opens.',
+      'researchHowTitle': 'Why this queue exists',
+      'researchHow': 'Collect candidate mechanisms and evidence before changing production based on unverified results. The queue neither crawls the web nor modifies the library or engine automatically.',
+      'researchStep1': 'Add a topic: give the assistant a paper, project, or hypothesis and ask it to run /ctf-research add.',
+      'researchStep2': 'Add evidence and finish the draft: register at least two local-file, URL, or writeup pointers and complete the generated research draft.',
+      'researchStep3': 'Validate before ingest: run /ctf-research ingest for both gates, then follow its commands to learn and rebuild the knowledge library manually.',
+      'researchEmpty': 'No topics yet. In chat, send: "Add this paper to the CTFPilot research queue for research only; do not change production", and include the link.',
       'researchEvidence': 'evidence',
       'researchStQueued': 'queued',
       'researchStDrafting': 'drafting',
@@ -820,9 +942,19 @@ window.__ModuleLoader__.load({
       'pwRetryBusy': 'Replaying…',
       'pwGoDoctor': 'Health check',
       'pwNone': 'Nothing pending.',
-      'arenaEvalBtn': 'Regression gate',
-      'arenaEvalBusy': 'Gate running…',
-      'arenaEvalHint': 'Six-dimension regression gate after changing knowledge/detectors (usually 1-3 minutes; verdict appears below; only PASS means the change is safe)',
+      'arenaEvalTitle': 'Knowledge Quality Check',
+      'arenaEvalSub': 'Checks engine self-tests, retrieval regressions, shrinking knowledge, and missing recognition signals. It is separate from batch re-drill and never changes the library or realigns baselines automatically.',
+      'arenaEvalBtn': 'Check knowledge quality',
+      'arenaEvalBusy': 'Checking knowledge quality…',
+      'arenaEvalHint': 'Run after changing lesson cards, retrieval, or detectors. Usually takes 1–3 minutes. Read-only: never passes --save-baseline or resets a baseline.',
+      'arenaEvalPass': 'Passed: no blocking regression found',
+      'arenaEvalFail': 'Failed: address the items below',
+      'arenaEvalError': 'Check failed to complete: no valid gate verdict',
+      'arenaEvalPassSub': 'The engine returned PASS. This read-only run did not change the library or baselines.',
+      'arenaEvalFailSub': 'The engine verdict remains FAIL. Fix the failed items and rerun; this run did not reset any baseline.',
+      'arenaEvalErrorSub': 'The command did not finish normally, or its output has no RESULT: PASS/FAIL. Expand the raw output to diagnose.',
+      'arenaEvalRaw': 'View raw engine output',
+      'arenaEvalEmpty': 'No check has run yet. Run one after library changes. FAIL means a quality gate was not met, not that the panel crashed.',
       'solvingRefresh': 'Refresh snapshot',
       'solvingEmpty': 'No snapshot yet: launch a challenge via the Start-Solving tab above',
       'solvingRunning': 'running',
@@ -914,7 +1046,7 @@ window.__ModuleLoader__.load({
           { scene: { zh: '考核结果审计与收尾归档', en: 'Audit exam results and finalize' }, where: { zh: '「题库精炼」标签 → 审计/收尾按钮', en: 'Library Refinery tab → audit/finalize buttons' }, cmd: '/ctf-redrill-audit' },
           { scene: { zh: '考核收尾（结算写回）', en: 'Exam finalization write-back' }, where: { zh: '「题库精炼」标签 → 收尾按钮', en: 'Library Refinery tab → finalize button' }, cmd: '/ctf-redrill-finalize' },
           { scene: { zh: '考核链路诊断（卡住时定位）', en: 'Diagnose a stuck exam pipeline' }, where: { zh: '「题库精炼」标签 → 诊断按钮', en: 'Library Refinery tab → diagnose button' }, cmd: '/ctf-redrill-diag' },
-          { scene: { zh: '知识库六维回归门禁（改卡片/探测器后必跑）', en: 'Six-dimension retrieval regression gate' }, where: { zh: '「题库精炼」标签 → 回归门禁按钮', en: 'Library Refinery tab → regression gate button' }, cmd: '/ctf-eval-suite' },
+          { scene: { zh: '题库质量六维检查（改卡片/检索/探测器后必跑）', en: 'Six-dimension knowledge quality check' }, where: { zh: '「题库精炼」→「批量重刷」→ 题库质量检查', en: 'Library Refinery → Batch Re-drill → Knowledge Quality Check' }, cmd: '/ctf-eval-suite' },
           { scene: { zh: '知识精炼全链：建档/生成候选/消融/评价/判优/入库', en: 'Knowledge refinery full chain: plan/gen/ablate/eval/verdict/finalize' }, where: { zh: '「题库精炼」标签 → 知识精炼工作台', en: 'Library Refinery tab → refinery workbench' }, cmd: '/ctf-refine' },
         ],
       },
@@ -924,7 +1056,7 @@ window.__ModuleLoader__.load({
           { scene: { zh: '工具健康快检 / 单装/更/卸 / 一键全装', en: 'Tool probe / install / update / uninstall / install-all' }, where: { zh: '「工具管理」标签（未装数有角标）', en: 'Tools tab (missing count is badged)' }, cmd: '/ctf-tools' },
           { scene: { zh: '一键体检：引擎/Python/账本/网关/预设/日志', en: 'One-shot health check: engine/Python/ledger/gateway/presets/logs' }, where: { zh: '「系统演进」标签 → 工装体检按钮', en: 'System Evolution tab → health check button' }, cmd: '/ctf-doctor' },
           { scene: { zh: '看引擎错误日志 / ops 运维流水', en: 'Read engine error / ops logs' }, where: { zh: '「系统演进」标签 → 日志按钮', en: 'System Evolution tab → logs button' }, cmd: '/ctf-logs' },
-          { scene: { zh: '三个 CTF 预设的解析诊断', en: 'Diagnose the three CTF agent presets' }, where: { zh: '「系统演进」标签 → 预设审计按钮', en: 'System Evolution tab → preset audit button' }, cmd: '/ctf-preset-audit' },
+          { scene: { zh: '三个 CTF 预设的只读解析诊断', en: 'Read-only diagnosis for the three CTF agent presets' }, where: { zh: '「系统演进」标签 → 检查解题预设按钮', en: 'System Evolution tab → Check solving presets button' }, cmd: '/ctf-preset-audit' },
           { scene: { zh: '引擎自我改进提案的人审（采纳/驳回）', en: 'Human review of engine self-improvement proposals' }, where: { zh: '「系统演进」标签 → 提案卡片', en: 'System Evolution tab → proposal cards' }, cmd: '/ctf-rsi' },
           { scene: { zh: '万物演进：规划/创造/消融/评价/采纳（harness·预设·插件自身）', en: 'Evolve anything: plan/create/ablate/evaluate/adopt (harness, presets, plugin itself)' }, where: { zh: '「系统演进」标签 → 演进工作台', en: 'System Evolution tab → evolution bench' }, cmd: '/ctf-evolve' },
           { scene: { zh: '研究队列：添加草稿/补证据/入库', en: 'Research queue: draft, evidence, ingest' }, where: { zh: '「系统演进」标签 → 研究队列卡片', en: 'System Evolution tab → research card' }, cmd: '/ctf-research' },
@@ -1109,7 +1241,40 @@ window.__ModuleLoader__.load({
 .ctfp-kpi__u{font-size:11.5px;font-weight:500;letter-spacing:0;color:var(--dsw-alias-label-secondary,#667085);flex:none}
 .ctfp-kpi__l{font-size:11.5px;color:var(--dsw-alias-label-secondary,#667085);letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ctfp-section{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:var(--ctfp-radius);background:var(--dsw-alias-bg-layer-2,#eef1f6);padding:12px 14px;min-width:0}
-/* —— 消融工作流（refine/evolve 工作台，2026-12-01）—— */
+/* —— 消融工作流（当前状态优先 + 三步建档弹窗）—— */
+.ctfp-btn--primary{border-color:var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 10%,transparent);font-weight:650}
+.ctfp-actionbar{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
+.ctfp-workbench{display:flex;flex-direction:column;gap:8px;min-width:0}
+.ctfp-workbench__head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ctfp-workbench__identity{min-width:0}
+.ctfp-workbench__title{font-size:15px;font-weight:680;line-height:1.45;overflow-wrap:anywhere}
+.ctfp-workbench__meta{font-size:12px;color:var(--dsw-alias-label-secondary,#667085);overflow-wrap:anywhere}
+.ctfp-workbench__hint{margin:0}
+.ctfp-primary-actions{margin-top:0}
+.ctfp-foldbody{padding:4px 0 8px}
+.ctfp-field{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ctfp-field>label,.ctfp-field__label{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-field .ctfp-search{margin:0}
+.ctfp-field__select{width:100%;max-width:none;box-sizing:border-box}
+.ctfp-field textarea,.ctfp-wizard textarea{width:100%;min-height:88px;margin-top:0;font:inherit;font-size:12.5px;padding:8px 10px;border-radius:var(--ctfp-radius-sm);border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,.4));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);resize:vertical;box-sizing:border-box}
+.ctfp-freeze-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.ctfp-freeze-grid .ctfp-filter-sel{width:100%;max-width:none}
+.ctfp-wizard{max-width:680px}
+.ctfp-wizard__body{overflow:auto;padding:14px 18px 18px;display:flex;flex-direction:column;gap:14px}
+.ctfp-wizard__steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;padding:0;list-style:none}
+.ctfp-wizard__step{font-size:11.5px;padding:4px 2px 7px;border-bottom:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-wizard__step--on{border-bottom-color:var(--dsw-alias-state-business-primary,#3b82f6);color:var(--dsw-alias-label-primary,#1a1a1a);font-weight:650}
+.ctfp-wizard__step--done{color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-wizard__steptitle{margin:0;font-size:14px;font-weight:650;line-height:1.5;outline:none}
+.ctfp-wizard__footer{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
+.ctfp-wizard__footer .ctfp-actions{margin-top:0;justify-content:flex-end}
+.ctfp-wizard__create-note{margin:0}
+.ctfp-wizard__error{white-space:pre-wrap;overflow-wrap:anywhere}
+.ctfp-review{display:grid;grid-template-columns:minmax(96px,.35fr) minmax(0,1fr);gap:8px 14px;margin:0;font-size:12.5px}
+.ctfp-review dt{color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-review dd{margin:0;overflow-wrap:anywhere}
+.ctfp-goal button:focus-visible,.ctfp-hist button:focus-visible,.ctfp-wizard__steptitle:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#3b82f6);outline-offset:2px}
+@media(max-width:560px){.ctfp-helpmask{padding:12px}.ctfp-wizard__footer{align-items:flex-start;flex-wrap:wrap}.ctfp-review{grid-template-columns:1fr;gap:3px}.ctfp-review dd{margin-bottom:7px}}
 .ctfp-seg{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 10px;padding:3px;border:1px solid var(--dsw-alias-border-l4,rgba(128,128,128,.3));border-radius:10px;max-width:520px}
 .ctfp-seg button{font:inherit;font-size:12.5px;border:0;background:transparent;padding:5px 13px;border-radius:7px;cursor:pointer;color:inherit;opacity:.7}
 .ctfp-seg button.ctfp-seg--on{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.22));opacity:1;font-weight:620}
@@ -1203,6 +1368,8 @@ details.ctfp-fold[open] summary{margin-bottom:4px}
 /* 命令速查浮层：遮罩 + 居中卡片（overflow 内滚），Escape 可达 */
 .ctfp-helpmask{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb,#000 42%,transparent);padding:28px}
 .ctfp-helpbox{background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.35));border-radius:var(--ctfp-radius-lg);box-shadow:0 18px 44px rgba(0,0,0,.22);max-width:860px;width:100%;max-height:min(84vh,760px);display:flex;flex-direction:column;overflow:hidden}
+.ctfp-recordbox{max-width:560px}
+.ctfp-recordbody{overflow:auto;padding:16px 18px 18px}
 .ctfp-helpbox__head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:16px 18px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
 .ctfp-helpbox__title{margin:0;font-size:15.5px;font-weight:680}
 .ctfp-helpscroll{overflow:auto;padding:14px 18px 18px;display:flex;flex-direction:column;gap:16px}
@@ -2322,6 +2489,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const mode = props.mode === 'evolve' ? 'evolve' : 'refine'
       const blob = props.blob || null
       const [targets, setTargets] = useState([])
+      const [targetsStatus, setTargetsStatus] = useState('loading') // loading | ok | empty | error
+      const [targetsError, setTargetsError] = useState('')
       const [list, setList] = useState([])
       const [activeId, setActiveId] = useState('')
       const [detail, setDetail] = useState(null)
@@ -2334,9 +2503,19 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [prompt, setPrompt] = useState('')
       const [msg, setMsg] = useState('')
       const [msgKind, setMsgKind] = useState('')
+      const [planOpen, setPlanOpen] = useState(false)
+      const [planStep, setPlanStep] = useState(1)
+      const [planError, setPlanError] = useState('')
       const [busy, setBusy] = useState(false)
       const busyRef = useRef(false)
       const reloadRef = useRef(null)
+      const activeIdRef = useRef('')
+      const detailRequestRef = useRef(0)
+      const planDialogRef = useRef(null)
+      const planFirstRef = useRef(null)
+      const planTriggerRef = useRef(null)
+      const planStepTitleRef = useRef(null)
+      activeIdRef.current = activeId
 
       const solved = (blob && Array.isArray(blob.challs) ? blob.challs : [])
         .filter((c) => c && c.solved === true)
@@ -2352,7 +2531,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         const cached = panelCacheGet(cacheKey)
         if (cached !== null && cached.data && Array.isArray(cached.data.list)) {
           setList((prev) => (prev === cached.data.list ? prev : cached.data.list))
-          if (!activeId && cached.data.activeId) setActiveId(cached.data.activeId)
+          if (!activeIdRef.current && cached.data.activeId) {
+            activeIdRef.current = cached.data.activeId
+            setActiveId(cached.data.activeId)
+          }
         }
         if (!force && cached !== null && Date.now() - cached.at < PANEL_REVALIDATE_MS) return
         try {
@@ -2360,23 +2542,31 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           const obj = parseAbJson(oc.text)
           if (!oc.ok || !obj) { if (cached === null) note('bad', oc.text); return }
           setList((prev) => (JSON.stringify(prev) === JSON.stringify(obj.trials || []) ? prev : (obj.trials || [])))
-          let pick = activeId || (cached && cached.data && cached.data.activeId) || ''
+          let pick = activeIdRef.current || (cached && cached.data && cached.data.activeId) || ''
           if (!pick && Array.isArray(obj.trials) && obj.trials.length) {
             const live = obj.trials.find((x) => x.status !== 'done' && x.status !== 'aborted') || obj.trials[0]
             pick = live.id
           }
           panelCacheSet(cacheKey, { list: obj.trials || [], activeId: pick })
-          if (pick && pick !== activeId) setActiveId(pick)
+          if (pick && pick !== activeIdRef.current) {
+            activeIdRef.current = pick
+            setActiveId(pick)
+          }
         } catch (e) {
           if (cached === null) note('bad', String((e && e.message) || e))
         }
       }
 
       async function loadDetail(force) {
-        if (!activeId) { setDetail(null); setVerdictRows(null); return }
+        const trialId = activeIdRef.current
+        const requestId = ++detailRequestRef.current
+        if (!trialId) { setDetail(null); setVerdictRows(null); return }
         const cmd = mode === 'refine' ? 'ctf-refine' : 'ctf-evolve'
         try {
-          const oc = await abCall('/' + cmd + ' status --trial ' + shellArg(activeId) + ' --as-json')
+          const oc = await abCall('/' + cmd + ' status --trial ' + shellArg(trialId) + ' --as-json')
+          // 轮询与手动切换可能并发：只有“仍是最新请求且仍选中该档案”的
+          // 响应才能落屏，防止旧档案迟到后覆盖新选择。
+          if (requestId !== detailRequestRef.current || trialId !== activeIdRef.current) return
           if (!oc.ok) return
           const d = parseAbJson(oc.text)
           if (d) {
@@ -2386,16 +2576,33 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         } catch (_e) { /* 网络面失败：保留旧 detail 不闪屏 */ }
       }
 
-      async function loadTargets() {
+      async function loadTargets(force) {
         if (mode !== 'evolve') return
         const cached = panelCacheGet('evolve-targets')
-        if (cached !== null && Date.now() - cached.at < 10 * 60 * 1000) { setTargets((prev) => (prev === cached.data ? prev : cached.data)); return }
+        if (cached !== null && Array.isArray(cached.data)) {
+          setTargets((prev) => (prev === cached.data ? prev : cached.data))
+          setTargetsStatus(cached.data.length ? 'ok' : 'empty')
+          setTargetsError('')
+        } else {
+          setTargetsStatus('loading')
+        }
+        if (!force && cached !== null && Date.now() - cached.at < 10 * 60 * 1000) return
         try {
           const oc = await abCall('/ctf-evolve targets --as-json')
-          if (!oc.ok) return
+          if (!oc.ok) throw new Error(oc.text || t('errorState'))
           const obj = parseAbJson(oc.text)
-          if (obj && Array.isArray(obj.targets)) { panelCacheSet('evolve-targets', obj.targets); setTargets(obj.targets) }
-        } catch (_e) { /* 目标列表拉不到：form 只是无选项 */ }
+          if (!obj || !Array.isArray(obj.targets)) {
+            throw new Error(t('ablTargetsBadShape'))
+          }
+          panelCacheSet('evolve-targets', obj.targets)
+          setTargets(obj.targets)
+          setTargetsStatus(obj.targets.length ? 'ok' : 'empty')
+          setTargetsError('')
+        } catch (e) {
+          // 旧数据可继续展示，但失败必须显形；无缓存时绝不能永久停在 loading。
+          setTargetsStatus('error')
+          setTargetsError(String((e && e.message) || e))
+        }
       }
 
       useEffect(() => {
@@ -2405,6 +2612,70 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         return () => { clearInterval(iv) }
       }, [])
       useEffect(() => { void loadDetail(true) }, [activeId])
+      useEffect(() => {
+        if (!planOpen || typeof document === 'undefined') return undefined
+        const previous = document.activeElement
+        const first = planFirstRef.current
+        const dialog = planDialogRef.current
+        if (first && typeof first.focus === 'function') first.focus()
+        else if (dialog && typeof dialog.focus === 'function') dialog.focus()
+        return () => {
+          const target = planTriggerRef.current || previous
+          if (target && typeof target.focus === 'function') target.focus()
+        }
+      }, [planOpen])
+      useEffect(() => {
+        if (!planOpen || planStep === 1 || typeof document === 'undefined') return
+        const heading = planStepTitleRef.current
+        if (heading && typeof heading.focus === 'function') heading.focus()
+      }, [planOpen, planStep])
+
+      function openPlan() {
+        setPlanError('')
+        setPlanStep(1)
+        setPlanOpen(true)
+        if (mode === 'evolve') void loadTargets()
+      }
+
+      function closePlan() {
+        if (busyRef.current) return
+        setPlanOpen(false)
+        setPlanError('')
+      }
+
+      function onPlanDialogKey(e) {
+        if (!e) return
+        if (e.key === 'Escape' || e.key === 'Esc') {
+          e.preventDefault()
+          closePlan()
+          return
+        }
+        if (e.key !== 'Tab' || typeof document === 'undefined') return
+        const root = planDialogRef.current
+        if (!root || typeof root.querySelectorAll !== 'function') return
+        const nodes = [...root.querySelectorAll('button,input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+          .filter((el) => el && !el.disabled && typeof el.focus === 'function')
+        if (!nodes.length) return
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      }
+
+      function nextPlanStep() {
+        if (planStep === 1) {
+          if (mode === 'refine' && !String(pickedName || '').trim()) {
+            setPlanError(t('ablPickChallengeRequired'))
+            return
+          }
+          if (mode === 'evolve' && !targetKey) {
+            setPlanError(t('ablPickTargetRequired'))
+            return
+          }
+        }
+        setPlanError('')
+        setPlanStep(Math.min(3, planStep + 1))
+      }
 
       async function withBusy(fn) {
         if (busyRef.current) return
@@ -2441,25 +2712,43 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       async function doPlan() {
         await withBusy(async () => {
           note('', '')
+          setPlanError('')
+          const failPlan = (text) => { setPlanError(text); note('bad', text) }
+          let createdId = ''
           if (mode === 'refine') {
             const name = String(pickedName || '').trim()
-            if (!name) { note('bad', t('arenaMissing')); return }
+            if (!name) { failPlan(t('ablPickChallengeRequired')); return }
             const oc = await abCall(`/ctf-refine plan --name ${shellArg(name)} --rounds ${rounds}` +
               (prompt ? ` --prompt ${shellArg(prompt)}` : ''))
-            if (!oc.ok) { note('bad', oc.text); return }
+            if (!oc.ok) { failPlan(oc.text); return }
+            createdId = String((parseAbJson(oc.text) || {}).trial || '')
             note('ok', oc.text)
           } else {
-            if (!targetKey) { note('bad', t('ablPickTarget')); return }
+            if (!targetKey) { failPlan(t('ablPickTargetRequired')); return }
             const frz = freeze.filter(Boolean).join(',') || ''
             const oc = await abCall(`/ctf-evolve plan --target ${shellArg(targetKey)}` +
               (frz ? ` --freeze ${shellArg(frz)}` : '') +
               (prompt ? ` --prompt ${shellArg(prompt)}` : '') +
               ` --rounds ${rounds}`)
-            if (!oc.ok) { note('bad', oc.text); return }
+            if (!oc.ok) { failPlan(oc.text); return }
+            createdId = String((parseAbJson(oc.text) || {}).trial || '')
             note('ok', oc.text)
+          }
+          if (createdId) {
+            // plan 的 JSON 首行是权威 trial ID；建档后直接进入新档案，
+            // 不让既有 activeId 把用户留在旧实验。显式失效旧详情请求。
+            detailRequestRef.current += 1
+            activeIdRef.current = createdId
+            setActiveId(createdId)
+            setDetail(null)
+            setVerdictRows(null)
           }
           panelCacheDeleteOnly('ablation-' + mode)
           await load(true)
+          if (createdId) await loadDetail(true)
+          setPlanOpen(false)
+          setPlanStep(1)
+          setPlanError('')
         })
       }
 
@@ -2619,162 +2908,256 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       })
 
       const btn = (label, onClick, opts2) => h('button', {
-        className: 'ctfp-btn', type: 'button',
+        className: 'ctfp-btn' + (opts2 && opts2.primary ? ' ctfp-btn--primary' : ''), type: 'button',
         disabled: busy || (!(opts2 && opts2.noTrial) && !activeId) || (opts2 && opts2.disabled),
         title: (opts2 && opts2.title) || undefined,
         onClick: () => { void onClick() },
       }, label)
 
+      let primaryAction = null
+      if (d && status !== 'done' && status !== 'aborted') {
+        if (mode === 'evolve' && d.hold) primaryAction = { label: t('ablBtnRelease'), run: doRelease, disabled: false }
+        else if (!cands.length) primaryAction = { label: mode === 'refine' ? t('ablBtnGenRefine') : t('ablBtnGenEvolve'), run: doGen, disabled: runFull }
+        else if (!runFull) {
+          if (mode === 'refine' && nx) primaryAction = { label: `${t('ablBtnAblateNext')} ${nx.v.vid} · r${nx.round}`, run: doAblateNext, disabled: false }
+          else if (mode === 'evolve') primaryAction = { label: t('ablBtnAblateEngine'), run: doAblateEngine, disabled: false }
+        } else if (!evalFull) primaryAction = { label: t('ablBtnEval'), run: doEval, disabled: false }
+        else if (!championRow) primaryAction = { label: t('ablBtnVerdict'), run: doVerdict, disabled: false }
+      }
+      const reviewTarget = mode === 'refine'
+        ? pickedName
+        : ((targets.find((g) => g.key === targetKey) || {}).label || targetKey)
+      const reviewFreeze = freeze.filter(Boolean)
+      const wizardStepLabels = [t('ablWizardStepTarget'), t('ablWizardStepConfig'), t('ablWizardStepReview')]
+
       return h(React.Fragment, null,
-        // —— 表单区：建档 ——
-        mode === 'refine'
-          ? h('div', null,
-              h('label', { className: 'ctfp-catcount', style: { display: 'block', marginBottom: '4px' } }, t('ablPickChallenge')),
-              h('div', { className: 'ctfp-arena-form', style: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' } },
-                h('input', {
-                  className: 'ctfp-search', type: 'text', value: nameQuery,
-                  placeholder: t('ablPickChallengePh'), style: { flex: '1 1 200px', margin: '0' },
-                  onChange: (e) => setNameQuery(e.target.value),
-                }),
-                h('select', {
-                  className: 'ctfp-filter-sel', value: pickedName, style: { flex: '1 1 240px' },
-                  onChange: (e) => setPickedName(e.target.value),
-                }, [h('option', { key: 'nn', value: '' }, `— ${t('emptyState')} (${solved.length}) —`)]
-                  .concat(nameFiltered.map((c) => h('option', { key: c.name, value: c.name }, `${c.name}（${c.cat || ''}）`)))),
-                h('label', { className: 'ctfp-catcount', style: { margin: '0 6px' } }, t('ablRounds')),
-                h('select', {
-                  className: 'ctfp-filter-sel', style: { width: '64px' }, value: String(rounds),
-                  onChange: (e) => setRounds(Math.max(1, Math.min(9, Number(e.target.value) || 2))),
-                }, [1, 2, 3].map((n) => h('option', { key: n, value: String(n) }, String(n)))),
-                btn(t('ablNewTrialBtn'), doPlan, { noTrial: true }),
-              ),
-              !solved.length ? h('div', { className: 'ctfp-empty', style: { marginTop: '6px' } }, t('ablTrialEmpty')) : null)
-          : h('div', null,
-              h('label', { className: 'ctfp-catcount', style: { display: 'block', marginBottom: '4px' } }, t('ablPickTarget')),
-              h('div', { className: 'ctfp-goal' },
-                (targets.length ? targets : [{ key: '', label: t('loadingState'), desc: '', warm: false, files: [] }])
-                  .map((g) => h('button', {
-                    key: g.key, type: 'button',
-                    className: g.key === targetKey ? 'ctfp-goal--on' : '',
-                    onClick: () => { setTargetKey(g.key); if (g.key) setRounds(1) },
-                  },
-                    h('span', { className: 'ctfp-goal__k' }, g.label, h('span', {
-                      className: 'ctfp-pill ' + (g.warm ? 'ctfp-pill--wait' : 'ctfp-pill--ok'),
-                      title: g.files ? g.files.join('\n') : '',
-                    }, g.warm ? t('ablGoalWarm') : t('ablGoalHot'))),
-                    h('span', { className: 'ctfp-goal__m' }, g.desc || '')))),
-              h('div', { style: { margin: '6px 0' } },
-                h('label', { className: 'ctfp-catcount' }, t('ablGoalFreeze')),
-                h('div', { className: 'ctfp-arena-form', style: { flexDirection: 'row', alignItems: 'center' } },
-                  [1, 2, 3].map((i) => h('select', {
-                    key: 'fz' + i, className: 'ctfp-filter-sel', value: freeze[i - 1] || '',
-                    style: { flex: '1 1 180px' },
-                    onChange: (e) => {
-                      const next = [...freeze]
-                      next[i - 1] = e.target.value
-                      setFreeze(next)
-                    },
-                  }, [h('option', { key: 'n', value: '' }, `题${i} · ${t('ablFreezeNone')}`)]
-                    .concat(solved.slice(0, 80).map((c) => h('option', { key: c.name, value: c.name }, c.name))))),
-                  h('span', { className: 'ctfp-catcount', style: { margin: '0 6px' } }, t('ablRounds')),
-                  h('select', {
-                    className: 'ctfp-filter-sel', style: { width: '64px' }, value: String(rounds),
-                    onChange: (e) => setRounds(Math.max(1, Math.min(3, Number(e.target.value) || 1))),
-                  }, [1, 2, 3].map((n) => h('option', { key: n, value: String(n) }, String(n)))),
-                )),
-              btn(t('ablNewEvolveBtn'), doPlan, { noTrial: true })),
-        // —— 用户额外提示词：折叠，不占主页面 ——
-        h('details', { className: 'ctfp-fold' },
-          h('summary', null, '💬 ' + t('ablPromptLegend')),
-          h('textarea', {
-            value: prompt, placeholder: t('ablPromptPh'),
-            onChange: (e) => setPrompt(e.target.value),
-          })),
-        // —— 当前 trial 工作台 ——
-        d ? h('div', null,
-            h('div', null,
-              h('b', null, `${t('ablTrialLabel')}：${d.trial} · ${d.target_label || d.target}`),
-              ' ',
-              h('span', { className: 'ctfp-pill ' + (status === 'done' ? 'ctfp-pill--ok' : status === 'aborted' ? 'ctfp-pill--bad' : 'ctfp-pill--wait') }, status),
-              ' ',
-              h('span', { className: 'ctfp-catcount' },
-                `${t('ablRunProgress', { done: d.runs_total, want: d.runs_planned })} · ${t('ablEvalProgress', { n: d.evals_done, m: Math.max(cands.length, 0) })}`)),
-            // 步骤条
-            h('div', { className: 'ctfp-flow' },
+        h('div', { className: 'ctfp-actionbar' },
+          h('button', {
+            className: 'ctfp-btn ctfp-btn--primary', type: 'button', ref: planTriggerRef,
+            onClick: openPlan, disabled: busy,
+          }, t('ablNewArchive'))),
+        // —— 当前档案：首屏只保留状态、当前阶段和唯一下一步 ——
+        d ? h('section', { className: 'ctfp-workbench', 'aria-label': t('ablTrialLabel') },
+            h('div', { className: 'ctfp-workbench__head' },
+              h('div', { className: 'ctfp-workbench__identity' },
+                h('div', { className: 'ctfp-workbench__title' }, d.trial),
+                h('div', { className: 'ctfp-workbench__meta' }, d.target_label || d.target)),
+              h('span', { className: 'ctfp-pill ' + (status === 'done' ? 'ctfp-pill--ok' : status === 'aborted' ? 'ctfp-pill--bad' : 'ctfp-pill--wait') }, status)),
+            h('div', { className: 'ctfp-workbench__meta' },
+              `${t('ablRunProgress', { done: d.runs_total, want: d.runs_planned })} · ${t('ablEvalProgress', { n: d.evals_done, m: Math.max(cands.length, 0) })}`),
+            h('div', { className: 'ctfp-flow', role: 'list', 'aria-label': t('ablFlowLabel') },
               [t('ablStepPlan'), t('ablStepGen'), t('ablStepAblate'), t('ablStepEval'), t('ablStepVerdict')]
                 .map((label, i) => h('span', {
-                  key: 'st' + i,
-                  className: 'ctfp-flow__step ' + (stepState(i + 1) === 'done' ? 'ctfp-flow__step--done' : stepState(i + 1) === 'on' ? 'ctfp-flow__step--on' : ''),
-                }, stepState(i + 1) === 'done' ? '✓ ' + label : label))),
-            d.hint ? h('p', { className: 'ctfp-sub', style: { margin: '2px 0 8px' } }, `${t('ablHintLabel')}：${d.hint}`) : null,
+                  key: 'st' + i, role: 'listitem',
+                  className: 'ctfp-flow__step ' + (stepState(i) === 'done' ? 'ctfp-flow__step--done' : stepState(i) === 'on' ? 'ctfp-flow__step--on' : ''),
+                  'aria-current': stepState(i) === 'on' ? 'step' : undefined,
+                }, stepState(i) === 'done' ? '✓ ' + label : label))),
+            d.hint ? h('p', { className: 'ctfp-sub ctfp-workbench__hint' }, `${t('ablHintLabel')}：${d.hint}`) : null,
             d.hold ? h('div', { className: 'ctfc-status ctfc-status--wait', role: 'status' }, t('ablHoldNote')) : null,
-            // 动作区（按阶段出按钮）
-            h('div', { className: 'ctfp-actions', style: { marginTop: '6px' } },
-              status !== 'done' && status !== 'aborted' ? h(React.Fragment, null,
-                btn(mode === 'refine' ? t('ablBtnGenRefine') : t('ablBtnGenEvolve'), doGen, { disabled: runFull }),
-                mode === 'refine'
-                  ? btn(`${t('ablBtnAblateNext')}${nx ? ' ' + nx.v.vid + ' · r' + nx.round : ''}`, doAblateNext, { disabled: !cands.length || !nx })
-                  : h(React.Fragment, null,
-                      btn(t('ablBtnAblateEngine'), doAblateEngine, { disabled: !cands.length }),
-                      btn(t('ablBtnBench'), () => doBench(''), { disabled: !cands.length }),
-                      btn(t('ablBtnRelease'), doRelease)),
-                btn(t('ablBtnEval'), doEval, { disabled: !cands.length }),
-              ) : null,
-              btn(t('ablBtnVerdict'), doVerdict, { disabled: !(runFull && d) }),
-              mode === 'refine'
-                ? (championRow
-                    ? h(React.Fragment, null,
-                        btn(t('ablBtnFinalize'), () => doFinalize(false)),
-                        btn(t('ablBtnFinalizeConfirm'), () => doFinalize(true)))
-                    : null)
-                : (championRow
-                    ? h(React.Fragment, null,
-                        btn(t('ablBtnAdopt'), () => doAdopt(false)),
-                        btn(t('ablBtnAdoptConfirm'), () => doAdopt(true)))
-                    : null),
-              mode === 'evolve' && status !== 'done' ? btn(t('ablBtnRevert'), doRevert) : null,
-              status !== 'done' && status !== 'aborted' ? btn(t('ablBtnAbort'), doAbort) : null,
-            ),
-            // 变体指标表
-            rowsMerged.length ? h('div', { className: 'ctfp-vt' },
-              h('div', { className: 'ctfp-vt-head' }, [
-                t('ablColVid'), t('ablColDirection'), t('ablColRuns'), t('ablColDur'),
-                t('ablColTokens'), t('ablColSteps'), t('ablColCorrect'), t('ablColComplexity'),
-                t('ablColScore'), t('ablColVerdict'),
-              ].map((x, i) => h('span', { key: 'h' + i }, x))),
-              rowsMerged.map((r) => h('div', {
-                key: r.vid,
-                className: 'ctfp-vt-row ' + (r.final === 'champion' ? 'ctfp-vt-row--champ' : (r.final === 'rejected' ? 'ctfp-vt-row--rej' : '')),
-              },
-                h('b', null, r.vid),
-                h('span', { className: 'ctfp-vt__note', title: r.reason || r.name || '' },
-                  r.role === 'incumbent' ? t('ablFinalIncumbent') : (r.direction || r.name || '')),
-                h('span', { className: 'ctfp-mut' }, String(r.runs)),
-                h('span', { className: 'ctfp-mut' }, r.dur ? (r.dur >= 1000 ? (r.dur / 1000).toFixed(1) + 's' : r.dur + 'ms') : '—'),
-                h('span', { className: 'ctfp-mut' }, r.tokens ? String(r.tokens) : '—'),
-                h('span', { className: 'ctfp-mut' }, r.steps ? String(r.steps) : '—'),
-                h('span', { className: 'ctfp-mut' }, r.rate !== undefined ? (Math.round(r.rate * 100) + '%') : (r.stats && r.stats.correct !== undefined ? (r.stats.correct + '/' + (r.stats.runs || 0)) : '—')),
-                h('span', { className: 'ctfp-mut' }, r.complexity || '—'),
-                h('span', { className: 'ctfp-mut' }, r.score !== undefined && r.score !== null ? r.score.toFixed(3) : '—'),
-                h('span', { title: r.reason || '' }, t(AB_FINAL_LABEL[r.final] || r.final || 'ablFinalHold')),
-              ))) : h('div', { className: 'ctfp-empty', style: { marginTop: '8px' } }, t('ablNoCandidates')),
-            vRows.length ? h('p', { className: 'ctfp-role-note', style: { marginTop: '8px' } }, t('ablVerdictNotes')) : null,
+            primaryAction
+              ? h('div', { className: 'ctfp-actions ctfp-primary-actions' },
+                  btn(primaryAction.label, primaryAction.run, { disabled: primaryAction.disabled, primary: true }))
+              : h('p', { className: 'ctfp-sub ctfp-workbench__hint' }, t('ablNoPrimary')),
+            h('details', { className: 'ctfp-fold' },
+              h('summary', null, t('ablMoreControls')),
+              h('div', { className: 'ctfp-foldbody' },
+                h('div', { className: 'ctfp-actions' },
+                  status !== 'done' && status !== 'aborted' ? h(React.Fragment, null,
+                    btn(mode === 'refine' ? t('ablBtnGenRefine') : t('ablBtnGenEvolve'), doGen, { disabled: runFull }),
+                    mode === 'refine'
+                      ? btn(`${t('ablBtnAblateNext')}${nx ? ' ' + nx.v.vid + ' · r' + nx.round : ''}`, doAblateNext, { disabled: !cands.length || !nx })
+                      : h(React.Fragment, null,
+                          btn(t('ablBtnAblateEngine'), doAblateEngine, { disabled: !cands.length }),
+                          btn(t('ablBtnBench'), () => doBench(''), { disabled: !cands.length }),
+                          btn(t('ablBtnRelease'), doRelease)),
+                    btn(t('ablBtnEval'), doEval, { disabled: !cands.length }),
+                  ) : null,
+                  btn(t('ablBtnVerdict'), doVerdict, { disabled: !(runFull && d) }),
+                  mode === 'refine'
+                    ? (championRow
+                        ? h(React.Fragment, null,
+                            btn(t('ablBtnFinalize'), () => doFinalize(false)),
+                            btn(t('ablBtnFinalizeConfirm'), () => doFinalize(true)))
+                        : null)
+                    : (championRow
+                        ? h(React.Fragment, null,
+                            btn(t('ablBtnAdopt'), () => doAdopt(false)),
+                            btn(t('ablBtnAdoptConfirm'), () => doAdopt(true)))
+                        : null),
+                  mode === 'evolve' && status !== 'done' ? btn(t('ablBtnRevert'), doRevert) : null,
+                  status !== 'done' && status !== 'aborted' ? btn(t('ablBtnAbort'), doAbort) : null,
+                ),
+                h('p', { className: 'ctfp-sub ctfp-workbench__hint' }, t('ablGateLegend')))),
+            h('details', { className: 'ctfp-fold' },
+              h('summary', null, t('ablMetricsFold', { n: rowsMerged.length })),
+              h('div', { className: 'ctfp-foldbody' },
+                rowsMerged.length ? h('div', { className: 'ctfp-vt' },
+                  h('div', { className: 'ctfp-vt-head' }, [
+                    t('ablColVid'), t('ablColDirection'), t('ablColRuns'), t('ablColDur'),
+                    t('ablColTokens'), t('ablColSteps'), t('ablColCorrect'), t('ablColComplexity'),
+                    t('ablColScore'), t('ablColVerdict'),
+                  ].map((x, i) => h('span', { key: 'h' + i }, x))),
+                  rowsMerged.map((r) => h('div', {
+                    key: r.vid,
+                    className: 'ctfp-vt-row ' + (r.final === 'champion' ? 'ctfp-vt-row--champ' : (r.final === 'rejected' ? 'ctfp-vt-row--rej' : '')),
+                  },
+                    h('b', null, r.vid),
+                    h('span', { className: 'ctfp-vt__note', title: r.reason || r.name || '' },
+                      r.role === 'incumbent' ? t('ablFinalIncumbent') : (r.direction || r.name || '')),
+                    h('span', { className: 'ctfp-mut' }, String(r.runs)),
+                    h('span', { className: 'ctfp-mut' }, r.dur ? (r.dur >= 1000 ? (r.dur / 1000).toFixed(1) + 's' : r.dur + 'ms') : '—'),
+                    h('span', { className: 'ctfp-mut' }, r.tokens ? String(r.tokens) : '—'),
+                    h('span', { className: 'ctfp-mut' }, r.steps ? String(r.steps) : '—'),
+                    h('span', { className: 'ctfp-mut' }, r.rate !== undefined ? (Math.round(r.rate * 100) + '%') : (r.stats && r.stats.correct !== undefined ? (r.stats.correct + '/' + (r.stats.runs || 0)) : '—')),
+                    h('span', { className: 'ctfp-mut' }, r.complexity || '—'),
+                    h('span', { className: 'ctfp-mut' }, r.score !== undefined && r.score !== null ? r.score.toFixed(3) : '—'),
+                    h('span', { title: r.reason || '' }, t(AB_FINAL_LABEL[r.final] || r.final || 'ablFinalHold')),
+                  ))) : h('div', { className: 'ctfp-empty' }, t('ablNoCandidates')),
+                vRows.length ? h('p', { className: 'ctfp-role-note ctfp-workbench__hint' }, t('ablVerdictNotes')) : null)),
           )
-          : h('div', { className: 'ctfp-empty', style: { marginTop: '8px' } }, t('ablTrialEmpty')),
-        // —— 反馈面 ——
-        msg ? h('div', {
-          className: msgKind === 'ok' ? 'ctfc-status ctfc-status--ok' : 'ctfc-status ctfc-status--bad',
-          role: msgKind === 'ok' ? 'status' : 'alert',
+          : h('div', { className: 'ctfp-note ctfp-note--hint' }, t('ablTrialEmpty')),
+        // —— 动作回执不被折叠；后台刷新不抢焦点 ——
+        msg || busy ? h('div', {
+          className: msgKind === 'bad' ? 'ctfc-status ctfc-status--bad' : msgKind === 'ok' ? 'ctfc-status ctfc-status--ok' : 'ctfc-status ctfc-status--wait',
+          role: msgKind === 'bad' ? 'alert' : 'status',
           style: { whiteSpace: 'pre-wrap' },
-        }, (busy ? t('ablBusyEngine') + '\n' : '') + msg) : null,
-        // —— 历史档案 ——
-        list.length ? h('div', { className: 'ctfp-hist' },
-          [t('ablHistTitle')],
-          list.map((x) => h('button', {
-            key: x.id, type: 'button',
-            className: x.id === activeId ? 'ctfp-hist--on' : '',
-            onClick: () => { setActiveId(x.id); setVerdictRows(null) },
-          }, `${x.id} · ${x.status}`)),
+        }, (busy ? t('ablBusy') + (msg ? '\n' : '') : '') + msg) : null,
+        // —— 历史档案：默认收起，轮询和切换不改变展开状态 ——
+        list.length ? h('details', { className: 'ctfp-fold ctfp-historyfold' },
+          h('summary', null, t('ablHistoryFold', { n: list.length })),
+          h('div', { className: 'ctfp-hist' },
+            list.map((x) => h('button', {
+              key: x.id, type: 'button',
+              className: x.id === activeId ? 'ctfp-hist--on' : '',
+              onClick: () => {
+                if (x.id === activeIdRef.current) return
+                detailRequestRef.current += 1 // 立即使旧档案在途响应失效
+                activeIdRef.current = x.id
+                setActiveId(x.id)
+                setVerdictRows(null)
+              },
+            }, `${x.id} · ${x.status}`))),
+        ) : null,
+        // —— 三步建档：短任务弹窗，不承载运行日志或完整指标 ——
+        planOpen ? h('div', {
+          className: 'ctfp-helpmask', role: 'presentation',
+          onClick: (e) => { if (e.target === e.currentTarget) closePlan() },
+          onKeyDown: onPlanDialogKey,
+        },
+          h('section', {
+            className: 'ctfp-helpbox ctfp-wizard', role: 'dialog', 'aria-modal': 'true',
+            'aria-labelledby': 'ctfp-plan-title', tabIndex: -1, ref: planDialogRef,
+            onClick: (e) => { e.stopPropagation() },
+          },
+            h('div', { className: 'ctfp-helpbox__head' },
+              h('h2', { className: 'ctfp-helpbox__title', id: 'ctfp-plan-title' }, t(mode === 'refine' ? 'ablWizardTitleRefine' : 'ablWizardTitleEvolve')),
+              h('button', { className: 'ctfp-btn', type: 'button', 'aria-label': t('ablWizardClose'), onClick: closePlan, disabled: busy }, '×')),
+            h('div', { className: 'ctfp-wizard__body' },
+              h('ol', { className: 'ctfp-wizard__steps', 'aria-label': t('ablWizardProgress', { step: planStep }) },
+                wizardStepLabels.map((label, i) => h('li', {
+                  key: label,
+                  className: 'ctfp-wizard__step' + (i + 1 === planStep ? ' ctfp-wizard__step--on' : i + 1 < planStep ? ' ctfp-wizard__step--done' : ''),
+                  'aria-current': i + 1 === planStep ? 'step' : undefined,
+                }, `${i + 1}. ${label}`))),
+              h('h3', { className: 'ctfp-wizard__steptitle', tabIndex: -1, ref: planStepTitleRef },
+                t('ablWizardStepProgress', { step: planStep, label: wizardStepLabels[planStep - 1] })),
+              planStep === 1
+                ? (mode === 'refine'
+                    ? h('div', { className: 'ctfp-field' },
+                        h('label', { htmlFor: 'ctfp-plan-search' }, t('ablPickChallenge')),
+                        h('input', {
+                          id: 'ctfp-plan-search', className: 'ctfp-search', type: 'text', value: nameQuery,
+                          placeholder: t('ablPickChallengePh'), ref: planFirstRef,
+                          onChange: (e) => { setNameQuery(e.target.value); setPlanError('') },
+                        }),
+                        h('select', {
+                          className: 'ctfp-filter-sel ctfp-field__select', value: pickedName,
+                          'aria-label': t('ablPickChallenge'),
+                          onChange: (e) => { setPickedName(e.target.value); setPlanError('') },
+                        }, [h('option', { key: 'nn', value: '' }, `— ${t('emptyState')} (${solved.length}) —`)]
+                          .concat(nameFiltered.map((c) => h('option', { key: c.name, value: c.name }, `${c.name}（${c.cat || ''}）`)))),
+                        !solved.length ? h('div', { className: 'ctfp-empty' }, t('ablSolvedEmpty')) : null)
+                    : h('div', { className: 'ctfp-field' },
+                        h('div', { className: 'ctfp-goal', role: 'group', 'aria-label': t('ablPickTarget') },
+                          targetsStatus === 'loading' && targets.length === 0
+                            ? h('div', { className: 'ctfp-empty', role: 'status' }, t('loadingState'))
+                            : targetsStatus === 'error' && targets.length === 0
+                              ? h('div', { className: 'ctfp-note', role: 'alert' },
+                                  h('div', null, `${t('ablTargetsFailed')}${targetsError}`),
+                                  h('button', { className: 'ctfp-btn', type: 'button', onClick: () => { void loadTargets(true) } }, t('retry')))
+                              : targets.length === 0
+                                ? h('div', { className: 'ctfp-empty' }, t('ablTargetsEmpty'))
+                                : targets.map((g, index) => h('button', {
+                                    key: g.key, type: 'button', ref: index === 0 ? planFirstRef : undefined,
+                                    className: g.key === targetKey ? 'ctfp-goal--on' : '',
+                                    'aria-pressed': g.key === targetKey,
+                                    onClick: () => { setTargetKey(g.key); if (g.key) setRounds(1); setPlanError('') },
+                                  },
+                                    h('span', { className: 'ctfp-goal__k' }, g.label, h('span', {
+                                      className: 'ctfp-pill ' + (g.warm ? 'ctfp-pill--wait' : 'ctfp-pill--ok'),
+                                      title: g.files ? g.files.join('\n') : '',
+                                    }, g.warm ? t('ablGoalWarm') : t('ablGoalHot'))),
+                                    h('span', { className: 'ctfp-goal__m' }, g.desc || '')))),
+                        targetsStatus === 'error' && targets.length > 0
+                          ? h('div', { className: 'ctfp-note', role: 'alert' },
+                              h('span', null, `${t('ablTargetsStale')}${targetsError}`),
+                              h('button', { className: 'ctfp-btn', type: 'button', onClick: () => { void loadTargets(true) } }, t('retry')))
+                          : null))
+                : null,
+              planStep === 2 ? h(React.Fragment, null,
+                h('div', { className: 'ctfp-field' },
+                  h('label', { htmlFor: 'ctfp-plan-rounds' }, t('ablRounds')),
+                  h('select', {
+                    id: 'ctfp-plan-rounds', className: 'ctfp-filter-sel ctfp-field__select', value: String(rounds),
+                    onChange: (e) => setRounds(Math.max(1, Math.min(mode === 'refine' ? 9 : 3, Number(e.target.value) || (mode === 'refine' ? 2 : 1)))),
+                  }, [1, 2, 3].map((n) => h('option', { key: n, value: String(n) }, String(n))))),
+                mode === 'evolve' ? h('div', { className: 'ctfp-field' },
+                  h('span', { className: 'ctfp-field__label' }, t('ablGoalFreeze')),
+                  h('div', { className: 'ctfp-freeze-grid' },
+                    [1, 2, 3].map((i) => h('select', {
+                      key: 'fz' + i, className: 'ctfp-filter-sel', value: freeze[i - 1] || '',
+                      'aria-label': `${t('ablGoalFreeze')} ${i}`,
+                      onChange: (e) => {
+                        const next = [...freeze]
+                        next[i - 1] = e.target.value
+                        setFreeze(next)
+                      },
+                    }, [h('option', { key: 'n', value: '' }, `题${i} · ${t('ablFreezeNone')}`)]
+                      .concat(solved.slice(0, 80).map((c) => h('option', { key: c.name, value: c.name }, c.name))))))) : null,
+                h('div', { className: 'ctfp-field' },
+                  h('label', { htmlFor: 'ctfp-plan-prompt' }, t('ablPromptLegend')),
+                  h('textarea', {
+                    id: 'ctfp-plan-prompt', value: prompt, placeholder: t('ablPromptPh'),
+                    onChange: (e) => setPrompt(e.target.value),
+                  })),
+              ) : null,
+              planStep === 3 ? h(React.Fragment, null,
+                h('dl', { className: 'ctfp-review' },
+                  h('dt', null, t('ablWizardReviewTarget')), h('dd', null, reviewTarget),
+                  h('dt', null, t('ablRounds')), h('dd', null, String(rounds)),
+                  mode === 'evolve' ? h(React.Fragment, null,
+                    h('dt', null, t('ablWizardReviewFreeze')),
+                    h('dd', null, reviewFreeze.length ? reviewFreeze.join('、') : t('ablWizardFreezeEmpty'))) : null,
+                  h('dt', null, t('ablWizardReviewPrompt')),
+                  h('dd', null, prompt.trim() ? t('ablWizardPromptSet') : t('ablWizardPromptEmpty'))),
+                h('p', { className: 'ctfp-sub ctfp-wizard__create-note' }, t('ablWizardCreateNote')),
+              ) : null,
+              planError ? h('div', { className: 'ctfc-status ctfc-status--bad ctfp-wizard__error', role: 'alert' }, planError) : null,
+            ),
+            h('div', { className: 'ctfp-wizard__footer' },
+              h('button', { className: 'ctfp-btn', type: 'button', onClick: closePlan, disabled: busy }, t('ablWizardCancel')),
+              h('div', { className: 'ctfp-actions' },
+                planStep > 1 ? h('button', {
+                  className: 'ctfp-btn', type: 'button', disabled: busy,
+                  onClick: () => { setPlanError(''); setPlanStep(planStep - 1) },
+                }, t('ablWizardBack')) : null,
+                planStep < 3 ? h('button', {
+                  className: 'ctfp-btn ctfp-btn--primary', type: 'button', onClick: nextPlanStep,
+                }, t(planStep === 1 ? 'ablWizardNextConfig' : 'ablWizardNextReview')) : null,
+                planStep === 3 ? h('button', {
+                  className: 'ctfp-btn ctfp-btn--primary', type: 'button', disabled: busy,
+                  onClick: () => { void doPlan() },
+                }, busy ? t('ablBusy') : t(mode === 'refine' ? 'ablNewTrialBtn' : 'ablNewEvolveBtn')) : null))),
         ) : null,
       )
     }
@@ -2793,32 +3176,29 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [busy, setBusy] = useState(false)
       const busyRef = useRef(false) // 一次性守卫：state+ref 双写，不随闭包过期
       const lastDecision = useRef(null) // {action, pid}：失败后同动作重试
-      // 工装体检（只读）：doctor / 错误日志 / 预设审计三键共用一块输出区。
+      // 工装体检（只读）：doctor / 错误日志 / 预设检查三键共用一块摘要输出区。
       const [opsText, setOpsText] = useState('')
-      const [opsKind, setOpsKind] = useState('') // '' | 'ok' | 'bad'
+      const [opsReport, setOpsReport] = useState(null)
       const [opsBusy, setOpsBusy] = useState(false)
       const [opsCopied, setOpsCopied] = useState(false)
 
-      async function runOps(cmd, label) {
+      async function runOps(cmd, label, action) {
         if (opsBusy) return
         setOpsBusy(true)
-        setOpsKind('')
+        setOpsReport(null)
         setOpsText('')
         setOpsCopied(false)
         try {
-          // 带当前会话：预设审计能读到 turnBoundary 锁定态；doctor/logs 无副作用。
+          // 带当前会话：预设检查能读到 turnBoundary 锁定态；doctor/logs 无副作用。
           const out = await panelDataFetch(cmd, { sid: currentSessionId, method: 'GET' })
           const oc = remoteOutcome(out)
-          if (oc.ok) {
-            setOpsText(String(oc.text || '(no output)'))
-            setOpsKind('ok')
-          } else {
-            setOpsText(`${t('opsFailed')}${String(oc.text || '(no detail)')}`)
-            setOpsKind('bad')
-          }
+          const view = buildOpsView(oc.text || '(no output)', action, oc.ok, t)
+          setOpsText(view.raw)
+          setOpsReport(view)
         } catch (e) {
-          setOpsText(`${t('opsFailed')}${String((e && e.message) || e)}`)
-          setOpsKind('bad')
+          const view = buildOpsView(String((e && e.message) || e), action, false, t)
+          setOpsText(view.raw)
+          setOpsReport(view)
         } finally {
           setOpsBusy(false)
           try { console.log('[ctfpilot] ops action:', label) } catch (_c) { /* console 不可用 */ }
@@ -2951,7 +3331,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               { className: 'ctfp-section' },
               h('h2', null, t('ablEvolutionTitle')),
               h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('ablEvolutionSub')),
-              h('p', { className: 'ctfp-role-note', style: { marginBottom: '6px' } }, t('ablGateLegend')),
               h(AblationFlow, { t, blob: props.blob, mode: 'evolve' }),
             )
           : null,
@@ -2964,17 +3343,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           h('div', { className: 'ctfp-actions', style: { marginTop: '0' } }, [
             h('button', {
               className: 'ctfp-btn', type: 'button', disabled: opsBusy,
-              onClick: () => { void runOps('/ctf-doctor', t('opsBtnDoctor')) },
+              onClick: () => { void runOps('/ctf-doctor', t('opsBtnDoctor'), 'doctor') },
               title: t('opsDoctorHint'),
             }, opsBusy ? t('opsBusy') : t('opsBtnDoctor')),
             h('button', {
               className: 'ctfp-btn', type: 'button', disabled: opsBusy,
-              onClick: () => { void runOps('/ctf-logs tail 40', t('opsBtnLogs')) },
+              onClick: () => { void runOps('/ctf-logs tail 40', t('opsBtnLogs'), 'logs') },
               title: t('opsLogHint'),
             }, t('opsBtnLogs')),
             h('button', {
               className: 'ctfp-btn', type: 'button', disabled: opsBusy,
-              onClick: () => { void runOps('/ctf-preset-audit', t('opsBtnPreset')) },
+              onClick: () => { void runOps('/ctf-preset-audit', t('opsBtnPreset'), 'preset') },
               title: t('opsPresetHint'),
             }, t('opsBtnPreset')),
             opsText
@@ -2984,12 +3363,20 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                 }, opsCopied ? t('opsCopied') : t('opsBtnCopy'))
               : null,
           ]),
-          opsText
-            ? h('pre', {
-                className: 'ctfp-pre',
-                role: 'status',
-                style: opsKind === 'bad' ? { color: 'var(--dsw-alias-state-error-primary, #dc2626)' } : undefined,
-              }, opsText)
+          opsReport
+            ? h('div', {
+                className: 'ctfc-status ' + (opsReport.kind === 'bad' ? 'ctfc-status--bad' : opsReport.kind === 'wait' ? 'ctfc-status--wait' : 'ctfc-status--ok'),
+                role: opsReport.kind === 'bad' ? 'alert' : 'status',
+              },
+              h('strong', null, opsReport.title),
+              h('p', { style: { margin: '6px 0', whiteSpace: 'normal' } }, opsReport.note),
+              opsReport.lines.length
+                ? h('ul', { style: { margin: '6px 0', paddingLeft: '20px', whiteSpace: 'normal' } },
+                    opsReport.lines.map((line, i) => h('li', { key: `ops-line-${i}` }, line)))
+                : null,
+              h('details', { className: 'ctfp-fold' },
+                h('summary', null, t('opsRaw')),
+                h('pre', { className: 'ctfp-pre' }, opsReport.raw)))
             : h('div', { className: 'ctfp-empty' }, t('opsEmpty')),
         ) : null,
         okMsg ? h('div', { className: 'ctfc-status ctfc-status--ok', role: 'status' }, okMsg) : null,
@@ -3044,6 +3431,12 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           { className: 'ctfp-section' },
           h('h2', null, t('researchTitle')),
           h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('researchSub')),
+          h('div', { className: 'ctfp-note', style: { marginBottom: '10px' } },
+            h('strong', null, t('researchHowTitle')),
+            h('p', { className: 'ctfp-sub', style: { margin: '6px 0' } }, t('researchHow')),
+            h('ol', { style: { margin: '6px 0 0', paddingLeft: '22px' } },
+              ['researchStep1', 'researchStep2', 'researchStep3'].map((key) =>
+                h('li', { key, style: { margin: '4px 0' } }, t(key))))),
           researchErr
             ? h('div', { className: 'ctfp-note', role: 'alert' }, [
                 h('div', null, researchErr),
@@ -3072,6 +3465,81 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       )
     }
 
+    /** 工装诊断结论先行：有效 FAIL 原样保留，原始输出只折叠、不删减。 */
+    function buildOpsView(raw, action, transportOk, t) {
+      const text = String(raw == null ? '' : raw) || '(no output)'
+      const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+      const failure = (title) => ({ kind: 'bad', title: title || t('opsRunError'), note: t('opsRunErrorSub'), lines: [], raw: text })
+      if (!transportOk) return failure()
+
+      if (action === 'doctor') {
+        const verdict = /结论\s*[：:]\s*(PASS|FAIL)\b/i.exec(text)
+        if (!verdict) return failure(t('opsDoctorError'))
+        const checks = lines.filter((line) => /^[✓△✗]/.test(line))
+        const problems = checks.filter((line) => /^[△✗]/.test(line))
+        const failed = String(verdict[1]).toUpperCase() === 'FAIL'
+        const warned = !failed && (problems.some((line) => line.startsWith('△')) || /[1-9]\d*\s*警告/.test(verdict[0]))
+        const terminalWait = /waiting for terminals/i.test(text)
+        return {
+          kind: failed ? 'bad' : warned ? 'wait' : 'ok',
+          title: failed ? t('opsDoctorFail') : warned ? t('opsDoctorWarn') : t('opsDoctorPass'),
+          note: t('opsDoctorNote') + (terminalWait ? ' ' + t('opsTerminalNote') : ''),
+          lines: [verdict[0]].concat(problems.length ? problems : checks).slice(0, 12),
+          raw: text,
+        }
+      }
+
+      if (action === 'preset') {
+        const auditLines = lines.filter((line) => /^(?:service|roster(?:\(\d+\))?|resolve\([^)]+\)|turnBoundary)\s*:/i.test(line))
+        if (!auditLines.length) return failure()
+        const problems = auditLines.filter((line) =>
+          /unreachable|\[broken|list failed|read failed/i.test(line) ||
+          (/^resolve\(/i.test(line) && !/\)\s*:\s*ok\b/i.test(line)))
+        return {
+          kind: problems.length ? 'bad' : 'ok',
+          title: problems.length ? t('opsPresetFail') : t('opsPresetPass'),
+          note: t('opsPresetNote'),
+          lines: problems.length ? problems : auditLines,
+          raw: text,
+        }
+      }
+
+      if (action === 'logs') {
+        const hasErrors = lines.slice(1).some((line) => !/^(?:（空）|（尚无错误记录）|\(empty\))$/i.test(line))
+        return {
+          kind: hasErrors ? 'wait' : 'ok',
+          title: hasErrors ? t('opsLogsWithErrors') : t('opsLogsEmpty'),
+          note: t('opsLogsNote'),
+          lines: [],
+          raw: text,
+        }
+      }
+      return failure()
+    }
+
+    /** 将 eval-suite 原始日志整理成结论先行的人话摘要；原始文本一行不丢，折叠备查。 */
+    function buildEvalSuiteView(raw, transportOk, t) {
+      const text = String(raw == null ? '' : raw)
+      const verdict = /RESULT\s*:\s*(PASS|FAIL)\b/i.exec(text)
+      const hasVerdict = Boolean(verdict)
+      const verdictPass = hasVerdict && String(verdict[1]).toUpperCase() === 'PASS'
+      // outcome() 会把真实质量 FAIL 归为 kind:error；它不是传输或命令执行失败。
+      // 只有无 RESULT，或“RESULT:PASS 但传输失败”这种矛盾响应才按执行异常处理。
+      const executionFailed = !hasVerdict || (verdictPass && transportOk === false)
+      const passed = hasVerdict && verdictPass && transportOk !== false
+      const keyLines = text.split(/\r?\n/).filter((line) =>
+        /^\s*\[eval-suite\]\s+(?:smoke\s+set\s*:|BASELINE\s*:\s*MISSING)/i.test(line) ||
+        /^\s*(?:smoke(?:\s+floor|_pass_rate)?|metrics_baseline|retrieval(?:_top[13]|_cohort)?|knowledge(?:\s+cases|_cases)?|cases_with_signals)\s*(?::|base=)/i.test(line))
+      const failures = keyLines.filter((line) => /\b(?:REGRESSION|FAIL)\b|INCOMPARABLE|-\d+(?:\.\d+)?pp/i.test(line))
+      return {
+        ok: passed,
+        title: executionFailed ? t('arenaEvalError') : passed ? t('arenaEvalPass') : t('arenaEvalFail'),
+        note: executionFailed ? t('arenaEvalErrorSub') : passed ? t('arenaEvalPassSub') : t('arenaEvalFailSub'),
+        lines: (failures.length ? failures : keyLines).slice(0, 10),
+        raw: text || '(no output)',
+      }
+    }
+
     /**
      * 训练场（竞技演练）：练兵排行榜只读 + 一键「记练」。
      * 数据来自 /ctf-arena stats；记录走 /ctf-arena record --name --category [--fail|--fast]。
@@ -3086,13 +3554,31 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [status, setStatus] = useState('loading') // loading | error | ok | empty
       // 手动记练表单（练兵独立于生产台账，引擎强制要求 name+category）
       const [form, setForm] = useState({ name: '', category: '', fail: false, fast: false })
+      const [recordOpen, setRecordOpen] = useState(false)
       const [recordErr, setRecordErr] = useState('')
       const [okMsg, setOkMsg] = useState('')
       const [busy, setBusy] = useState(false)
       const busyRef = useRef(false) // 一次性守卫：state+ref 双写，不随闭包过期
+      const recordDialogRef = useRef(null)
+      const recordNameRef = useRef(null)
+      const recordTriggerRef = useRef(null)
+
+      useEffect(() => {
+        if (!recordOpen || typeof document === 'undefined') return undefined
+        const previous = document.activeElement
+        const first = recordNameRef.current
+        const dialog = recordDialogRef.current
+        if (first && typeof first.focus === 'function') first.focus()
+        else if (dialog && typeof dialog.focus === 'function') dialog.focus()
+        return () => {
+          const target = recordTriggerRef.current || previous
+          if (target && typeof target.focus === 'function') target.focus()
+        }
+      }, [recordOpen])
       // 批量重刷（2026-11-25）：派发回执与状态面（ToolsPanel 同款 banner 形态）。
       const [drillMsg, setDrillMsg] = useState('')
       const [drillKind, setDrillKind] = useState('')
+      const [evalReport, setEvalReport] = useState(null)
 
       async function loadBoard(force) {
         // 缓存命中：立即上屏旧榜并修状态面，后台静默校验。
@@ -3154,6 +3640,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           if (result && result.kind === 'success') {
             setOkMsg(t('arenaRecordOk'))
             setForm({ name: '', category: '', fail: false, fast: false })
+            setRecordOpen(false)
             void loadBoard(true) // 引擎记完强制刷新排行榜（Host 侧已作废；保留旧榜不闪屏）
             return
           }
@@ -3212,28 +3699,47 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
       }
 
-      /** 回归门禁（0.4.3）：/ctf-eval-suite 唯一零 UI 命令的补齐。改知识库/
-       *  探测器/卡片后必须跑的六维门禁——agent 侧纪律里早写死（adopt 强制
-       *  跟进），但用户手动触发只能手敲命令。此处与批量重刷共回执区。 */
+      function openRecord() {
+        setRecordErr('')
+        setOkMsg('')
+        setRecordOpen(true)
+      }
+
+      function closeRecord() {
+        if (!busyRef.current) setRecordOpen(false)
+      }
+
+      function onRecordDialogKey(e) {
+        if (!e) return
+        if (e.key === 'Escape' || e.key === 'Esc') {
+          e.preventDefault()
+          closeRecord()
+          return
+        }
+        if (e.key !== 'Tab' || typeof document === 'undefined') return
+        const root = recordDialogRef.current
+        if (!root || typeof root.querySelectorAll !== 'function') return
+        const nodes = [...root.querySelectorAll('button,input,select,textarea,[tabindex]:not([tabindex="-1"])')]
+          .filter((el) => el && !el.disabled && typeof el.focus === 'function')
+        if (!nodes.length) return
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+      }
+
+      /** 只读题库质量检查：PASS/FAIL 都是有效检查结论；执行失败与质量失败分开呈现。 */
       async function runEvalSuite() {
         if (busyRef.current) return
         busyRef.current = true
         setBusy(true)
-        setDrillMsg('')
-        setDrillKind('')
+        setEvalReport(null)
         try {
           const out = await panelDataFetch('/ctf-eval-suite', { method: 'POST' })
           const oc = remoteOutcome(out)
-          if (oc.ok) {
-            setDrillMsg(oc.text)
-            setDrillKind(/RESULT\s*:\s*PASS/.test(oc.text) ? 'ok' : 'bad')
-          } else {
-            setDrillMsg(oc.text || t('arenaDrillFailed'))
-            setDrillKind('bad')
-          }
-        } catch (_err) {
-          setDrillMsg(String((_err && _err.message) || _err))
-          setDrillKind('bad')
+          setEvalReport(buildEvalSuiteView(oc.text, oc.ok, t))
+        } catch (err) {
+          setEvalReport(buildEvalSuiteView(String((err && err.message) || err), false, t))
         } finally {
           busyRef.current = false
           setBusy(false)
@@ -3386,77 +3892,78 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           void loadRedrill()
         }
       }
-      const formCard = h(
-        'section',
-        { className: 'ctfp-section' },
-        h('h2', null, t('arenaFormTitle')),
-        h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('arenaFormSub')),
-        h(
-          'div',
-          { className: 'ctfp-arena-form' },
-          h('input', {
-            className: 'ctfp-search',
-            type: 'text',
-            value: form.name,
-            placeholder: t('arenaNamePh'),
-            'aria-label': t('arenaNamePh'),
-            onChange: (e) => setForm({ ...form, name: e.target.value }),
-          }),
-          h('input', {
-            className: 'ctfp-search',
-            type: 'text',
-            value: form.category,
-            placeholder: t('arenaCatPh'),
-            'aria-label': t('arenaCatPh'),
-            onChange: (e) => setForm({ ...form, category: e.target.value }),
-          }),
-          h(
-            'label',
-            { className: 'ctfp-cb' },
-            h('input', {
-              type: 'checkbox',
-              checked: form.fail,
-              onChange: (e) => setForm({ ...form, fail: e.target.checked }),
-            }),
-            t('arenaRecFail'),
-          ),
-          h(
-            'label',
-            { className: 'ctfp-cb' },
-            h('input', {
-              type: 'checkbox',
-              checked: form.fast,
-              onChange: (e) => setForm({ ...form, fast: e.target.checked }),
-            }),
-            t('arenaRecFast'),
-          ),
-          h(
-            'button',
-            {
-              className: 'ctfp-btn',
-              type: 'button',
-              onClick: () => { void doRecord() },
-              disabled: disabledBtn,
-            },
-            t('arenaRecordBtn'),
-          ),
-        ),
-        okMsg
-          ? h('div', { className: 'ctfc-status ctfc-status--ok', role: 'status' }, okMsg)
-          : null,
-        recordErr
-          ? h(
-              'div',
-              { className: 'ctfc-status ctfc-status--bad', role: 'alert', 'aria-live': 'assertive' },
-              h('span', null, recordErr),
-              h(
-                'button',
-                { className: 'ctfc-btn ctfc-btn--ghost', type: 'button', style: { marginLeft: '10px' }, onClick: () => { void doRecord() } },
-                t('retryAfterFail'),
+      const formCard = recordOpen
+        ? h('div', {
+            className: 'ctfp-helpmask',
+            role: 'presentation',
+            onClick: (e) => { if (e.target === e.currentTarget) closeRecord() },
+            onKeyDown: onRecordDialogKey,
+          },
+          h('section', {
+            className: 'ctfp-helpbox ctfp-recordbox',
+            role: 'dialog',
+            'aria-modal': 'true',
+            'aria-labelledby': 'ctfp-record-title',
+            tabIndex: -1,
+            ref: recordDialogRef,
+            onClick: (e) => { e.stopPropagation() },
+          },
+            h('div', { className: 'ctfp-helpbox__head' },
+              h('h2', { className: 'ctfp-helpbox__title', id: 'ctfp-record-title' }, t('arenaFormTitle')),
+              h('button', { className: 'ctfp-btn', type: 'button', 'aria-label': t('arenaCloseDialog'), onClick: closeRecord, disabled: busy }, '×')),
+            h('div', { className: 'ctfp-recordbody' },
+              h('p', { className: 'ctfp-sub', style: { margin: '0 0 12px' } }, t('arenaFormSub')),
+              h('div', { className: 'ctfp-arena-form' },
+                h('input', {
+                  className: 'ctfp-search',
+                  type: 'text',
+                  value: form.name,
+                  placeholder: t('arenaNamePh'),
+                  'aria-label': t('arenaNamePh'),
+                  ref: recordNameRef,
+                  onChange: (e) => setForm({ ...form, name: e.target.value }),
+                }),
+                h('input', {
+                  className: 'ctfp-search',
+                  type: 'text',
+                  value: form.category,
+                  placeholder: t('arenaCatPh'),
+                  'aria-label': t('arenaCatPh'),
+                  onChange: (e) => setForm({ ...form, category: e.target.value }),
+                }),
+                h('label', { className: 'ctfp-cb' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: form.fail,
+                    onChange: (e) => setForm({ ...form, fail: e.target.checked }),
+                  }),
+                  t('arenaRecFail')),
+                h('label', { className: 'ctfp-cb' },
+                  h('input', {
+                    type: 'checkbox',
+                    checked: form.fast,
+                    onChange: (e) => setForm({ ...form, fast: e.target.checked }),
+                  }),
+                  t('arenaRecFast')),
+                h('div', { className: 'ctfp-actions', style: { marginTop: '4px' } },
+                  h('button', {
+                    className: 'ctfp-btn',
+                    type: 'button',
+                    onClick: () => { void doRecord() },
+                    disabled: disabledBtn,
+                  }, busy ? t('toolsBusy') : t('arenaRecordBtn')),
+                  h('button', { className: 'ctfp-btn', type: 'button', onClick: closeRecord, disabled: busy }, t('arenaCancel'))),
               ),
-            )
-          : null,
-      )
+              recordErr
+                ? h('div', { className: 'ctfc-status ctfc-status--bad', role: 'alert', 'aria-live': 'assertive' },
+                    h('span', null, recordErr),
+                    h('button', {
+                      className: 'ctfc-btn ctfc-btn--ghost', type: 'button', style: { marginLeft: '10px' },
+                      onClick: () => { void doRecord() },
+                    }, t('retryAfterFail')))
+                : null,
+            )))
+        : null
 
       const drillCard = h(
         'section',
@@ -3470,20 +3977,39 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           disabled: busy,
           title: t('arenaDrillHint'),
         }, busy ? t('arenaDrillBusy') : t('arenaDrillBtn')),
-        // 回归门禁（0.4.3）：唯一直到这版还要手敲的面向用户命令，补上面板按钮。
-        h('button', {
-          className: 'ctfp-btn',
-          type: 'button',
-          onClick: () => { void runEvalSuite() },
-          disabled: busy,
-          title: t('arenaEvalHint'),
-        }, busy ? t('arenaEvalBusy') : t('arenaEvalBtn')),
+        // 质量检查已独立成下一张卡，避免与“派发批量重刷”混为一谈。
         drillMsg
           ? h('div', {
               className: drillKind === 'ok' ? 'ctfc-status ctfc-status--ok' : 'ctfc-status ctfc-status--bad',
               role: drillKind === 'ok' ? 'status' : 'alert',
             }, drillMsg)
           : null,
+      )
+
+      const qualityCard = h(
+        'section',
+        { className: 'ctfp-section' },
+        h('h2', null, t('arenaEvalTitle')),
+        h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('arenaEvalSub')),
+        h('button', {
+          className: 'ctfp-btn', type: 'button', disabled: busy,
+          onClick: () => { void runEvalSuite() }, title: t('arenaEvalHint'),
+        }, busy ? t('arenaEvalBusy') : t('arenaEvalBtn')),
+        evalReport
+          ? h('div', {
+              className: evalReport.ok ? 'ctfc-status ctfc-status--ok' : 'ctfc-status ctfc-status--bad',
+              role: evalReport.ok ? 'status' : 'alert',
+            },
+            h('strong', null, evalReport.title),
+            h('p', { style: { margin: '6px 0', whiteSpace: 'normal' } }, evalReport.note),
+            evalReport.lines.length
+              ? h('ul', { style: { margin: '6px 0', paddingLeft: '20px', whiteSpace: 'normal' } },
+                  evalReport.lines.map((line, i) => h('li', { key: `eval-line-${i}` }, line.trim())))
+              : null,
+            h('details', { className: 'ctfp-fold' },
+              h('summary', null, t('arenaEvalRaw')),
+              h('pre', { className: 'ctfp-pre' }, evalReport.raw)))
+          : h('div', { className: 'ctfp-empty', style: { marginTop: '8px' } }, t('arenaEvalEmpty')),
       )
 
       const rd = rdState
@@ -3622,18 +4148,23 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               { className: 'ctfp-section' },
               h('h2', null, t('ablRefineryTitle')),
               h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('ablRefinerySub')),
-              h('p', { className: 'ctfp-role-note', style: { marginBottom: '6px' } }, t('ablGateLegend')),
               h(AblationFlow, { t, blob: props.blob, mode: 'refine' }),
             )
           : null,
         // 考核：保留原有全部能力（有证据守门、结果直接回写经验卡）。
         seg === 'redrill' ? redrillCard : null,
-        seg === 'drill' ? drillCard : null,
+        seg === 'drill' ? h(React.Fragment, null, drillCard, qualityCard) : null,
         seg === 'arena' ? h(
           'section',
           { className: 'ctfp-section' },
           h('h2', null, t('arenaTitle')),
           h('p', { className: 'ctfp-sub', style: { marginBottom: '8px' } }, t('arenaSub')),
+          h('div', { className: 'ctfp-actions', style: { marginTop: '0' } },
+            h('button', {
+              className: 'ctfp-btn', type: 'button', ref: recordTriggerRef,
+              onClick: openRecord, title: t('arenaOpenHint'),
+            }, t('arenaOpenBtn'))),
+          okMsg ? h('div', { className: 'ctfc-status ctfc-status--ok', role: 'status' }, okMsg) : null,
           status === 'error'
             ? h(
                 'div',
@@ -4622,9 +5153,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                         : null)
                   : null,
                 // —— 题库精炼：交叉重刷 + 批量重刷 + 演练台账（只动题库资产）——
-                tab === 'refinery' ? h(ArenaPanel, { t }) : null,
+                tab === 'refinery' ? h(ArenaPanel, { t, blob }) : null,
                 // —— 系统演进：工装体检 + RSI 提案 + 研究队列（只动插件/预设）——
-                tab === 'evolution' ? h(SelfEvoPanel, { t }) : null,
+                tab === 'evolution' ? h(SelfEvoPanel, { t, blob }) : null,
                 tab === 'solving'
                   ? h(SolvingBoard, {
                       t,

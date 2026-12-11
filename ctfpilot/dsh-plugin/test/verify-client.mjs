@@ -274,6 +274,16 @@ let dashboardEmpty = false // 空账本模拟（新装/清库：看板全零，�
 let dashboardPending = false // 待补战绩模拟（0.4.3：blob 附带 pendingWins 字段）
 let dashboardBroken = false // 看板拉取失败模拟（0.4.3：引擎状态徽章 ✗ 路径）
 let redrillStatusBlob = null // /ctf-redrill-status 测试响应（null → {}；设对象 → 原样 JSON）
+let evolveTargetsLegacyText = false // 复现旧 Host：--as-json 仍返回文字清单，客户端必须显式报错而非永久 loading
+let evalSuiteMode = 'pass' // pass | fail | malformed：区分有效质量 FAIL 与无 RESULT 的执行失败
+let doctorFailure = false // 体检结论 FAIL + 外部终端依赖未就绪
+let presetFailure = false // agentPresets 服务不可达
+let ablationFixture = false // 历史档案非空 fixture：复现轮询清空与迟到响应覆盖
+let ablationDeferred = false // true 时详情请求由测试手动按序释放
+let ablationPlanError = false // 建档失败：弹窗保留输入并内联显错
+let ablationNextPlanId = '' // 非空时下一次 plan 返回该新 trial，并加入后续状态列表
+let ablationPlanCreatedId = '' // 已由 plan 创建的新 trial；验证创建后自动选中
+const ablationDetailRequests = []
 
 
 /** /ctf-lesson-detail 单卡详情的引擎输出形态（当 0.4.6：字段与 do_lesson_detail 一致）。
@@ -313,19 +323,65 @@ const rsiListText = [
   '',
 ].join('\n')
 
+function ablationEnvelope(text) {
+  return { ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text } } }
+}
+
+function ablationDetailText(id, marker) {
+  return JSON.stringify({
+    kind: 'evolve', trial: id, target: 'plugin-uiux', target_label: marker,
+    status: 'running', rounds: 2, runs_total: 1, runs_planned: 4, evals_done: 0,
+    hint: marker,
+    variants: [{ vid: 'v1', role: 'candidate', name: 'candidate', stats: { runs: 1 } }],
+  })
+}
+
 function fakeRemoteExecute(sessionId, line) {
   if (String(line).startsWith('/ctf-refine status')) {
     // [ablation 2026-12-01] 空列表口径（面板首挂 = 无档案，干净空态）。
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ kind: 'refine', trials: [] }) } } })
   }
   if (String(line).startsWith('/ctf-evolve targets')) {
+    if (evolveTargetsLegacyText) {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: '- solve-harness：解题主引擎 harness — 旧 Host 文字清单（1 文件，热生效，bench=eval-suite）' } } })
+    }
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ targets: [
       { key: 'solve-harness', label: '解题主引擎 harness', desc: 'solve 编排/路由/沙箱/快通道', files: ['engine/core/router.py'], warm: false, bench: 'eval-suite' },
       { key: 'plugin-uiux', label: '插件自身 · UI/UX', desc: '面板界面 client.js', files: ['client.js'], warm: true, bench: 'none' },
     ] }) } } })
   }
   if (String(line).startsWith('/ctf-evolve status')) {
+    if (ablationFixture) {
+      const hit = String(line).match(/--trial\s+(archive-[ABC])/)
+      if (hit) {
+        const id = hit[1]
+        if (ablationDeferred) {
+          return new Promise((resolve) => {
+            ablationDetailRequests.push({
+              id,
+              resolve(marker) { resolve(ablationEnvelope(ablationDetailText(id, marker || id))) },
+            })
+          })
+        }
+        return Promise.resolve(ablationEnvelope(ablationDetailText(id, `ARCHIVE_DETAIL_${id.slice(-1)}`)))
+      }
+      return Promise.resolve(ablationEnvelope(JSON.stringify({ kind: 'evolve', trials: [
+        { id: 'archive-A', status: 'done' },
+        { id: 'archive-B', status: 'running' },
+        ...(ablationPlanCreatedId ? [{ id: ablationPlanCreatedId, status: 'drafting' }] : []),
+      ] })))
+    }
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ kind: 'evolve', trials: [] }) } } })
+  }
+  if (String(line).startsWith('/ctf-evolve plan') && ablationPlanError) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: 'stub plan failed: target rejected' } } })
+  }
+  if (String(line).startsWith('/ctf-evolve plan') && ablationNextPlanId) {
+    ablationPlanCreatedId = ablationNextPlanId
+    ablationNextPlanId = ''
+    return Promise.resolve(ablationEnvelope(JSON.stringify({
+      trial: ablationPlanCreatedId, kind: 'evolve', target: 'plugin-uiux', status: 'drafting',
+    })))
   }
   if (String(line).startsWith('/ctf-continue')) {
     // Host 真实口径（2026-11-25 用户方案）：不切预设、不 fork，直接在原会话
@@ -374,12 +430,18 @@ function fakeRemoteExecute(sessionId, line) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: "[rsi] approved: rsi-001 (detector)" } } })
   }
   if (String(line).startsWith('/ctf-doctor')) {
+    if (doctorFailure) {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'CTFPilot 体检 2026-12-10T00:00:00.000Z · 插件 0.4.0\n结论：FAIL（6 通过 / 1 警告 / 1 失败）\n✓ engine-dir：C:/mock/engine\n△ recent-errors：最近 24h 有 2 条命令错误\n✗ gateway：waiting for terminals: ctf-worker' } } })
+    }
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'CTFPilot 体检 2026-11-26T00:00:00.000Z · 插件 0.4.0\n结论：PASS（8 通过 / 0 警告 / 0 失败）\n✓ engine-dir：C:/mock/engine\n✓ python：C:/mock/python.exe (Python 3.12.4)' } } })
   }
   if (String(line).startsWith('/ctf-logs')) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'C:/mock/engine/ctfpilot-errors.log\n[error] mock-log-line' } } })
   }
   if (String(line).startsWith('/ctf-preset-audit')) {
+    if (presetFailure) {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'service: unreachable (absent on ctx and ctx.root)\nroster: n/a (no list method)\nresolve(ctf-quick): n/a (svc unreachable)\nresolve(ctf-deep): n/a (svc unreachable)\nresolve(ctf-redrill): n/a (svc unreachable)' } } })
+    }
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: 'service: reachable\nresolve(ctf-quick): ok\nresolve(ctf-deep): ok\nresolve(ctf-redrill): ok' } } })
   }
   if (String(line).startsWith('/ctf-dashboard')) {
@@ -405,7 +467,13 @@ function fakeRemoteExecute(sessionId, line) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(payload) } } })
   }
   if (String(line).startsWith('/ctf-eval-suite')) {
-    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: '[eval-suite]六维回归门禁\n  smoke floor    : PASS\n  knowledge      : PASS\n  RESULT   : PASS (all gates met)' } } })
+    if (evalSuiteMode === 'fail') {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: '[eval-suite] smoke set: 6/6 solved\n  retrieval_top1          base=0.5789 now=0.4167 delta=-0.1622 REGRESSION retrieval top1 dropped\n  retrieval_top3          base=0.8421 now=0.5833 delta=-0.2588 REGRESSION retrieval top3 dropped\n  cases_with_signals      base=131 now=67 delta=-64 REGRESSION recognition signals shrank\n[eval-suite] RESULT: FAIL (gate not satisfied)' } } })
+    }
+    if (evalSuiteMode === 'malformed') {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: '[eval-suite] engine exited before a verdict: stub crash' } } })
+    }
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: '[eval-suite] smoke set: 6/6 solved\n  smoke_pass_rate         base=1 now=1 delta=0 \n  knowledge_cases         base=143 now=191 delta=48 \n[eval-suite] RESULT: PASS (all gates met)' } } })
   }
   if (String(line).startsWith('/ctf-challenge-detail')) {
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(detailJson) } } })
@@ -940,6 +1008,9 @@ const panelArena = React.render(Panel, { t })
 check('训练场: 功能标签栏含「训练场/题库精炼」（第 5 个）',
   findAllByClass(panelArena, 'ctfp-tab').some((b) => ['训练场', '题库精炼'].includes(String(b.children[0]))))
 check('训练场: 自加载触发 /ctf-arena stats', remoteCalls.some((c) => c.line === '/ctf-arena stats'))
+const arenaDataComp = grabComponent(panelArena, (n) => /ArenaPanel/.test(n))
+check('精炼目标: 父面板把题目台账 blob 传给 ArenaPanel（已解题可选）',
+  Boolean(arenaDataComp && arenaDataComp.props.blob && arenaDataComp.props.blob.challs.some((c) => c.name === 'b64chain' && c.solved)))
 
 /** 挂载 ArenaPanel 并返回其展开后的元素树（stub effect 同步发起一次 stats 拉取）。
  *  2026-12-01 seg 重构：面板默认子屏是「知识精炼」，旧场景所需各子屏
@@ -972,6 +1043,25 @@ check('训练场: 排行榜总览与档位 KPI（3/5、60%、easy 1/normal 2/har
 check('训练场: 分类排行按解出数排序（web 2/3 在前）与档位列',
   arenaHtml.indexOf('web') < arenaHtml.indexOf('crypto') && arenaHtml.includes('2/3') && arenaHtml.includes('1/2'),
   arenaHtml.slice(0, 500))
+check('手工记练: 默认只显示入口按钮，不把完整表单铺在台账里',
+  arenaHtml.includes('+ 手工记练') && !arenaHtml.includes('记录本次结果'))
+
+// 弹窗：打开后聚焦表单语义完整；Escape 关闭并回到入口。
+{
+  const opener = findAllByClass(arenaMount(), 'ctfp-btn')
+    .find((b) => b.type === 'button' && String(b.children[0]) === '+ 手工记练')
+  if (!opener) throw new Error('manual record opener missing')
+  opener.props.onClick()
+  const opened = arenaMount()
+  const dialog = findByClass(opened, 'ctfp-recordbox')
+  check('手工记练: 入口打开 aria-modal 弹窗，表单位于弹窗内',
+    Boolean(dialog) && dialog.props['aria-modal'] === 'true' && dialog.props.role === 'dialog' && htmlOf(opened).includes('记录本次结果'))
+  const mask = findByClass(opened, 'ctfp-helpmask')
+  mask.props.onKeyDown({ key: 'Escape', preventDefault() {} })
+  const closed = htmlOf(arenaMount())
+  check('手工记练: Escape 关闭弹窗并恢复入口，不丢失台账',
+    closed.includes('+ 手工记练') && !closed.includes('记录本次结果') && closed.includes('3/5'))
+}
 
 // —— 训练场缓存（2026-11-20 改造门控）：节流窗口内重挂零请求；后台刷新失败保留旧榜 ——
 remoteCalls.length = 0
@@ -992,6 +1082,9 @@ arenaStatsBroken = false
 /** 填表并点「记练」。桩环境没有受控输入的逐字段自动重渲染，故每填一个字段就
  *  重新挂载一帧，让下一次 onChange 的闭包读到最新表单值（否则旧闭包会把前一个字段覆盖回空）。 */
 async function fillAndSubmit(name, category, opts = {}) {
+  const opener = findAllByClass(arenaMount(), 'ctfp-btn')
+    .find((b) => b.type === 'button' && String(b.children[0]) === '+ 手工记练')
+  if (opener) opener.props.onClick()
   /** 在指定帧内填第 idx 个文本输入框。 */
   const fillText = (root, idx, value) => {
     const ins = findAllByClass(root, 'ctfp-search').filter((x) => x.type === 'input')
@@ -1064,8 +1157,17 @@ await flushat()
 const brokenHtml2 = htmlOf(React.render(brokenComp.type, brokenComp.props))
 check('统计失败: 显式错误态 + 重试按钮（不被误当空榜）',
   brokenHtml2.includes('引擎数据暂时不可用') && brokenHtml2.includes('重试'))
-check('统计失败: 「记练」表单仍可操作（错误不拦死操作路径）',
-  brokenHtml2.includes('题目名') && brokenHtml2.includes('记录本次结果'))
+check('统计失败: 手工记练入口仍可操作（错误不拦死操作路径）',
+  brokenHtml2.includes('+ 手工记练'))
+{
+  const opener = findAllByClass(React.render(brokenComp.type, brokenComp.props), 'ctfp-btn')
+    .find((b) => b.type === 'button' && String(b.children[0]) === '+ 手工记练')
+  if (!opener) throw new Error('manual record opener missing on stats failure')
+  opener.props.onClick()
+  const dialogHtml = htmlOf(React.render(brokenComp.type, brokenComp.props))
+  check('统计失败: 可打开记练弹窗并填写题目名与分类',
+    dialogHtml.includes('题目名') && dialogHtml.includes('记录本次结果') && dialogHtml.includes('aria-modal'))
+}
 globalThis.setInterval = _realSetIntervalArena // 训练场段结束：恢复（后续 9.5 段自有禁用窗口）
 
 /* ------------------------------------------------------------------ *
@@ -1104,7 +1206,7 @@ function sevMount() {
   return frame
 }
 
-// —— 自进化面板默认子屏 = 演进工作台（2026-12-01 重做）：目标网格 + 步骤条 + 折叠提示词 ——
+// —— 自进化面板默认子屏 = 演进工作台：首屏只有当前状态；建档进入三步弹窗 ——
 {
   clickTab(React.render(Panel, { t }), ['自进化', '系统演进']) // 先切主标签再挂子面板
   remoteCalls.length = 0
@@ -1114,9 +1216,29 @@ function sevMount() {
   // htmlOf/findAllByClass 展开才首次执行——先展开一帧让 effect 发起拉取。
   htmlOf(sevMount())
   await flushat() // targets/status promise 落地写入 AblationFlow 的 state 桶
-  const benchHtml = htmlOf(sevMount()) // 再展开取帧：目标网格随 targets 上屏
-  check('演进工作台: 默认子屏含目标网格与折叠提示词（用户指令不占主页面）',
-    benchHtml.includes('演进目标') && benchHtml.includes('额外指示') && benchHtml.includes('解题主引擎 harness'))
+  const benchHtml = htmlOf(sevMount()) // 再展开取帧：默认只显示空态与新建入口
+  check('演进工作台: 默认子屏为简洁空态，目标与提示词不再平铺',
+    benchHtml.includes('新建档案') && benchHtml.includes('还没有选中档案') &&
+      !benchHtml.includes('解题主引擎 harness') && !benchHtml.includes('额外指示（可选）'))
+  const openWizard = findAllByClass(sevMount(), 'ctfp-btn')
+    .find((b) => b.type === 'button' && String(b.children[0]) === '新建档案')
+  if (!openWizard) throw new Error('new trial wizard opener missing')
+  openWizard.props.onClick()
+  const wizardHtml = htmlOf(sevMount())
+  check('演进工作台: 三步弹窗第一步显示目标网格与可访问 dialog',
+    wizardHtml.includes('aria-modal') && wizardHtml.includes('选择对象') &&
+      wizardHtml.includes('解题主引擎 harness') && !wizardHtml.includes('额外指示（可选）'))
+  const target = findAllByClass(sevMount(), 'ctfp-goal')[0]
+  const targetButton = target && target.children.flat(Infinity).find((c) => c && c.type === 'button')
+  if (!targetButton) throw new Error('evolution target button missing')
+  targetButton.props.onClick()
+  const nextConfig = findAllByClass(sevMount(), 'ctfp-btn')
+    .find((b) => String(b.children[0]) === '下一步：实验配置')
+  if (!nextConfig) throw new Error('wizard next-config button missing')
+  nextConfig.props.onClick()
+  const configHtml = htmlOf(sevMount())
+  check('演进工作台: 第二步复测题集使用父面板台账，提示词按需出现',
+    configHtml.includes('额外指示（可选）') && configHtml.includes('b64chain') && configHtml.includes('desens-quiz'))
   check('演进工作台: 拉取 /ctf-evolve targets 与 status（POST，双请求）',
     remoteCalls.some((c) => String(c.line).startsWith('/ctf-evolve targets') && c.method === 'POST') &&
       remoteCalls.some((c) => String(c.line).startsWith('/ctf-evolve status') && c.method === 'POST'),
@@ -1125,6 +1247,29 @@ function sevMount() {
   // 本块双源 effects 已建立 rsi/research 缓存；后续双源断言需要无缓存首挂——清面板缓存。
   try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
 }
+
+// —— 旧 Host 返回文字清单：必须显示可重试错误，不得伪造目标按钮或永久 loading ——
+evolveTargetsLegacyText = true
+React.reset()
+try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+await openSelfEvoTab()
+sevMount()
+await flushat()
+  htmlOf(sevMount())
+  await flushat()
+  const legacyOpen = findAllByClass(sevMount(), 'ctfp-btn')
+    .find((b) => b.type === 'button' && String(b.children[0]) === '新建档案')
+  if (!legacyOpen) throw new Error('wizard opener missing on legacy targets')
+  legacyOpen.props.onClick()
+  await flushat()
+  const legacyTargetsHtml = htmlOf(sevMount())
+check('演进工作台: 旧 Host 非 JSON 响应显示明确错误与重试，不永久 loading',
+  legacyTargetsHtml.includes('演进目标读取失败') && legacyTargetsHtml.includes('接口未返回 JSON 目标列表') &&
+    legacyTargetsHtml.includes('重试') && !legacyTargetsHtml.includes('正在读取引擎数据…'),
+  `hasError=${legacyTargetsHtml.includes('演进目标读取失败')} hasShape=${legacyTargetsHtml.includes('接口未返回 JSON 目标列表')} hasRetry=${legacyTargetsHtml.includes('重试')} hasLoading=${legacyTargetsHtml.includes('正在读取引擎数据…')} tail=${legacyTargetsHtml.slice(-700)}`)
+evolveTargetsLegacyText = false
+React.reset()
+try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
 
 // —— 双源落地：先挂载 SelfEvoPanel（loading 首帧，effect 发起双源拉取）→ flushat 落地 → 再挂载取数据帧 ——
 await openSelfEvoTab()
@@ -1146,8 +1291,8 @@ check('自进化: 双源远端调用（/ctf-research list 与 /ctf-rsi list）�
 check('自进化: 非白名单 GET 不再出现（405 事故不复现）',
   !remoteCalls.some((c) => c.method === 'GET' && !GATEWAY_GET_MIRROR.has(c.line.slice(1).split(' ')[0].replace(/^\//, ''))),
   JSON.stringify(remoteCalls.filter((c) => c.method === 'GET').map((c) => c.line)))
-check('系统演进: 工装体检卡与三键（一键体检 / 错误日志 / 预设审计）',
-  sevHtml1.includes('工装体检') && ['一键体检', '错误日志', '预设审计'].every((l) => sevHtml1.includes(l)))
+check('系统演进: 工装体检卡与三键（一键体检 / 错误日志 / 检查解题预设）',
+  sevHtml1.includes('工装体检') && ['一键体检', '错误日志', '检查解题预设'].every((l) => sevHtml1.includes(l)))
 remoteCalls.length = 0
 const doctorBtn = findAllByClass(sevMount(), 'ctfp-btn')
   .find((b) => b.type === 'button' && String(b.children[0]) === '一键体检')
@@ -1159,11 +1304,47 @@ check('工装体检: 网关 GET /ctf-doctor 被调用（只读白名单）',
   remoteCalls.some((c) => c.line === '/ctf-doctor' && c.method === 'GET'),
   JSON.stringify(remoteCalls.slice(-3)))
 check('工装体检: 诊断结论与检查项上屏（结论 PASS / engine-dir）',
-  docHtml.includes('结论：PASS') && docHtml.includes('engine-dir'))
+  docHtml.includes('体检通过：未发现失败项') && docHtml.includes('结论：PASS') && docHtml.includes('engine-dir'))
+
+// —— 真实 FAIL 不是传输错误：失败项优先，waiting for terminals 单独解释，原始输出折叠 ——
+doctorFailure = true
+const doctorFailBtn = findAllByClass(sevMount(), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '一键体检')
+if (!doctorFailBtn) throw new Error('doctor failure button not found')
+doctorFailBtn.props.onClick()
+await flushat()
+const doctorFailFrame = sevMount()
+const doctorFailHtml = htmlOf(doctorFailFrame)
+check('工装体检: 有效 FAIL 显示质量结论与外部终端依赖说明，不伪装健康',
+  doctorFailHtml.includes('体检未通过：有项目需要处理') &&
+    doctorFailHtml.includes('外部终端服务依赖尚未就绪') &&
+    doctorFailHtml.includes('不等同于题库或 Python 引擎损坏') &&
+    doctorFailHtml.includes('waiting for terminals'))
+const doctorRawFold = findAllByClass(doctorFailFrame, 'ctfp-fold')
+  .find((d) => htmlOf(d).includes('查看原始诊断输出'))
+check('工装体检: 原始输出保留在默认折叠的 details 中',
+  Boolean(doctorRawFold) && doctorRawFold.props.open !== true && doctorFailHtml.includes('recent-errors'))
+doctorFailure = false
+
+// —— 预设检查：按钮语义明确；服务不可达要列为问题，不把命令 success 当预设健康 ——
+presetFailure = true
+const presetBtn = findAllByClass(sevMount(), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '检查解题预设')
+if (!presetBtn) throw new Error('preset check button not found')
+presetBtn.props.onClick()
+await flushat()
+const presetFailHtml = htmlOf(sevMount())
+check('工装体检: 检查解题预设走 GET，服务不可达与解析失败显式上屏',
+  remoteCalls.some((c) => c.line === '/ctf-preset-audit' && c.method === 'GET') &&
+    presetFailHtml.includes('预设检查发现问题') && presetFailHtml.includes('service: unreachable') &&
+    presetFailHtml.includes('不会自动切换或改写预设'))
+presetFailure = false
 check('自进化: 研究队列卡渲染专题与证据门槛（PNG 多帧隐写 / 0/2 / 排队中）',
   (() => { const html = htmlOf((evoSegWanted = '研究队列', sevMount())); return html.includes('PNG 多帧隐写') && html.includes('证据 0/2') && html.includes('排队中') })())
-check('自进化: 研究队列卡双门槛明示（两条证据才入知识库）',
-  (() => { const html = htmlOf(sevMount()); return html.includes('两条证据指针') })())
+check('自进化: 研究队列卡双门槛与三步用途明示（不自动改生产库）',
+  (() => { const html = htmlOf(sevMount()); return html.includes('两条证据指针') &&
+    html.includes('它解决什么问题') && html.includes('/ctf-research add') &&
+    html.includes('/ctf-research ingest') && html.includes('不会自动修改题库或引擎') })())
 check('自进化: RSI 提案流卡渲染四状态与 why 悬停提示',
   (() => {
     evoSegWanted = 'RSI 提案流'
@@ -2067,7 +2248,7 @@ check('0.4.3: 引擎不可用时仍可进工具/精炼/演进（六标签与帮�
   badHtml.slice(0, 200))
 dashboardBroken = false
 
-// —— 题库精炼：回归门禁按钮（/ctf-eval-suite 唯一零 UI 命令的补齐）——
+// —— 题库精炼：独立质量检查卡（只读 /ctf-eval-suite，PASS/FAIL 与执行失败分类）——
 React.reset()
 const PanelEv = byName('main').Component
 React.render(PanelEv, { t })
@@ -2080,22 +2261,65 @@ React.render(arenaComp2.type, arenaComp2.props)
 await flushat()
 await flushat()
 remoteCalls.length = 0
-// 2026-12-01 seg 重构：回归门禁/批量重刷同在「批量重刷」子屏——数据帧后先切子屏
+// 2026-12-01 seg 重构：质量检查/批量重刷同在「批量重刷」子屏——数据帧后先切子屏
 {
   const segFrame = React.render(arenaComp2.type, arenaComp2.props)
   try { clickTab(segFrame, '批量重刷') } catch (_e) { /* loading 帧则下一帧重试 */ }
 }
 const evalBtn = findAllByClass(React.render(arenaComp2.type, arenaComp2.props), 'ctfp-btn')
-  .find((b) => b.type === 'button' && String(b.children[0]) === '回归门禁')
-if (!evalBtn) throw new Error('regression-gate button missing')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '检查题库质量')
+if (!evalBtn) throw new Error('knowledge-quality button missing')
 evalBtn.props.onClick()
 await flushat()
 await flushat()
-const evalHtml = htmlOf(React.render(arenaComp2.type, arenaComp2.props))
-check('0.4.3: 题库精炼有「回归门禁」按钮 → POST /ctf-eval-suite → RESULT 上屏',
+const evalFrame = React.render(arenaComp2.type, arenaComp2.props)
+const evalHtml = htmlOf(evalFrame)
+check('题库质量: 独立卡片 → POST /ctf-eval-suite → 人话 PASS 摘要 + 折叠原始输出',
   remoteCalls.some((c) => c.line === '/ctf-eval-suite' && c.method === 'POST') &&
-    evalHtml.includes('回归门禁') && /RESULT\s*:\s*PASS/.test(evalHtml),
-  `calls=${JSON.stringify(remoteCalls.slice(-4))} html=${evalHtml.slice(0, 200)}`)
+    evalHtml.includes('题库质量检查') && evalHtml.includes('检查通过：未发现阻断性回归') &&
+    /RESULT\s*:\s*PASS/.test(evalHtml),
+  `calls=${JSON.stringify(remoteCalls.slice(-4))} html=${evalHtml.slice(0, 240)}`)
+const evalPassFold = findAllByClass(evalFrame, 'ctfp-fold')
+  .find((d) => htmlOf(d).includes('查看原始引擎输出'))
+check('题库质量: PASS 原始输出默认折叠，且请求绝不携带 --save-baseline',
+  Boolean(evalPassFold) && evalPassFold.props.open !== true &&
+    remoteCalls.filter((c) => String(c.line).startsWith('/ctf-eval-suite')).every((c) => c.line === '/ctf-eval-suite'))
+
+// —— 引擎 kind:error + RESULT:FAIL 是有效质量结论，不得误报成检查执行失败 ——
+evalSuiteMode = 'fail'
+remoteCalls.length = 0
+const evalFailBtn = findAllByClass(React.render(arenaComp2.type, arenaComp2.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '检查题库质量')
+if (!evalFailBtn) throw new Error('knowledge-quality fail button missing')
+evalFailBtn.props.onClick()
+await flushat()
+await flushat()
+const evalFailFrame = React.render(arenaComp2.type, arenaComp2.props)
+const evalFailHtml = htmlOf(evalFailFrame)
+check('题库质量: 真实 RESULT:FAIL 保留为检查未通过，并提取 REGRESSION 关键行',
+  evalFailHtml.includes('检查未通过：请先处理下列项目') &&
+    !evalFailHtml.includes('检查执行失败：未获得有效门禁结论') &&
+    evalFailHtml.includes('retrieval_top1') && evalFailHtml.includes('cases_with_signals') &&
+    evalFailHtml.includes('REGRESSION') && evalFailHtml.includes('本次没有重置基线'))
+const evalFailFold = findAllByClass(evalFailFrame, 'ctfp-fold')
+  .find((d) => htmlOf(d).includes('查看原始引擎输出'))
+check('题库质量: FAIL 原始输出完整保留且默认折叠，仍未请求重置基线',
+  Boolean(evalFailFold) && evalFailFold.props.open !== true &&
+    evalFailHtml.includes('RESULT: FAIL (gate not satisfied)') &&
+    remoteCalls.filter((c) => String(c.line).startsWith('/ctf-eval-suite')).every((c) => c.line === '/ctf-eval-suite'))
+
+// —— 无 RESULT 才是执行失败 ——
+evalSuiteMode = 'malformed'
+const evalErrorBtn = findAllByClass(React.render(arenaComp2.type, arenaComp2.props), 'ctfp-btn')
+  .find((b) => b.type === 'button' && String(b.children[0]) === '检查题库质量')
+if (!evalErrorBtn) throw new Error('knowledge-quality malformed button missing')
+evalErrorBtn.props.onClick()
+await flushat()
+await flushat()
+const evalErrorHtml = htmlOf(React.render(arenaComp2.type, arenaComp2.props))
+check('题库质量: 引擎崩溃且无 RESULT 才显示检查执行失败，原始错误不吞',
+  evalErrorHtml.includes('检查执行失败：未获得有效门禁结论') && evalErrorHtml.includes('stub crash'))
+evalSuiteMode = 'pass'
 
 // —— 旧 Host 兼容：dashboard 无 pendingWins 字段 → 归一化零值，无 pending 徽章/卡片 ——
 dashboardPending = false
@@ -2151,6 +2375,264 @@ const toolsFinalHtml = htmlOf(React.render(toolsCompY.type, toolsCompY.props))
 check('0.4.3b: 动作回执在重挂载后仍可见（模块级 last 不因卸载丢失）',
   /已就绪|一键安装|最近结果|个工具/.test(toolsFinalHtml),
   toolsFinalHtml.slice(0, 160))
+
+/* ------------------------------------------------------------------ *
+ * 11. 历史档案生命周期：轮询不得清空，迟到响应不得覆盖新选择
+ * ------------------------------------------------------------------ */
+
+React.reset()
+try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+React.render(PanelToolsX, { t })
+await flushat()
+clickTab(React.render(PanelToolsX, { t }), ['系统演进', '自进化'])
+const lifecycleSev = grabComponent(React.render(PanelToolsX, { t }), (n) => /^SelfEvo/.test(n))
+if (!lifecycleSev) throw new Error('SelfEvoPanel missing for lifecycle regression')
+React.render(lifecycleSev.type, lifecycleSev.props)
+await flushat()
+const ablationComp = grabComponent(React.render(lifecycleSev.type, lifecycleSev.props), (n) => /AblationFlow/.test(n))
+if (!ablationComp) throw new Error('AblationFlow missing for lifecycle regression')
+const renderAblation = () => React.render(ablationComp.type, ablationComp.props)
+const previousIntervalStub = globalThis.setInterval
+const ablationIntervals = []
+
+// 保留首次挂载注册的 interval 回调：它捕获 initial activeId=''，真实 React 中
+// 不会因后续 render 而更新。当前通用 React 桩每次 render 都跑 effect，所以测试
+// 必须显式调用“第一次”回调，才能复现生产里的旧闭包。
+ablationFixture = true
+ablationDeferred = false
+globalThis.setInterval = (fn) => { ablationIntervals.push(fn); return ablationIntervals.length }
+try {
+  renderAblation()
+  await flushat() // 列表落地并自动选中 running 的 archive-B
+  renderAblation()
+  await flushat() // archive-B 详情落地
+  const beforePollFrame = renderAblation()
+  const beforePoll = htmlOf(beforePollFrame)
+  check('历史档案复现前置: archive-B 详情已显示', beforePoll.includes('ARCHIVE_DETAIL_B'), beforePoll.slice(0, 300))
+  const flowSteps = findAllByClass(beforePollFrame, 'ctfp-flow__step')
+  check('当前档案: 五步阶段索引对齐，候选就绪后当前阶段应为消融',
+    flowSteps.length === 5 &&
+      flowSteps[0].props.className.includes('ctfp-flow__step--done') &&
+      flowSteps[1].props.className.includes('ctfp-flow__step--done') &&
+      flowSteps[2].props.className.includes('ctfp-flow__step--on') &&
+      flowSteps[2].props['aria-current'] === 'step' &&
+      flowSteps.slice(3).every((el) => !el.props['aria-current']),
+    flowSteps.map((el) => `${el.props.className}:${el.props['aria-current'] || ''}`).join(' | '))
+  if (!ablationIntervals.length) throw new Error('AblationFlow interval was not registered')
+  ablationIntervals[0]()
+  const afterPoll = htmlOf(renderAblation())
+  check('历史档案: 15 秒轮询不得清空当前详情（首次闭包回归）',
+    afterPoll.includes('ARCHIVE_DETAIL_B') && !afterPoll.includes('还没有进行中的档案'),
+    afterPoll.slice(0, 420))
+
+  // 响应乱序：B 初值 → 点 A（旧请求）→ 点 B（新请求）→ B 新值先回 → A 迟到。
+  // 终帧必须仍是 B 新值；旧实现会无条件 setDetail(A)，直接覆盖用户的新选择。
+  React.reset()
+  try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+  ablationDetailRequests.length = 0
+  ablationDeferred = true
+  renderAblation()
+  await flushat()
+  renderAblation()
+  await flushat()
+  if (!ablationDetailRequests.length) renderAblation()
+  const initialB = ablationDetailRequests.at(-1)
+  if (!initialB || initialB.id !== 'archive-B') {
+    throw new Error(`initial archive-B detail request missing: requests=${JSON.stringify(ablationDetailRequests.map((r) => r.id))} calls=${JSON.stringify(remoteCalls.slice(-8).map((r) => r.line))}`)
+  }
+  initialB.resolve('ARCHIVE_B_INITIAL')
+  await flushat()
+  const raceFrame = renderAblation()
+  const history = findByClass(raceFrame, 'ctfp-hist')
+  const historyButtons = history ? history.children.flat(Infinity).filter((c) => c && c.type === 'button') : []
+  const pickHistory = (id) => {
+    const button = historyButtons.find((b) => String(b.children[0]).startsWith(id))
+    if (!button) throw new Error(`${id} history button missing`)
+    button.props.onClick()
+  }
+  pickHistory('archive-A')
+  renderAblation()
+  const oldA = ablationDetailRequests.at(-1)
+  pickHistory('archive-B')
+  renderAblation()
+  const newB = ablationDetailRequests.at(-1)
+  if (!oldA || oldA.id !== 'archive-A' || !newB || newB.id !== 'archive-B' || oldA === newB) {
+    throw new Error('deferred A/B detail requests not captured')
+  }
+  newB.resolve('ARCHIVE_B_NEW')
+  await flushat()
+  renderAblation()
+  oldA.resolve('ARCHIVE_A_LATE')
+  await flushat()
+  const afterLateA = htmlOf(renderAblation())
+  check('历史档案: 旧档案迟到响应不得覆盖新选择（请求失效回归）',
+    afterLateA.includes('ARCHIVE_B_NEW') && !afterLateA.includes('ARCHIVE_A_LATE'),
+    afterLateA.slice(0, 480))
+} finally {
+  globalThis.setInterval = previousIntervalStub
+  ablationFixture = false
+  ablationDeferred = false
+  ablationDetailRequests.length = 0
+}
+
+/* ------------------------------------------------------------------ *
+ * 12. 三步建档弹窗：校验、导航、参数保持、失败留存与两类命令
+ * ------------------------------------------------------------------ */
+
+function findNodeDeep(root, predicate) {
+  let hit = null
+  ;(function walk(el) {
+    if (hit || el === null || el === undefined || typeof el !== 'object') return
+    if (Array.isArray(el)) { for (const child of el) walk(child); return }
+    if (predicate(el)) { hit = el; return }
+    for (const child of el.children || []) walk(child)
+  })(root)
+  return hit
+}
+
+function buttonsDeep(root) {
+  const out = []
+  ;(function walk(el) {
+    if (!el || typeof el !== 'object') return
+    if (Array.isArray(el)) { for (const child of el) walk(child); return }
+    if (el.type === 'button') out.push(el)
+    for (const child of el.children || []) walk(child)
+  })(root)
+  return out
+}
+
+async function openEvolutionWizard() {
+  React.reset()
+  try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+  renderAblation()
+  await flushat()
+  renderAblation()
+  await flushat()
+  const opener = findButtonByText(renderAblation(), '新建档案')
+  if (!opener) throw new Error('evolution wizard opener missing')
+  opener.props.onClick()
+  return renderAblation()
+}
+
+try {
+  // —— 演进：未选目标内联报错；完整三步、返回不丢输入、命令参数保持一致 ——
+  let wizardFrame = await openEvolutionWizard()
+  findButtonByText(wizardFrame, '下一步：实验配置').props.onClick()
+  wizardFrame = renderAblation()
+  check('建档弹窗: 未选目标时内联报错且不进入配置步',
+    htmlOf(wizardFrame).includes('请选择一个演进目标') && !htmlOf(wizardFrame).includes('ctfp-plan-rounds'))
+
+  ablationFixture = true
+  ablationNextPlanId = 'archive-C'
+  wizardFrame = await openEvolutionWizard()
+  const uiTarget = buttonsDeep(wizardFrame).find((b) => htmlOf(b).includes('插件自身 · UI/UX'))
+  if (!uiTarget) throw new Error('plugin-uiux target missing')
+  uiTarget.props.onClick()
+  findButtonByText(renderAblation(), '下一步：实验配置').props.onClick()
+  wizardFrame = renderAblation()
+  findNodeDeep(wizardFrame, (el) => el.props && el.props.id === 'ctfp-plan-rounds').props.onChange({ target: { value: '2' } })
+  findNodeDeep(wizardFrame, (el) => el.props && el.props.id === 'ctfp-plan-prompt').props.onChange({ target: { value: 'reduce ui noise' } })
+  const freezeSelect = findNodeDeep(wizardFrame, (el) => el.type === 'select' && String(el.props['aria-label'] || '').startsWith('会话复测题集'))
+  if (!freezeSelect) throw new Error('freeze select missing')
+  freezeSelect.props.onChange({ target: { value: 'b64chain' } })
+  findButtonByText(renderAblation(), '上一步').props.onClick()
+  wizardFrame = renderAblation()
+  check('建档弹窗: 返回第一步后目标选择仍保留',
+    buttonsDeep(wizardFrame).some((b) => htmlOf(b).includes('插件自身 · UI/UX') && b.props['aria-pressed'] === true))
+  findButtonByText(wizardFrame, '下一步：实验配置').props.onClick()
+  wizardFrame = renderAblation()
+  check('建档弹窗: 再次前进后轮次、提示词和复测题不丢失',
+    findNodeDeep(wizardFrame, (el) => el.props && el.props.id === 'ctfp-plan-rounds').props.value === '2' &&
+    findNodeDeep(wizardFrame, (el) => el.props && el.props.id === 'ctfp-plan-prompt').props.value === 'reduce ui noise' &&
+    findNodeDeep(wizardFrame, (el) => el.type === 'select' && String(el.props['aria-label'] || '').startsWith('会话复测题集')).props.value === 'b64chain')
+  findButtonByText(wizardFrame, '下一步：核对档案').props.onClick()
+  wizardFrame = renderAblation()
+  const reviewHtml = htmlOf(wizardFrame)
+  check('建档弹窗: 核对页显示目标/轮次/复测题/提示词状态与“不自动派发”说明',
+    reviewHtml.includes('插件自身 · UI/UX') && reviewHtml.includes('b64chain') &&
+      reviewHtml.includes('已填写') && reviewHtml.includes('不会自动派发任务'))
+  remoteCalls.length = 0
+  findButtonByText(wizardFrame, '建立演进档案').props.onClick()
+  await flushat()
+  await flushat()
+  const evolvePlanCall = remoteCalls.find((c) => String(c.line).startsWith('/ctf-evolve plan'))
+  check('建档弹窗: 演进创建命令带齐 target/freeze/prompt/rounds 且成功后关闭',
+    evolvePlanCall && evolvePlanCall.line === '/ctf-evolve plan --target plugin-uiux --freeze b64chain --prompt "reduce ui noise" --rounds 2' &&
+      !htmlOf(renderAblation()).includes('aria-modal'),
+    evolvePlanCall ? evolvePlanCall.line : 'no evolve plan call')
+  renderAblation()
+  await flushat()
+  const createdArchiveHtml = htmlOf(renderAblation())
+  check('建档弹窗: 已有旧档案时创建成功仍自动选中新 trial 并加载其详情',
+    createdArchiveHtml.includes('archive-C') && createdArchiveHtml.includes('ARCHIVE_DETAIL_C') &&
+      !createdArchiveHtml.includes('ARCHIVE_DETAIL_B'),
+    createdArchiveHtml.slice(0, 520))
+  ablationFixture = false
+  ablationPlanCreatedId = ''
+
+  // —— 服务端失败：弹窗不关闭、表单不丢；Escape 是显式退出出口 ——
+  wizardFrame = await openEvolutionWizard()
+  const solveTarget = buttonsDeep(wizardFrame).find((b) => htmlOf(b).includes('解题主引擎 harness'))
+  if (!solveTarget) throw new Error('solve-harness target missing')
+  solveTarget.props.onClick()
+  findButtonByText(renderAblation(), '下一步：实验配置').props.onClick()
+  findButtonByText(renderAblation(), '下一步：核对档案').props.onClick()
+  ablationPlanError = true
+  findButtonByText(renderAblation(), '建立演进档案').props.onClick()
+  await flushat()
+  wizardFrame = renderAblation()
+  const failedWizardHtml = htmlOf(wizardFrame)
+  check('建档弹窗: 服务端失败保留弹窗与目标并内联显示原始原因',
+    failedWizardHtml.includes('aria-modal') && failedWizardHtml.includes('stub plan failed: target rejected') &&
+      failedWizardHtml.includes('解题主引擎 harness'))
+  ablationPlanError = false
+  const wizardMask = findNodeDeep(wizardFrame, (el) => el.props && el.props.className === 'ctfp-helpmask')
+  let escapePrevented = false
+  wizardMask.props.onKeyDown({ key: 'Escape', preventDefault() { escapePrevented = true } })
+  check('建档弹窗: Escape 关闭弹窗并阻止默认行为',
+    escapePrevented && !htmlOf(renderAblation()).includes('aria-modal'))
+
+  // —— 精炼：从父面板取得组件，验证同一向导的独立命令路径 ——
+  React.reset()
+  try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+  React.render(PanelToolsX, { t })
+  await flushat()
+  clickTab(React.render(PanelToolsX, { t }), ['题库精炼', '训练场'])
+  const wizardArena = grabComponent(React.render(PanelToolsX, { t }), (n) => /ArenaPanel/.test(n))
+  if (!wizardArena) throw new Error('ArenaPanel missing for refine wizard')
+  React.render(wizardArena.type, wizardArena.props)
+  await flushat()
+  const refineComp = grabComponent(React.render(wizardArena.type, wizardArena.props), (n) => /AblationFlow/.test(n))
+  if (!refineComp) throw new Error('refine AblationFlow missing')
+  const renderRefine = () => React.render(refineComp.type, refineComp.props)
+  React.reset()
+  try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+  renderRefine()
+  await flushat()
+  renderRefine()
+  await flushat()
+  findButtonByText(renderRefine(), '新建档案').props.onClick()
+  let refineFrame = renderRefine()
+  findNodeDeep(refineFrame, (el) => el.type === 'select' && el.props['aria-label'] === '精炼目标（台账已解题）').props.onChange({ target: { value: 'b64chain' } })
+  findButtonByText(renderRefine(), '下一步：实验配置').props.onClick()
+  refineFrame = renderRefine()
+  findNodeDeep(refineFrame, (el) => el.props && el.props.id === 'ctfp-plan-rounds').props.onChange({ target: { value: '3' } })
+  findNodeDeep(refineFrame, (el) => el.props && el.props.id === 'ctfp-plan-prompt').props.onChange({ target: { value: 'tighten lessons' } })
+  findButtonByText(renderRefine(), '下一步：核对档案').props.onClick()
+  remoteCalls.length = 0
+  findButtonByText(renderRefine(), '建立精炼档案').props.onClick()
+  await flushat()
+  await flushat()
+  const refinePlanCall = remoteCalls.find((c) => String(c.line).startsWith('/ctf-refine plan'))
+  check('建档弹窗: 精炼创建命令保持 name/rounds/prompt 参数与原有顺序',
+    refinePlanCall && refinePlanCall.line === '/ctf-refine plan --name b64chain --rounds 3 --prompt "tighten lessons"',
+    refinePlanCall ? refinePlanCall.line : 'no refine plan call')
+} finally {
+  ablationPlanError = false
+  ablationNextPlanId = ''
+  ablationPlanCreatedId = ''
+  ablationFixture = false
+}
 
 /* ------------------------------------------------------------------ *
  * 汇总
