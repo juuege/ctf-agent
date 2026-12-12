@@ -14,6 +14,18 @@
 - **运行时数据位置**：`<plugin>/engine/memory`（轨迹库）与 `<plugin>/engine/skills`（学习/考核资产）。升级插件前建议备份该目录。
 - **自检**：面板「系统演进 → 工装体检」或 `/ctf-doctor --json`，`engine.dir` 字段直接给出最终解析到的引擎目录。
 
+## Host 解题生命周期硬门禁（2026-12-11，当前工作树）
+
+正常解题与消融运行分别由 Host 侧的 `solveRuns` / `ablationRuns` 管理，不以提示词自律代替执行约束：
+
+- **正常解题**：只有 `/ctf-solve-start` 或 `/ctf-continue` 成功注入后才布防；普通会话和共享 `ctf-quick` 预设不会被误布防。默认每回合 64 次工具调用、1800 秒墙钟，连续 3 次相同工具调用与结果即判定重复停滞。超限后调用 `agent.cancel({kind:'hook'})` 硬停止，不写消融台账。
+- **正常撤防**：自然 idle、`ctf-writeup`，或 `ctfpilot solve` 返回经物理 sidecar 校验的 `solved=true`。自然语言“已解出”和 `propose_submit` 都不是撤防证据。
+- **消融运行**：保留调用预算、总墙钟、请求输出上限、report 身份校验与真实物理复核。预算耗尽或 report 重试超限同样真实取消；只有成功的 report 工具结果使用 `concludeTurn()`，被拒绝的结果不再伪装成正常回合结束。
+- **可观测性**：`redrill-host.log` 分别记录 `solve-guard` 与 `ablation-guard`。重复指纹只以 SHA-256 摘要参与内存比较；门禁日志记录计数与原因，不保存摘要、flag、完整路径或工具输出。
+- **验证边界**：合成红绿 A/B、命令桥、客户端、工作流与分发回归均在本机隔离环境执行；尚未据此宣称真实题库成功率提升或论文机制的 SOTA 效果。修改需完全重启 DSH 后才会进入真实 Host。
+
+面向 AI 维护者的状态机、官方接口依据、参数范围和后续候选见 [docs/AGENT-CONTROL.md](docs/AGENT-CONTROL.md)。
+
 ## 0.4.11 消融测试地基 + 题库精炼/系统演进两界面重做（2026-12-01）
 
 用户定性两个面板「根本没法用」必须重构，且一切建立在**消融测试（Ablation Testing）**之上：统一运行环境与评价环境，性能**快优先**（端到端耗时、token 消耗、步数、算法与数据结构时空复杂度）、**准确率一票否决**（不得产出错误答案或 bug 功能）。本版本是插件最大一次机制升级：新增引擎 `engine/ablation.py`（1727 行，12/12 自检）、`cordis.patch.yml` 新增三预设（345→567 行）、新 `ablation` 工具与两面板命令族、两标签页整屏重构。
@@ -344,6 +356,12 @@ dsh tui --patch ctfpilot-overlay.yml
 | `engineDir` | 仓库相对 | 引擎目录（含 `ctfpilot.py`）。默认顺序：`CTFPILOT_HOME` 环境变量 → 插件父目录的 `CTFPilot-v0.1`（本仓库布局） |
 | `timeoutSeconds` | 300 | 单次引擎调用上限（deep 模式长题可调大） |
 | `maxOutputChars` | 8000 | 返回给模型的 stdout 截断上限 |
+| `ablationCallBudget` | 8 | 单次消融运行的普通工具调用预算，范围 1–64；report 单独计重试 |
+| `ablationWallSeconds` | 600 | 单次消融运行总墙钟，范围 1–3600 秒；超时后真实取消并由 Host 物理复核上报 |
+| `ablationMaxTokens` | 16384 | 消融 Agent 每次请求的输出 token 上限，范围 1024–131072；只降低过高的既有上限，不改模型或 reasoning effort |
+| `solveCallBudget` | 64 | 正常解题每个显式开始/续攻回合的工具调用预算，范围 1–256 |
+| `solveWallSeconds` | 1800 | 正常解题每个显式回合的总墙钟，范围 30–7200 秒 |
+| `solveRepeatLimit` | 3 | 相同工具名、参数和最终结果连续重复达到此次数即停止，范围 2–12；不同结果不会被该检测误判 |
 
 ## 客户端依赖边（package.json `dsh.client.inject`）
 
@@ -367,6 +385,8 @@ dsh tui --patch ctfpilot-overlay.yml
 cd dsh-plugin
 npm install              # 仅装 schemastery
 node test/smoke.mjs      # 注册面 + 真实引擎 selftest/solve/recall/rebuild-knowledge/eval-retrieval/dashboard 端到端
+node test/verify-solve-guard.mjs     # 正常解题调用/墙钟/重复停滞门禁（全合成）
+node test/verify-ablation-guard.mjs  # 消融硬取消与物理上报门禁（全合成）
 # 考核期（活跃 redrill campaign）smoke 自动让路：引擎侧禁用裸 ctfpilot 工具，
 # smoke 打印 [SKIP] 并只跑注册/桩断言，退出码 0；考核结束后重跑拿全量结果。
 ```
@@ -413,3 +433,5 @@ dsh headless --patch your-overlay.yml "hi"   # 无 LLM 凭据时，若仅报 MIS
   生产 memory 目录，不重置的话 selftest 的 state 会写进生产目录。
 - **测试**：engine selftest 21/21、plug-in commands 138/0、client 124/0、
   workflow 45/0、argv 0
+
+> AI生成

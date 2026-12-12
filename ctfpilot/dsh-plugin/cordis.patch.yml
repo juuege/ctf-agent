@@ -31,6 +31,13 @@
         python: ''
         timeoutSeconds: 300
         maxOutputChars: 8000
+        ablationCallBudget: 8
+        ablationWallSeconds: 600
+        ablationMaxTokens: 16384
+        solveCallBudget: 64
+        solveWallSeconds: 1800
+        solveRepeatLimit: 3
+
 
 # ---------------------------------------------------------------------------
 # CTF 对话模式预设（快解 / 深度解析）——单插件终态：
@@ -40,7 +47,9 @@
 #     并行委派、web 取证、writeup 学习回路。
 #   两模式的**区别即对话预设不同**（不是提示词差异）：UI「开始解题」表单选
 #   模式后，/ctf-solve-start 经 agentPresets 服务 select(agent, preset) 把当前会话切到对应
-#   预设；切换失败时降级为仅注入题面文本（见 lib/index.js switchSolvePreset）。
+#   预设；切换失败时明确报错并终止，不注入题面、不降级到错误预设
+#   （见 lib/index.js 的 ctf-solve-start 与 switchSolvePresetEx）。
+
 #   两行原住于 @local/dsh-ctf-presets，该旧 bundle 已 remove_bundle——双插件
 #   合并完成，本插件即唯一声明处。既有会话保持其启动时的修订，不受影响。
 #   Loader 行 id 约定 preset-<config.id>（官方 standard 1, ptc 2, minimal 3,

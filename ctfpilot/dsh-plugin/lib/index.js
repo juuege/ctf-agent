@@ -118,6 +118,12 @@ const Config = z.object({
   engineDir: z.string().default(''),
   timeoutSeconds: z.number().step(1).min(30).max(3600).default(300),
   maxOutputChars: z.number().step(1).min(1000).max(100000).default(8000),
+  ablationCallBudget: z.number().step(1).min(1).max(64).default(8),
+  ablationWallSeconds: z.number().step(1).min(1).max(3600).default(600),
+  ablationMaxTokens: z.number().step(1).min(1024).max(131072).default(16384),
+  solveCallBudget: z.number().step(1).min(1).max(256).default(64),
+  solveWallSeconds: z.number().step(1).min(30).max(7200).default(1800),
+  solveRepeatLimit: z.number().step(1).min(2).max(12).default(3),
 })
 
 const name = 'ctfpilot'
@@ -1018,7 +1024,7 @@ function buildDrillRequestText(list, args, engPrefix) {
 //   明文拒绝 kind==='plugin'（retired plugin wrapper），官方写法是
 //   { kind: 'schedule' }。本插件注册名 'ctfpilot' 即 kind。
 //   followup/steer 为同步 void。
-import { randomUUID } from 'node:crypto'
+import { randomUUID, createHash } from 'node:crypto'
 
 function pluginUserMessage(text) {
   return {
@@ -1621,7 +1627,16 @@ async function registerCtfpilot(ctx, config = {}) {
     engineDir: config.engineDir || '',
     timeoutSeconds: config.timeoutSeconds ?? 300,
     maxOutputChars: config.maxOutputChars ?? 8000,
+    ablationCallBudget: config.ablationCallBudget ?? 8,
+    ablationWallSeconds: config.ablationWallSeconds ?? 600,
+    ablationMaxTokens: config.ablationMaxTokens ?? 16384,
+    solveCallBudget: config.solveCallBudget ?? 64,
+    solveWallSeconds: config.solveWallSeconds ?? 1800,
+    solveRepeatLimit: config.solveRepeatLimit ?? 3,
   }
+  // ablation 工具先于命令条件块注册；由块内门禁在启动时替换为真实收尾器。
+  // 无 commands 的最小工具上下文没有可派发运行，因此默认 no-op 而非全局状态。
+  let completeAblationReport = () => {}
   ctx.tools.register({
     name: 'ctfpilot',
     description: toolDescription(),
@@ -2015,7 +2030,9 @@ async function registerCtfpilot(ctx, config = {}) {
       if (infraFail) {
         throw new Error(`ablation ${action} engine failure (rc=${code}): ${truncateDiagnostic(stderr || stdout || '(no output)', 400)}`)
       }
-      return { action, ok: code === 0, output: truncate(String(stdout || stderr || ''), cfg.maxOutputChars) }
+      const result = { action, ok: code === 0, output: truncate(String(stdout || stderr || ''), cfg.maxOutputChars) }
+      if (action === 'report' && code === 0) completeAblationReport(exec, args)
+      return result
     },
     presentCall(args) {
       const v = args.variant ? ` ${args.variant}` : ''
@@ -3406,16 +3423,267 @@ async function registerCtfpilot(ctx, config = {}) {
     return `✗ 预设未切到「${mode}」，${verb}已终止（不降级注入）。\n原因：${hints[detail && detail.reason] || (detail && detail.reason) || detail}\n${detail && detail.detail ? `详情：${detail.detail}\n` : ''}定位：/ctf-preset-audit。`
   }
 
+  // ------------------------------------------------------------------
+  // 消融会话硬门禁（官方真源：dsh-tools pipeline tools/pre-execute；
+  // 成功工具结果的 exec.concludeTurn；dsh-agent-loop agent/request 与 agent.cancel）。
+  // 自然语言只说明任务；调用数、墙钟和输出上限由 Host 执行。状态按 Agent
+  // 隔离，普通会话不进入 Map，永远直通。仅保护本进程内新派发且注入成功的运行。
+  // ------------------------------------------------------------------
+  const ablationRuns = new Map()
+
+  function ablationRunMatches(run, args) {
+    return run && args && run.trial === String(args.trial || '') &&
+      run.variant === String(args.variant || '') &&
+      run.round === Math.max(1, Math.round(Number(args.round) || 1)) &&
+      run.item === String(args.item || run.item)
+  }
+
+  function disarmAblationRun(agent) {
+    const run = ablationRuns.get(agent)
+    if (!run) return
+    if (run.timer) clearTimeout(run.timer)
+    ablationRuns.delete(agent)
+  }
+
+  function armAblationRun(agent, spec) {
+    disarmAblationRun(agent)
+    const run = {
+      trial: String(spec.trial), variant: String(spec.variant),
+      round: Math.max(1, Math.round(Number(spec.round) || 1)), item: String(spec.item),
+      calls: 0, reportCalls: 0, terminal: false, settling: null, timer: null,
+    }
+    ablationRuns.set(agent, run)
+    run.timer = setTimeout(() => {
+      void settleAblationRun(agent, run, 'wall-clock-timeout', { cancel: true })
+    }, cfg.ablationWallSeconds * 1000)
+    run.timer.unref?.()
+    redrillHostLog(engineRoot(), 'ablation-guard', 'armed', { trial: run.trial, vid: run.variant, round: run.round, budget: cfg.ablationCallBudget, wallSeconds: cfg.ablationWallSeconds })
+  }
+
+  /** 由 Host 真实调用 refine report；correct=0 只是自报值，引擎会按 tagged
+   * 轨迹覆盖。任何失败都返回并记录原始诊断，不伪造上报成功。 */
+  function settleAblationRun(agent, run, reason, { cancel = false } = {}) {
+    if (ablationRuns.get(agent) !== run) return Promise.resolve({ ok: true, text: '消融运行已收尾。' })
+    if (run.settling) return run.settling
+    if (run.timer) clearTimeout(run.timer)
+    run.settling = (async () => {
+      let cancelError = ''
+      if (cancel) {
+        const labels = {
+          'tool-call-budget': `工具调用预算 ${cfg.ablationCallBudget} 次已用尽`,
+          'report-retry-limit': 'report 重试次数已用尽',
+          'wall-clock-timeout': `总墙钟 ${cfg.ablationWallSeconds}s 已超时`,
+        }
+        const label = labels[reason] || reason
+        const cause = { kind: 'hook', reason: `[ctfpilot] 消融 ${run.trial}/${run.variant} 硬停止：${label}。Host 正在执行物理复核上报。` }
+        try { agent.cancel(cause) } catch (err) {
+          cancelError = String((err && err.message) || err)
+          logError(engineRoot(), 'ablation-guard', err, 'watchdog', `trial=${run.trial} vid=${run.variant}`)
+        }
+      }
+      try {
+        const engineDir = engineRoot()
+        const python = cfg.python || resolvePython(engineDir)
+        const note = `[host-guard] reason=${reason}; self-report=0; physical verification is authoritative`
+        const { code, stdout, stderr } = await runEngine([
+          'refine', 'report', '--trial', run.trial, '--variant', run.variant,
+          '--round', String(run.round), '--item', run.item, '--correct', '0', '--note', note,
+        ], { python, engineDir, timeoutMs: 60000, maxOutputChars: cfg.maxOutputChars })
+        if (code !== 0) throw new Error(`refine report rc=${code}: ${truncateDiagnostic(stderr || stdout || '(no output)', 800)}`)
+        run.terminal = true
+        if (ablationRuns.get(agent) === run) ablationRuns.delete(agent)
+        const output = truncate(String(stdout || ''), 500)
+        redrillHostLog(engineDir, 'ablation-guard', 'settled', { trial: run.trial, vid: run.variant, round: run.round, reason })
+        return { ok: true, text: `消融硬限制触发（${reason}）。Host 已完成真实物理复核上报，本轮结束。${output}${cancelError ? `\n取消异常：${cancelError}` : ''}` }
+      } catch (err) {
+        run.terminal = true
+        if (ablationRuns.get(agent) === run) ablationRuns.delete(agent)
+        const message = `消融硬限制已触发（${reason}），但 Host 自动上报失败：${String((err && err.message) || err)}`
+        logError(engineRoot(), 'ablation-guard', err, 'host-settle', `trial=${run.trial} vid=${run.variant} round=${run.round}`)
+        try { redrillHostLog(engineRoot(), 'ablation-guard', 'settle-error', { trial: run.trial, vid: run.variant, reason, error: String((err && err.message) || err).slice(0, 500) }) } catch { /* 原错误已由 logError 保留 */ }
+        try { ctx.logger?.error?.(message) } catch { /* logger 不可用时原错误仍会返回/落盘 */ }
+        return { ok: false, text: message }
+      }
+    })()
+    return run.settling
+  }
+
+  completeAblationReport = function (exec, args) {
+    const run = ablationRuns.get(exec.agent)
+    if (!ablationRunMatches(run, args)) return
+    run.terminal = true
+    if (run.timer) clearTimeout(run.timer)
+    ablationRuns.delete(exec.agent)
+    exec.concludeTurn?.()
+    redrillHostLog(engineRoot(), 'ablation-guard', 'agent-reported', { trial: run.trial, vid: run.variant, round: run.round })
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      const run = ablationRuns.get(exec.agent)
+      if (!run) return next()
+      const args = exec.arguments || {}
+      const isReport = exec.name === 'ablation' && args.action === 'report'
+      if (run.settling) {
+        return { kind: 'deny', reason: '消融运行正在由 Host 收尾，禁止继续调用工具。' }
+      }
+      if (isReport) {
+        if (!ablationRunMatches(run, args)) return { kind: 'deny', reason: `ablation report 身份不匹配；必须使用本次派发的 trial=${run.trial} variant=${run.variant} round=${run.round} item=${run.item}。` }
+        run.reportCalls++
+        if (run.reportCalls > 2) {
+          const settled = await settleAblationRun(exec.agent, run, 'report-retry-limit', { cancel: true })
+          return { kind: 'deny', reason: settled.text }
+        }
+        return next()
+      }
+      if (run.calls < cfg.ablationCallBudget) {
+        run.calls++
+        return next()
+      }
+      const settled = await settleAblationRun(exec.agent, run, 'tool-call-budget', { cancel: true })
+      return { kind: 'deny', reason: settled.text }
+    })
+    ctx.on('agent/request', async ({ agent }, next) => {
+      const request = await next()
+      if (!ablationRuns.has(agent)) return request
+      const current = Number(request.maxTokens)
+      return { ...request, maxTokens: Number.isFinite(current) && current > 0 ? Math.min(current, cfg.ablationMaxTokens) : cfg.ablationMaxTokens }
+    })
+    ctx.on('agent/status', async ({ agent, status }) => {
+      if (status !== 'idle') return
+      const run = ablationRuns.get(agent)
+      if (!run || run.terminal || run.settling) return
+      await settleAblationRun(agent, run, 'turn-ended-without-report')
+    })
+  } else {
+    // 纯函数/旧 smoke 的最小 ctx 没有 Cordis 事件面；真实 Host 必须提供 on。
+    try { ctx.logger?.warn?.('ctfpilot: Cordis hooks unavailable; ablation hard guard not installed in this minimal context') } catch { /* no logger */ }
+  }
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      for (const run of ablationRuns.values()) if (run.timer) clearTimeout(run.timer)
+      ablationRuns.clear()
+    }, 'ctfpilot.ablation-guard')
+  }
+
+  // Normal interactive solves are armed only by explicit ctf-solve-start or
+  // ctf-continue. Never infer activation from a shared preset: ctf-quick is
+  // also used by ablation and unrelated sessions must remain untouched.
+  // A denied pre-execute result cannot conclude a turn in DSH, so every hard
+  // stop uses agent.cancel({kind:'hook'}); successful tool results may still
+  // conclude normally. Normal solves never call refine report.
+  const solveRuns = new Map()
+
+  function disarmSolveRun(agent, reason = '') {
+    const run = solveRuns.get(agent)
+    if (!run) return
+    if (run.timer) clearTimeout(run.timer)
+    solveRuns.delete(agent)
+    run.terminal = true
+    if (reason) redrillHostLog(engineRoot(), 'solve-guard', 'disarmed', { runId: run.id, origin: run.origin, reason, calls: run.calls })
+  }
+
+  function stopSolveRun(agent, run, reason) {
+    if (solveRuns.get(agent) !== run) return '本次正常解题已收尾。'
+    if (run.timer) clearTimeout(run.timer)
+    solveRuns.delete(agent)
+    run.terminal = true
+    const message = `[ctfpilot] 正常解题硬停止：${reason}。已保留现有会话与工具证据；不会写入消融台账。请基于真实证据总结，或由用户明确发起新的续攻回合。`
+    let cancelError = ''
+    try { agent.cancel({ kind: 'hook', reason: message }) } catch (err) {
+      cancelError = String((err && err.message) || err)
+      logError(engineRoot(), 'solve-guard', err, 'hard-stop', `run=${run.id} reason=${reason}`)
+    }
+    redrillHostLog(engineRoot(), 'solve-guard', cancelError ? 'stop-error' : 'stopped', { runId: run.id, origin: run.origin, reason, calls: run.calls, repeats: run.repeats, error: cancelError || undefined })
+    if (cancelError) try { ctx.logger?.error?.(`${message} 取消异常：${cancelError}`) } catch { /* original error is already logged */ }
+    return message
+  }
+
+  function armSolveRun(agent, origin) {
+    disarmSolveRun(agent)
+    const run = {
+      id: randomUUID(), origin, calls: 0, repeats: 0, lastFingerprint: '',
+      terminal: false, timer: null,
+    }
+    solveRuns.set(agent, run)
+    run.timer = setTimeout(() => {
+      stopSolveRun(agent, run, `总墙钟 ${cfg.solveWallSeconds}s 已超时（timeout）`)
+    }, cfg.solveWallSeconds * 1000)
+    run.timer.unref?.()
+    redrillHostLog(engineRoot(), 'solve-guard', 'armed', { runId: run.id, origin, budget: cfg.solveCallBudget, wallSeconds: cfg.solveWallSeconds, repeatLimit: cfg.solveRepeatLimit })
+    return run
+  }
+
+  // The fingerprint contains only a digest: flags, paths and tool output never
+  // enter this guard's logs. Exact consecutive repeats are a deterministic
+  // no-progress signal; alternating or novel work remains bounded by call/wall.
+  function solveToolFingerprint(exec, result) {
+    const body = result && result.isError
+      ? { isError: true, error: { message: String(result.error?.message || ''), code: String(result.error?.info?.code || ''), name: String(result.error?.info?.name || '') } }
+      : { isError: false, value: result ? result.value : undefined }
+    let encoded = ''
+    try { encoded = JSON.stringify({ args: exec.arguments ?? null, body }, (_key, value) => typeof value === 'bigint' ? String(value) : value) || 'undefined' } catch { encoded = 'unserializable' }
+    return createHash('sha256').update(String(exec.name || '')).update('\0').update(encoded).digest('hex')
+  }
+
+  if (typeof ctx.on === 'function') {
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      const run = solveRuns.get(exec.agent)
+      if (!run) return next()
+      if (run.calls < cfg.solveCallBudget) {
+        run.calls++
+        return next()
+      }
+      const message = stopSolveRun(exec.agent, run, `工具调用预算 ${cfg.solveCallBudget} 次已用尽（budget）`)
+      return { kind: 'deny', reason: message }
+    })
+    ctx.on('tools/result', (exec, result) => {
+      const run = solveRuns.get(exec.agent)
+      if (!run) return undefined
+      // Only the engine's run-bound physical result is success evidence. A
+      // prose claim or propose_submit card has no authority to disarm a guard.
+      if (exec.name === 'ctfpilot' && exec.arguments?.command === 'solve' && result && result.isError === false && result.value && result.value.solved === true) {
+        disarmSolveRun(exec.agent, 'physical-solve-evidence')
+        return undefined
+      }
+      const fingerprint = solveToolFingerprint(exec, result)
+      run.repeats = fingerprint === run.lastFingerprint ? run.repeats + 1 : 1
+      run.lastFingerprint = fingerprint
+      if (run.repeats >= cfg.solveRepeatLimit) {
+        stopSolveRun(exec.agent, run, `同一工具调用与结果连续重复 ${run.repeats} 次（repeat-stall）`)
+      }
+      return undefined
+    })
+    ctx.on('agent/status', ({ agent, status }) => {
+      if (status === 'idle') disarmSolveRun(agent, 'turn-idle')
+    })
+  }
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(() => () => {
+      for (const run of solveRuns.values()) if (run.timer) clearTimeout(run.timer)
+      solveRuns.clear()
+    }, 'ctfpilot.solve-guard')
+  }
+
   /** 统一的三层派发：切预设（失败终止）→ 注入协议文本。返回 {ok, text}。 */
-  async function dispatchPresetProtocol(agent, mode, verb, text, signal) {
+  async function dispatchPresetProtocol(agent, mode, verb, text, signal, runSpec = null) {
     if (!agent || typeof agent.followup !== 'function') {
       return { ok: false, text: `无活动会话 agent，${verb}未能注入。请在面板发起（会自动建立专用工作区会话），或手动在对话中发送：\n${text}` }
     }
     const sw = await switchSolvePresetEx(ctx, agent, PRESETS_BY_MODE[mode])
     if (!sw.ok) return { ok: false, text: presetSwitchError(mode, verb, { reason: sw.reason, detail: sw.detail }) }
+    let armed = false
+    if (runSpec) {
+      armAblationRun(agent, runSpec)
+      armed = true
+    }
     const injected = injectAgentMessage(agent, text)
-    if (signal && signal.aborted) return { ok: false, text: '命令已取消（协议可能仍在收件箱）。' }
-    if (!injected.injected) return { ok: false, text: `注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${text}` }
+    if (!injected.injected) {
+      if (armed) disarmAblationRun(agent)
+      return { ok: false, text: `注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${text}` }
+    }
+    // 已注入但命令信号取消时保留门禁：协议可能仍在收件箱，不能放跑。
+    if (signal && signal.aborted) return { ok: false, text: '命令已取消（协议可能仍在收件箱，Host 硬门禁保持有效）。' }
     return { ok: true, text: '' }
   }
 
@@ -3450,6 +3718,29 @@ async function registerCtfpilot(ctx, config = {}) {
     return lines.join('\n')
   }
 
+  function stageAblationChallenge(sourceDir, engineDir, trial, job, round) {
+    const source = path.resolve(String(sourceDir || ''))
+    if (!existsSync(source) || !statSync(source).isDirectory()) throw new Error(`原题目录不存在或不是目录：${source}`)
+    const safe = (value) => String(value || '').replace(/[^A-Za-z0-9_.-]/g, '_')
+    const runRoot = path.join(engineDir, 'memory', 'ablation', safe(trial), 'clean', `${safe(job.vid)}-r${round}-${randomUUID()}`)
+    const insideSource = path.relative(source, runRoot)
+    if (!insideSource || (!insideSource.startsWith('..' + path.sep) && insideSource !== '..' && !path.isAbsolute(insideSource))) {
+      throw new Error(`拒绝把运行副本放进原题目录内部：${source}`)
+    }
+    const destination = path.join(runRoot, path.basename(source))
+    mkdirSync(runRoot, { recursive: true })
+    cpSync(source, destination, {
+      recursive: true,
+      filter(entry) {
+        const base = path.basename(entry)
+        if (base === '__pycache__' || base === '.git') return false
+        return !/^_ctfpilot_/i.test(base)
+      },
+    })
+    redrillHostLog(engineDir, 'ablation-guard', 'clean-staged', { trial, vid: job.vid, round, dir: destination })
+    return destination
+  }
+
   function buildRefineAblateText(eb, job, trial, cat, dirPath, round, rounds) {
     const lines = []
     lines.push(`【题库精炼 · 消融测试 · trial ${trial} · 变体 ${job.vid}（${job.role === 'incumbent' ? '现役基准' : job.name}）· 第 ${round}/${rounds} 轮】`)
@@ -3467,8 +3758,10 @@ async function registerCtfpilot(ctx, config = {}) {
     lines.push('规则：')
     lines.push('- correct 只报你的自判；引擎会按台账正解物理复核 flag 并覆盖（虚报直接判 0）。')
     lines.push('- 不读 writeup、不搜题解文本；recall 用变体库，不碰生产库。')
-    lines.push('- 预算 8 次工具调用；超预算如实 correct=0 上报。')
-    lines.push('- 上报完成即收工，不做其他事。')
+    lines.push('- 上述目标题路径是本轮独立干净副本；不得读取原目录或其他轮次的历史 `_ctfpilot_*` 结果。')
+    lines.push(`- Host 硬预算：最多 ${cfg.ablationCallBudget} 次非 report 工具调用；超限由 Host 真实执行物理复核上报并结束，不允许继续探索。`)
+    lines.push(`- Host 墙钟上限 ${cfg.ablationWallSeconds} 秒；单次模型请求最多 ${cfg.ablationMaxTokens} tokens。超时或 turn 无上报结束时会自动物理复核收尾。`)
+    lines.push('- 上报成功后 Host 结束当前 turn，不做其他事。')
     return lines.join('\n')
   }
 
@@ -3636,8 +3929,14 @@ async function registerCtfpilot(ctx, config = {}) {
           const scope = tr.scope || {}
           if (!scope.dir_path) return { kind: 'error', text: `trial 缺 dir_path（plan 时台账无目录）——该题无法跑 solve 消融。` }
           const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
-          const text = buildRefineAblateText(eb, job, trialId, job.category || scope.category || 'misc', scope.dir_path, round, rr.blob.rounds || tr.rounds || 1)
-          const dp = await dispatchPresetProtocol(agent, 'quick', '消融派发', text, signal)
+          let cleanDir = ''
+          try {
+            cleanDir = stageAblationChallenge(scope.dir_path, engineDir, trialId, job, round)
+          } catch (err) {
+            return { kind: 'error', text: `消融题目隔离副本创建失败，未派发：${String((err && err.message) || err)}` }
+          }
+          const text = buildRefineAblateText(eb, job, trialId, job.category || scope.category || 'misc', cleanDir, round, rr.blob.rounds || tr.rounds || 1)
+          const dp = await dispatchPresetProtocol(agent, 'quick', '消融派发', text, signal, { trial: trialId, variant: job.vid, round, item: job.item })
           if (!dp.ok) return { kind: 'error', text: dp.text }
           redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'ablate', trial: trialId, vid: job.vid, round })
           return { kind: 'success', text: `✓ 消融协议已注入（ctf-quick 会话）：变体 ${job.vid} 第 ${round} 轮，影子检索库就位（生产零污染）。\nagent 会 recall(影子库)→solve(带 trial 标记)→report；引擎物理计时+复核 flag。\n会话工作收尾后回面板看进度（下一个变体再派发）。` }
@@ -3872,13 +4171,14 @@ async function registerCtfpilot(ctx, config = {}) {
         }
       }
       const injected = injectAgentMessage(agent, composed.text)
+      if (!injected.injected) {
+        return { kind: 'error', text: `题面注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${composed.text}` }
+      }
+      armSolveRun(agent, 'start')
       // 注入后命令被取消：followup 无法撤回（官方 inbox 契约），
       // 消息仍会作为下一轮执行，如实告知。
       if (signal && signal.aborted) {
-        return { kind: 'error', text: '命令已取消（题面消息可能仍在收件箱，下一轮会执行）。' }
-      }
-      if (!injected.injected) {
-        return { kind: 'error', text: `题面注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${composed.text}` }
+        return { kind: 'error', text: '命令已取消（题面消息可能仍在收件箱，下一轮会执行；Host 硬门禁保持有效）。' }
       }
       // 引擎健康前置显形（2026-12-01 实锤：引擎不可用要等到解题成功后的
       // 记录卡片才爆，用户白解一遍）。负缓存期内近零成本；探测失败不拦
@@ -4350,6 +4650,7 @@ async function registerCtfpilot(ctx, config = {}) {
     input: { hint: '[--name "挑战名"]' },
     handler: async ({ agent, rawInput, signal }) => {
       const name = optArg(String(rawInput || ''), 'name') || ''
+      disarmSolveRun(agent, 'writeup')
       // 仅当确有进行中的回合才 cancel（2026-11-25 用户实锤「已解出不写
       // writeup」根因）：对空闲 agent 先 cancel 会把驱动推入「活动取消」
       // 阶段，官方 runtime-types 明确「cancellation or disposal may discard
@@ -4422,6 +4723,7 @@ async function registerCtfpilot(ctx, config = {}) {
       if (!injected.injected) {
         return { kind: 'error', text: `继续解题未注入：${injected.error || 'agent 不存在或不可注入'}\n请手动发送：\n${text}` }
       }
+      armSolveRun(agent, 'continue')
       if (signal && signal.aborted) {
         return { kind: 'error', text: '命令已取消（续攻消息可能仍在收件箱，下一轮会执行）。' }
       }

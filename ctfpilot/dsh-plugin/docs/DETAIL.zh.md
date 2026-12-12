@@ -1,8 +1,8 @@
-# CTFPilot 插件详情（v0.4.0）
+# CTFPilot 插件详情
 
 ![CTFPilot 解题看板与提交确认卡片](preview.svg)
 
-## 当前信息架构（v0.4.0）
+## 当前信息架构
 
 主面板固定六标签，顺序即动线：**开始解题 → 正在解题 → 工具管理 → 知识库 → 题库精炼 → 系统演进**。
 
@@ -13,16 +13,19 @@
 - **系统演进（原自进化）**：工装体检（`/ctf-doctor`）、RSI 提案人审、知识研究队列；角色说明写明「只动插件 / 预设 / 运行时接线」，题库资产优化在题库精炼。
 - **体验细节**：标签持久化（重开回上次所在屏、首访默认开始解题）；标签角标显示运行中会话数、未装工具数、考核进行中、待审提案数。
 
-### 运维日志（v0.4.0）
+### 运维日志
 
 - `ctfpilot-errors.log`：人读错误日志（命令名、`via`、`rid`、堆栈），2MB 轮转。
 - `ctfpilot-ops.log`：机器读 JSONL，一行一事件（`ts/pid/event/name/via/rid/ms/kind`），4MB 轮转；高频成功轮询不落盘，失败/慢调用照记。
-- `redrill-host.log`：redrill Host 链路事件（staging/预设/注入），2MB 轮转。
+- `redrill-host.log`：redrill、正常解题门禁（`solve-guard`）与消融门禁（`ablation-guard`）的 Host 链路事件（staging/预设/注入/布防/撤防/硬停止），2MB 轮转。
+- 门禁状态机、官方接口依据与验证边界见 [AGENT-CONTROL.md](AGENT-CONTROL.md)。
 - `/ctf-doctor [--json]`：一次汇总引擎、Python、账本、网关、预设与日志；面板「系统演进 → 工装体检」提供一键体检 / 错误日志 / 预设审计三键。
 
 ## 概览
 
 dsh-ctfpilot 是 CTFPilot 双通道解题引擎的 DSH 插件（Host 半边 `lib/index.js` + Client 半边 `client.js` + 包内 bundle patch）。零运行时依赖（仅 `@deepseek-ai/schemastery`），经子进程桥接本地离线 Python 引擎。
+
+当前正常解题与消融运行的 Host 硬门禁、预算配置、物理证据撤防条件及研究证据分级，统一维护在 [AGENT-CONTROL.md](AGENT-CONTROL.md)。
 
 **v0.2.3 变更：批量重刷训练场（历史题重解闭环）**
 
@@ -47,7 +50,7 @@ dsh-ctfpilot 是 CTFPilot 双通道解题引擎的 DSH 插件（Host 半边 `lib
   - `preset-ctf-quick`（order 5，`ctf-quick`「CTF 快解」）：竞赛节奏工具集（fs read/write/edit、fs-search、compaction 组、持久 shell）。
   - `preset-ctf-deep`（order 6，`ctf-deep`「CTF 深度解析」）：深解析全集（agent-instructions、jobs、schedule、goal、todo 并发、compaction 组、delegation 委派组、ask-user、web fetch、持久 shell）。
 - 两 persona verbatim 分别强调：快解=recall-first → 快通道先行 → 最小化往返；深度解析=读引擎轨迹续探而非重开、并行委派子代理、写 writeup 后 rebuild-knowledge 闭环。
-- 界面提交 `/ctf-solve-start quick|deep …` 时，Host 先经 `sessionController.select(agent, ctf-quick|ctf-deep)` 把**该对话的 agent 预设切到所选模式**（失败静默降级仅注入题面），再把题面文本注入会话——模式差异由真实预设承载，非提示词差异。
+- 界面提交 `/ctf-solve-start quick|deep …` 时，Host 先经 `agentPresets.select(agent, ctf-quick|ctf-deep)` 把**该对话的 agent 预设切到所选模式**，再把题面文本注入会话——模式差异由真实预设承载，非提示词差异。切换失败即返回 error 并终止，不注入题面、不静默降级。
 
 ### 2. 三界面（UI-1/UI-2/UI-3）
 
@@ -86,3 +89,5 @@ dsh-ctfpilot 是 CTFPilot 双通道解题引擎的 DSH 插件（Host 半边 `lib
 | `/ctf-dashboard` `/ctf-stats` | 看板数据 / 台账统计 |
 
 设计约束：单操作两端口共用单一 Host 实现（user-actions.md）；样式仅用 `--dsw-alias-*` 主题 token；组件自写不加载 client-ui-primitives；文案全走 locale 字典（zh/en 完全一致）。
+
+> AI生成
