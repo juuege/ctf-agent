@@ -1,7 +1,784 @@
 {
-  "top1": 0.383,
-  "top3": 0.4894,
-  "mrr": 0.4895,
-  "evaluable": 47,
-  "date": "2026-12-01 20:40:04"
+  "top1": 0.4167,
+  "top3": 0.5833,
+  "mrr": 0.5318,
+  "evaluable": 48,
+  "cohort": {
+    "protocol": "retrieval-cohort-v1",
+    "fingerprint": "b0077333a658a04999dbef6914f5f634d765e1483f79b6bf28673d984dfe97b3",
+    "query_count": 48,
+    "queries": [
+      {
+        "query_id": "case-05a5cf1c",
+        "query_sha256": "2c277317f74ee1c0cfe88e3b2b748a9bfcf1a374413fcbd197e1ffd9a3201f53",
+        "target_id": "case-05a5cf1c",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-12408ef8",
+        "query_sha256": "6f3dd6d2de20a42a836af450fa5b5375a2abc6bb6f9033579b5d6fb785098af6",
+        "target_id": "case-12408ef8",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-13b2a3b3",
+        "query_sha256": "a4bf34808e2ad60d381a5147040a9a63bf4569226e0de15112004b93eeceb6b9",
+        "target_id": "case-13b2a3b3",
+        "category": "pwn"
+      },
+      {
+        "query_id": "case-176e1eec",
+        "query_sha256": "c629126ae6c437e740f182ab12c7907712a9fee9a4a6241a6938c901ff30ac48",
+        "target_id": "case-176e1eec",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-1b93da19",
+        "query_sha256": "c83b0b4a2f71ed95ef4816538c7594d06e67a9396a17b6034a863fd98430fecb",
+        "target_id": "case-1b93da19",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-1ca21fe3",
+        "query_sha256": "38622d685d1150119336da3498e6d2954b6cac2fa9b558eef28294ce15d03aa9",
+        "target_id": "case-1ca21fe3",
+        "category": "pwn"
+      },
+      {
+        "query_id": "case-30252b33",
+        "query_sha256": "09961cc10b4f2504b6e75f8ddef09fc39fd59f2952639c99a44cf8625b804462",
+        "target_id": "case-30252b33",
+        "category": "web"
+      },
+      {
+        "query_id": "case-333addbc",
+        "query_sha256": "efc128ae9a5c76251f2978caee1b393868f1b671f3f49a98e5036c3caca7e9fb",
+        "target_id": "case-333addbc",
+        "category": "forensics"
+      },
+      {
+        "query_id": "case-3561ff5f",
+        "query_sha256": "fd2458279196127599f6cb790f9b2de271470c8685fcb32e74dfafc8612800fa",
+        "target_id": "case-3561ff5f",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-3a316127",
+        "query_sha256": "4315cc66b48e61aecd49924987b337cb0bf8c898ebadbe315d697b66b9004840",
+        "target_id": "case-3a316127",
+        "category": "web"
+      },
+      {
+        "query_id": "case-3aea2482",
+        "query_sha256": "63ecd99dc442485700a431c436f500ee2c4e23ef2ca6e25694c253876d1b12c6",
+        "target_id": "case-3aea2482",
+        "category": "pwn"
+      },
+      {
+        "query_id": "case-3cef886c",
+        "query_sha256": "7186a9cead7696f8c0d87f58a72dab59f1900a344a70b8171c77269efd88ce2d",
+        "target_id": "case-3cef886c",
+        "category": "crypto-keymgmt"
+      },
+      {
+        "query_id": "case-5106b5f8",
+        "query_sha256": "55af830658e1721124c0fe878f953cce00de007bfdd4e437432a125fd3ac001f",
+        "target_id": "case-5106b5f8",
+        "category": "db-storage-sec"
+      },
+      {
+        "query_id": "case-56cbb291",
+        "query_sha256": "18fba71ab8d1340672fed69f8d269d90e2ae5deede83509c0193243e5b083ed2",
+        "target_id": "case-56cbb291",
+        "category": "api-datasec"
+      },
+      {
+        "query_id": "case-65539246",
+        "query_sha256": "765266eb53a761d941f381a0f2d03df16887be5b72fd864f604a29316a720868",
+        "target_id": "case-65539246",
+        "category": "web"
+      },
+      {
+        "query_id": "case-70d6b319",
+        "query_sha256": "fe2677e61b04259c08d0c5a3d7b0edf5450612d8cfe4cb16001c56f4347f9e60",
+        "target_id": "case-70d6b319",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-7af2e435",
+        "query_sha256": "a321f0bb9f8e26c7598a3e97c772da3be86f69dafdf5e47ea76741987abca250",
+        "target_id": "case-7af2e435",
+        "category": "classification-grading"
+      },
+      {
+        "query_id": "case-83a080e9",
+        "query_sha256": "95dd816db7e80878c1982246c7fc744a7fd012d5abf7f3186e9449e8bfdde96c",
+        "target_id": "case-83a080e9",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-89856326",
+        "query_sha256": "ee57fd7649cd474ceb55fc7a1b08eae127a66052aa425843bf732fb065a906ae",
+        "target_id": "case-89856326",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-8e48dcaf",
+        "query_sha256": "e48d140c3667758d572c7613614813191af0e5023f2c91e845f8e9d1bd84748c",
+        "target_id": "case-8e48dcaf",
+        "category": "db-storage-sec"
+      },
+      {
+        "query_id": "case-8e66327a",
+        "query_sha256": "80a3dfb0485cfb82efff366a30342faa57206f6ade0cf8388eb245795e2773e5",
+        "target_id": "case-8e66327a",
+        "category": "crypto-keymgmt"
+      },
+      {
+        "query_id": "case-90148493",
+        "query_sha256": "7ca3f31c34abe116d1a55a908c5a51bc788b74fc96681641af4aa50e45f0b1a3",
+        "target_id": "case-90148493",
+        "category": "api-datasec"
+      },
+      {
+        "query_id": "case-92607825",
+        "query_sha256": "fbaf057dcceee1f65103b25aab50cd4592c5d95332e06ab122a259808ef1e77c",
+        "target_id": "case-92607825",
+        "category": "forensics"
+      },
+      {
+        "query_id": "case-96d6eeb6",
+        "query_sha256": "fdd8db1cc7dee5f3af01cfe869c9a901c2de30cfb5c047e46f39519a29c66774",
+        "target_id": "case-96d6eeb6",
+        "category": "pwn"
+      },
+      {
+        "query_id": "case-9c9d7136",
+        "query_sha256": "bf6fb0c03a299e7d4e1919ddd6636db28b3df36df10a713f039dad3a6c554dee",
+        "target_id": "case-9c9d7136",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-9f06427c",
+        "query_sha256": "e8f8c53c46379a2b2468c6e06a0b1f19a98c79a2f59a509e9b5a5fe607cb1934",
+        "target_id": "case-9f06427c",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-a4be66af",
+        "query_sha256": "0bfa831e75a900aa0a353419b2d95076c8476658e4a4143ebe9b1308c72cfab5",
+        "target_id": "case-a4be66af",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-a72ea4ad",
+        "query_sha256": "f5c625c59ccf5f2515daa18a3728f1930a7b49c56547d37cd83bccef9dd1f2bd",
+        "target_id": "case-a72ea4ad",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-b0ae5754",
+        "query_sha256": "162b97a2e63f7f10d2a6d46084b9df3fda01c6084f4d19642bba2d1eed237300",
+        "target_id": "case-b0ae5754",
+        "category": "forensics"
+      },
+      {
+        "query_id": "case-b2b42802",
+        "query_sha256": "6ca520a6a4429947ef3fc53bb3cfbd4b66c5b4a458b089393bf7356b628db6b5",
+        "target_id": "case-b2b42802",
+        "category": "web"
+      },
+      {
+        "query_id": "case-b762198b",
+        "query_sha256": "b74523caf347d8bed843a6a2df3e1ec641592bcbe01b4595d3e05722a5f1fd2e",
+        "target_id": "case-b762198b",
+        "category": "log-audit-trace"
+      },
+      {
+        "query_id": "case-b7be4e36",
+        "query_sha256": "e67932e88764104d6fc9c40a2cb9504525b65984120e5e02187184326234c21a",
+        "target_id": "case-b7be4e36",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-c20008b6",
+        "query_sha256": "8010e9228e78ce2b3dbd0b5c898dcbdd150bc9a06902d3a3b7926b4580be730d",
+        "target_id": "case-c20008b6",
+        "category": "forensics"
+      },
+      {
+        "query_id": "case-c2fafa91",
+        "query_sha256": "73878c33b7540a4cd56d1d231ad22a399a6d659677a5a95d97a14bac59bd37fc",
+        "target_id": "case-c2fafa91",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-c62369e0",
+        "query_sha256": "9dfee4e63be867b6cac6735a97051b777bb5b1c2fa692949dae5e7ef7421880f",
+        "target_id": "case-c62369e0",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-c9e621a0",
+        "query_sha256": "db5f5041158b1bfa1b456d773698917966b99a770e053995d7dad0797799afcb",
+        "target_id": "case-c9e621a0",
+        "category": "web"
+      },
+      {
+        "query_id": "case-ca55bc30",
+        "query_sha256": "af29f27b0807ca61be9437b1c87999f3aa6286962f4fe1517293d48a7604880b",
+        "target_id": "case-ca55bc30",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-d554378a",
+        "query_sha256": "350f6b38c6b20ff1f88c377bb94dce78fca0643b2f554cfe34995c097ca9787e",
+        "target_id": "case-d554378a",
+        "category": "data-leak-dlp"
+      },
+      {
+        "query_id": "case-d6cd2dbd",
+        "query_sha256": "a750bd6311640f9647ec875850ba8a68291b4b4aaa661a51d3cea2c07d851646",
+        "target_id": "case-d6cd2dbd",
+        "category": "forensics"
+      },
+      {
+        "query_id": "case-dff4f948",
+        "query_sha256": "a4537c3c8cad0f6c0f8dc208d5422a47db6e194b44ce3e000669251f14b1f782",
+        "target_id": "case-dff4f948",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-e053257a",
+        "query_sha256": "d34e12e958f5334ef0ead624856f3d922e245e32b05d14dbc10e45c101cfd988",
+        "target_id": "case-e053257a",
+        "category": "crypto"
+      },
+      {
+        "query_id": "case-e14dd11c",
+        "query_sha256": "686f7df7398e6281f4643a1cc3b17be03affe52d590f5c53febc4bd323d2d31f",
+        "target_id": "case-e14dd11c",
+        "category": "misc"
+      },
+      {
+        "query_id": "case-e533cd82",
+        "query_sha256": "c7498c3a4f36494884286cb57f10e43db325fa80d97da0bfae834a501f1100a5",
+        "target_id": "case-e533cd82",
+        "category": "db-storage-sec"
+      },
+      {
+        "query_id": "case-edaefd8e",
+        "query_sha256": "655273cabdbff22c0352570c91799ffc4646ec6cfbf30d2e548e5474a6747767",
+        "target_id": "case-edaefd8e",
+        "category": "web"
+      },
+      {
+        "query_id": "case-ee443be5",
+        "query_sha256": "b808fa6a694948cb662c0999b0291c5614fbf322abd99a8df339e0525b22ef4a",
+        "target_id": "case-ee443be5",
+        "category": "db-storage-sec"
+      },
+      {
+        "query_id": "case-efaefb10",
+        "query_sha256": "6f3dd6d2de20a42a836af450fa5b5375a2abc6bb6f9033579b5d6fb785098af6",
+        "target_id": "case-efaefb10",
+        "category": "reverse"
+      },
+      {
+        "query_id": "case-f05ff7c4",
+        "query_sha256": "ba0b3e9a24f39a14025b77ec1f3c71596ec39dccc3c75ae70f1c6131737235ee",
+        "target_id": "case-f05ff7c4",
+        "category": "data-leak-dlp"
+      },
+      {
+        "query_id": "case-f2fdceb0",
+        "query_sha256": "05d6fdc6b0c6b74af1ee712b11411c37cbbffe16559cead4fe3714e3c492eca2",
+        "target_id": "case-f2fdceb0",
+        "category": "web"
+      }
+    ]
+  },
+  "per_item": [
+    {
+      "id": "case-96d6eeb6",
+      "name": "new_fast_note",
+      "category": "pwn",
+      "source": "2023-hgame-week2-pwn-new_fast_note.md",
+      "query_id": "case-96d6eeb6",
+      "query_sha256": "fdd8db1cc7dee5f3af01cfe869c9a901c2de30cfb5c047e46f39519a29c66774",
+      "signal_rank": 2,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-1ca21fe3",
+      "name": "yukkuri_say",
+      "category": "pwn",
+      "source": "2023-hgame-week2-pwn-yukkuri_say.md",
+      "query_id": "case-1ca21fe3",
+      "query_sha256": "38622d685d1150119336da3498e6d2954b6cac2fa9b558eef28294ce15d03aa9",
+      "signal_rank": 1,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-f05ff7c4",
+      "name": "37MB pcapng 内 10000 封 SMTP 模板邮件批量外发用户标识与登录凭证——从泄露通道批量提取",
+      "category": "data-leak-dlp",
+      "source": "2025-LongjianCup-Finals__数据安全2.md",
+      "query_id": "case-f05ff7c4",
+      "query_sha256": "ba0b3e9a24f39a14025b77ec1f3c71596ec39dccc3c75ae70f1c6131737235ee",
+      "signal_rank": 1,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-30252b33",
+      "name": "SVG的秘密",
+      "category": "web",
+      "source": "2025-jksn-final__SVG的秘密.md",
+      "query_id": "case-30252b33",
+      "query_sha256": "09961cc10b4f2504b6e75f8ddef09fc39fd59f2952639c99a44cf8625b804462",
+      "signal_rank": 1,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-e14dd11c",
+      "name": "文档里的暗门",
+      "category": "misc",
+      "source": "2025-jksn-final__文档里的暗门.md",
+      "query_id": "case-e14dd11c",
+      "query_sha256": "686f7df7398e6281f4643a1cc3b17be03affe52d590f5c53febc4bd323d2d31f",
+      "signal_rank": 3,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-89856326",
+      "name": "逆向的钥匙",
+      "category": "reverse",
+      "source": "2025-jksn-final__逆向的钥匙.md",
+      "query_id": "case-89856326",
+      "query_sha256": "ee57fd7649cd474ceb55fc7a1b08eae127a66052aa425843bf732fb065a906ae",
+      "signal_rank": 5,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-65539246",
+      "name": "IP去哪儿",
+      "category": "web",
+      "source": "2025-jksn-quals__IP去哪儿.md",
+      "query_id": "case-65539246",
+      "query_sha256": "765266eb53a761d941f381a0f2d03df16887be5b72fd864f604a29316a720868",
+      "signal_rank": 1,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-333addbc",
+      "name": "太阳神鸟",
+      "category": "forensics",
+      "source": "2025-jksn-quals__太阳神鸟.md",
+      "query_id": "case-333addbc",
+      "query_sha256": "efc128ae9a5c76251f2978caee1b393868f1b671f3f49a98e5036c3caca7e9fb",
+      "signal_rank": 1,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-3561ff5f",
+      "name": "碎片的秘密",
+      "category": "misc",
+      "source": "2025-jksn-quals__碎片的秘密.md",
+      "query_id": "case-3561ff5f",
+      "query_sha256": "fd2458279196127599f6cb790f9b2de271470c8685fcb32e74dfafc8612800fa",
+      "signal_rank": 4,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-3a316127",
+      "name": "BookManager",
+      "category": "web",
+      "source": "2026-11-10/1816-bookmanager.md",
+      "query_id": "case-3a316127",
+      "query_sha256": "4315cc66b48e61aecd49924987b337cb0bf8c898ebadbe315d697b66b9004840",
+      "signal_rank": 13,
+      "recency_rank": 13
+    },
+    {
+      "id": "case-c9e621a0",
+      "name": "CTF-Archives/2024-CCB-CISCN-Quals/ezruby.zip",
+      "category": "web",
+      "source": "2026-11-10/2004-ezruby.md",
+      "query_id": "case-c9e621a0",
+      "query_sha256": "db5f5041158b1bfa1b456d773698917966b99a770e053995d7dad0797799afcb",
+      "signal_rank": 2,
+      "recency_rank": 12
+    },
+    {
+      "id": "case-e053257a",
+      "name": "CTF-Archives/2026-ICSC-ICS-Champ/Crypto/GY10-GhostPlatoon",
+      "category": "crypto",
+      "source": "2026-11-11/0031-GY10-GhostPlatoon.md",
+      "query_id": "case-e053257a",
+      "query_sha256": "d34e12e958f5334ef0ead624856f3d922e245e32b05d14dbc10e45c101cfd988",
+      "signal_rank": 2,
+      "recency_rank": 45
+    },
+    {
+      "id": "case-70d6b319",
+      "name": "GY10-Driver",
+      "category": "reverse",
+      "source": "2026-11-11/0513-GY10-Driver.md",
+      "query_id": "case-70d6b319",
+      "query_sha256": "fe2677e61b04259c08d0c5a3d7b0edf5450612d8cfe4cb16001c56f4347f9e60",
+      "signal_rank": 3,
+      "recency_rank": 21
+    },
+    {
+      "id": "case-a72ea4ad",
+      "name": "0_1_Game",
+      "category": "crypto",
+      "source": "2026-11-11/0744-0_1_Game.md",
+      "query_id": "case-a72ea4ad",
+      "query_sha256": "f5c625c59ccf5f2515daa18a3728f1930a7b49c56547d37cd83bccef9dd1f2bd",
+      "signal_rank": 1,
+      "recency_rank": 38
+    },
+    {
+      "id": "case-176e1eec",
+      "name": "CTF-Archives/2026-zjsdxs-qualifier · Crypto-1byte",
+      "category": "crypto",
+      "source": "2026-11-11/0800-1byte.md",
+      "query_id": "case-176e1eec",
+      "query_sha256": "c629126ae6c437e740f182ab12c7907712a9fee9a4a6241a6938c901ff30ac48",
+      "signal_rank": 39,
+      "recency_rank": 37
+    },
+    {
+      "id": "case-c2fafa91",
+      "name": "CTF-Archives/2026-jksn-quals/中学组-第一轮/Web/2.网站诊断",
+      "category": "misc",
+      "source": "2026-11-11/1524-网站诊断.md",
+      "query_id": "case-c2fafa91",
+      "query_sha256": "73878c33b7540a4cd56d1d231ad22a399a6d659677a5a95d97a14bac59bd37fc",
+      "signal_rank": 9,
+      "recency_rank": 21
+    },
+    {
+      "id": "case-83a080e9",
+      "name": "ctf-20min\\2025-WQB-Quals__hardtest\\unzip\\hardtest",
+      "category": "reverse",
+      "source": "2026-11-11/1610-hardtest.md",
+      "query_id": "case-83a080e9",
+      "query_sha256": "95dd816db7e80878c1982246c7fc744a7fd012d5abf7f3186e9449e8bfdde96c",
+      "signal_rank": 18,
+      "recency_rank": 16
+    },
+    {
+      "id": "case-9f06427c",
+      "name": "第五届极客少年挑战赛 小学组第一场 Crypto/ZIP",
+      "category": "misc",
+      "source": "2026-11-11/1635-ZIP.md",
+      "query_id": "case-9f06427c",
+      "query_sha256": "e8f8c53c46379a2b2468c6e06a0b1f19a98c79a2f59a509e9b5a5fe607cb1934",
+      "signal_rank": 4,
+      "recency_rank": 20
+    },
+    {
+      "id": "case-3aea2482",
+      "name": "CTF-Archives/2025-WQB-Quals pwn/signal",
+      "category": "pwn",
+      "source": "2026-11-11/1910-signal.md",
+      "query_id": "case-3aea2482",
+      "query_sha256": "63ecd99dc442485700a431c436f500ee2c4e23ef2ca6e25694c253876d1b12c6",
+      "signal_rank": 13,
+      "recency_rank": 13
+    },
+    {
+      "id": "case-d6cd2dbd",
+      "name": "challenge.png",
+      "category": "forensics",
+      "source": "2026-11-11/2110-残像.md",
+      "query_id": "case-d6cd2dbd",
+      "query_sha256": "a750bd6311640f9647ec875850ba8a68291b4b4aaa661a51d3cea2c07d851646",
+      "signal_rank": 9,
+      "recency_rank": 9
+    },
+    {
+      "id": "case-1b93da19",
+      "name": "CTF-Archives/2024-qwqsncx",
+      "category": "reverse",
+      "source": "2026-11-12/0116-勒索病毒事件排查.md",
+      "query_id": "case-1b93da19",
+      "query_sha256": "c83b0b4a2f71ed95ef4816538c7594d06e67a9396a17b6034a863fd98430fecb",
+      "signal_rank": 1,
+      "recency_rank": 10
+    },
+    {
+      "id": "case-ca55bc30",
+      "name": "CTF-Archives/2023-zjsdxs/Crypto-odd_factor",
+      "category": "crypto",
+      "source": "2026-11-12/0126-odd_factor.md",
+      "query_id": "case-ca55bc30",
+      "query_sha256": "af29f27b0807ca61be9437b1c87999f3aa6286962f4fe1517293d48a7604880b",
+      "signal_rank": 27,
+      "recency_rank": 23
+    },
+    {
+      "id": "case-9c9d7136",
+      "name": "Crypto-多选题",
+      "category": "crypto",
+      "source": "2026-11-12/1403-Crypto-多选题.md",
+      "query_id": "case-9c9d7136",
+      "query_sha256": "bf6fb0c03a299e7d4e1919ddd6636db28b3df36df10a713f039dad3a6c554dee",
+      "signal_rank": 24,
+      "recency_rank": 14
+    },
+    {
+      "id": "case-92607825",
+      "name": "CTF-Archives/2026-NCO-Quals / forensics / Forensics-单选题",
+      "category": "forensics",
+      "source": "2026-11-12/1444-Forensics-单选题.md",
+      "query_id": "case-92607825",
+      "query_sha256": "fbaf057dcceee1f65103b25aab50cd4592c5d95332e06ab122a259808ef1e77c",
+      "signal_rank": 7,
+      "recency_rank": 6
+    },
+    {
+      "id": "case-b0ae5754",
+      "name": "Forensics-多选题",
+      "category": "forensics",
+      "source": "2026-11-12/1523-Forensics-多选题.md",
+      "query_id": "case-b0ae5754",
+      "query_sha256": "162b97a2e63f7f10d2a6d46084b9df3fda01c6084f4d19642bba2d1eed237300",
+      "signal_rank": 6,
+      "recency_rank": 5
+    },
+    {
+      "id": "case-13b2a3b3",
+      "name": "hgame2023-week1 simple_shellcode 与 week2 editable_note 归档哑弹复盘",
+      "category": "pwn",
+      "source": "2026-11-16/hgame2023-pwn-归档哑弹.md",
+      "query_id": "case-13b2a3b3",
+      "query_sha256": "a4bf34808e2ad60d381a5147040a9a63bf4569226e0de15112004b93eeceb6b9",
+      "signal_rank": 1,
+      "recency_rank": 4
+    },
+    {
+      "id": "case-b2b42802",
+      "name": "2022-mtgxs-web-easypickle 与 2022-xhlj-web-real_ez_node 归档动态flag容器哑弹复盘",
+      "category": "web",
+      "source": "2026-11-16/mtgxs2022-web-动态flag容器哑弹.md",
+      "query_id": "case-b2b42802",
+      "query_sha256": "6ca520a6a4429947ef3fc53bb3cfbd4b66c5b4a458b089393bf7356b628db6b5",
+      "signal_rank": 1,
+      "recency_rank": 5
+    },
+    {
+      "id": "case-c62369e0",
+      "name": "2024-ShuXinCup-sjaq IDN的绘画",
+      "category": "misc",
+      "source": "2026-11-17/shuxincup2024-IDN绘画-网盘哑弹-punycode.md",
+      "query_id": "case-c62369e0",
+      "query_sha256": "9dfee4e63be867b6cac6735a97051b777bb5b1c2fa692949dae5e7ef7421880f",
+      "signal_rank": 1,
+      "recency_rank": 6
+    },
+    {
+      "id": "case-b7be4e36",
+      "name": "2024 数信杯 sjaq 赛区 easyjava",
+      "category": "misc",
+      "source": "2026-11-18_1007_2024-ShuXinCup-sjaq-easyjava.md",
+      "query_id": "case-b7be4e36",
+      "query_sha256": "e67932e88764104d6fc9c40a2cb9504525b65984120e5e02187184326234c21a",
+      "signal_rank": 19,
+      "recency_rank": 4
+    },
+    {
+      "id": "case-05a5cf1c",
+      "name": "1.签到",
+      "category": "misc",
+      "source": "2026-jksn-quals__1.签到.md",
+      "query_id": "case-05a5cf1c",
+      "query_sha256": "2c277317f74ee1c0cfe88e3b2b748a9bfcf1a374413fcbd197e1ffd9a3201f53",
+      "signal_rank": 7,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-dff4f948",
+      "name": "3.曲线拼钥",
+      "category": "crypto",
+      "source": "2026-jksn-quals__3.曲线拼钥.md",
+      "query_id": "case-dff4f948",
+      "query_sha256": "a4537c3c8cad0f6c0f8dc208d5422a47db6e194b44ce3e000669251f14b1f782",
+      "signal_rank": 13,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-c20008b6",
+      "name": "UDP漂流记",
+      "category": "forensics",
+      "source": "2026-jksn-quals__UDP漂流记.md",
+      "query_id": "case-c20008b6",
+      "query_sha256": "8010e9228e78ce2b3dbd0b5c898dcbdd150bc9a06902d3a3b7926b4580be730d",
+      "signal_rank": 1,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-edaefd8e",
+      "name": "Web-1.图书搜索",
+      "category": "web",
+      "source": "2026-jksn-quals__Web-1.图书搜索.md",
+      "query_id": "case-edaefd8e",
+      "query_sha256": "655273cabdbff22c0352570c91799ffc4646ec6cfbf30d2e548e5474a6747767",
+      "signal_rank": 3,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-f2fdceb0",
+      "name": "Web-2.网站诊断",
+      "category": "web",
+      "source": "2026-jksn-quals__Web-2.网站诊断.md",
+      "query_id": "case-f2fdceb0",
+      "query_sha256": "05d6fdc6b0c6b74af1ee712b11411c37cbbffe16559cead4fe3714e3c492eca2",
+      "signal_rank": 3,
+      "recency_rank": 4
+    },
+    {
+      "id": "case-12408ef8",
+      "name": "借书码终端",
+      "category": "reverse",
+      "source": "2026-jksn-quals__借书码终端.md",
+      "query_id": "case-12408ef8",
+      "query_sha256": "6f3dd6d2de20a42a836af450fa5b5375a2abc6bb6f9033579b5d6fb785098af6",
+      "signal_rank": 7,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-efaefb10",
+      "name": "钟楼签到",
+      "category": "reverse",
+      "source": "2026-jksn-quals__钟楼签到.md",
+      "query_id": "case-efaefb10",
+      "query_sha256": "6f3dd6d2de20a42a836af450fa5b5375a2abc6bb6f9033579b5d6fb785098af6",
+      "signal_rank": 8,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-a4be66af",
+      "name": "食素大帝",
+      "category": "crypto",
+      "source": "2026-jksn-quals__食素大帝.md",
+      "query_id": "case-a4be66af",
+      "query_sha256": "0bfa831e75a900aa0a353419b2d95076c8476658e4a4143ebe9b1308c72cfab5",
+      "signal_rank": 12,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-90148493",
+      "name": "DSP 型：实现 project_response",
+      "category": "api-datasec",
+      "source": "2026-qjb__业务接口字段最小披露.md",
+      "query_id": "case-90148493",
+      "query_sha256": "7ca3f31c34abe116d1a55a908c5a51bc788b74fc96681641af4aa50e45f0b1a3",
+      "signal_rank": 1,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-e533cd82",
+      "name": "验签恢复边界 → GF",
+      "category": "db-storage-sec",
+      "source": "2026-qjb__双生档案.md",
+      "query_id": "case-e533cd82",
+      "query_sha256": "c7498c3a4f36494884286cb57f10e43db325fa80d97da0bfae834a501f1100a5",
+      "signal_rank": 1,
+      "recency_rank": 5
+    },
+    {
+      "id": "case-8e66327a",
+      "name": "GF",
+      "category": "crypto-keymgmt",
+      "source": "2026-qjb__回收窗口.md",
+      "query_id": "case-8e66327a",
+      "query_sha256": "80a3dfb0485cfb82efff366a30342faa57206f6ade0cf8388eb245795e2773e5",
+      "signal_rank": 1,
+      "recency_rank": 1
+    },
+    {
+      "id": "case-8e48dcaf",
+      "name": "三阶段 API 挑战",
+      "category": "db-storage-sec",
+      "source": "2026-qjb__异地备份恢复网关.md",
+      "query_id": "case-8e48dcaf",
+      "query_sha256": "e48d140c3667758d572c7613614813191af0e5023f2c91e845f8e9d1bd84748c",
+      "signal_rank": 1,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-ee443be5",
+      "name": "从 76MB pcap.xz 流量中恢复数据库备份副本",
+      "category": "db-storage-sec",
+      "source": "2026-qjb__数据备份副本恢复.md",
+      "query_id": "case-ee443be5",
+      "query_sha256": "b808fa6a694948cb662c0999b0291c5614fbf322abd99a8df339e0525b22ef4a",
+      "signal_rank": 1,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-d554378a",
+      "name": "数据泄露防护通道规则矩阵 + 告警研判运营",
+      "category": "data-leak-dlp",
+      "source": "datasec-DLP告警规则设计与降噪.md",
+      "query_id": "case-d554378a",
+      "query_sha256": "350f6b38c6b20ff1f88c377bb94dce78fca0643b2f554cfe34995c097ca9787e",
+      "signal_rank": 2,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-3cef886c",
+      "name": "电信/企业侧数据加密体系",
+      "category": "crypto-keymgmt",
+      "source": "datasec-国密改造与密钥生命周期.md",
+      "query_id": "case-3cef886c",
+      "query_sha256": "7186a9cead7696f8c0d87f58a72dab59f1900a344a70b8171c77269efd88ce2d",
+      "signal_rank": 1,
+      "recency_rank": 3
+    },
+    {
+      "id": "case-b762198b",
+      "name": "数据库/数据平台侧高危行为审计规则集",
+      "category": "log-audit-trace",
+      "source": "datasec-敏感数据审计告警规则设计.md",
+      "query_id": "case-b762198b",
+      "query_sha256": "b74523caf347d8bed843a6a2df3e1ec641592bcbe01b4595d3e05722a5f1fd2e",
+      "signal_rank": 1,
+      "recency_rank": 2
+    },
+    {
+      "id": "case-5106b5f8",
+      "name": "数据库外泄三路径排查",
+      "category": "db-storage-sec",
+      "source": "datasec-数据库拖库与备份泄露排查.md",
+      "query_id": "case-5106b5f8",
+      "query_sha256": "55af830658e1721124c0fe878f953cce00de007bfdd4e437432a125fd3ac001f",
+      "signal_rank": 1,
+      "recency_rank": 6
+    },
+    {
+      "id": "case-7af2e435",
+      "name": "数据资产分类分级四步法",
+      "category": "classification-grading",
+      "source": "datasec-数据资产分类分级四步法.md",
+      "query_id": "case-7af2e435",
+      "query_sha256": "a321f0bb9f8e26c7598a3e97c772da3be86f69dafdf5e47ea76741987abca250",
+      "signal_rank": 43,
+      "recency_rank": 43
+    },
+    {
+      "id": "case-56cbb291",
+      "name": "数据共享门户越权获取第四级生物识别数据集",
+      "category": "api-datasec",
+      "source": "数据共享越权.md",
+      "query_id": "case-56cbb291",
+      "query_sha256": "18fba71ab8d1340672fed69f8d269d90e2ae5deede83509c0193243e5b083ed2",
+      "signal_rank": 1,
+      "recency_rank": 3
+    }
+  ],
+  "date": "2026-12-15 18:34:12"
 }

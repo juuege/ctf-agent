@@ -113,6 +113,13 @@ async function main() {
   // 生产实锤回归：ablation submit-candidates → ctfpilot refine submit →
   // 默认 AblationStore。只在临时引擎副本建 trial，不触碰生产账本。
   check('ablation tool registered for refine candidate submission', Boolean(toolByName.ablation))
+  check('evidence-verify command registered', Boolean(toolByName.ctfpilot) && MOD.COMMANDS.includes('evidence-verify'))
+  try {
+    await toolByName.ctfpilot.execute({ command: 'evidence-verify' }, { signal: null })
+    check('evidence-verify rejects a missing record path', false, 'execute unexpectedly succeeded')
+  } catch (err) {
+    check('evidence-verify rejects a missing record path', /evidence-verify requires `record`/.test(String(err && err.message)), String(err && err.message))
+  }
   const fixtureCode = [
     'import sys',
     'sys.path.insert(0, sys.argv[1])',
@@ -146,6 +153,45 @@ async function main() {
     submittedStatus && submittedStatus.ok === true && /"status"\s*:\s*"generated"/.test(String(submittedStatus.output || '')) &&
       /"vid"\s*:\s*"v1"/.test(String(submittedStatus.output || '')),
     String((submittedStatus && submittedStatus.output) || '').slice(0, 500))
+
+  const engineCli = path.join(dst, 'ctfpilot.py')
+  const firstJson = (stdout) => {
+    const line = String(stdout || '').split(/\r?\n/).find((x) => x.trim().startsWith('{'))
+    try { return line ? JSON.parse(line) : null } catch { return null }
+  }
+  const evalBrief = await spawnAsync(PYTHON, ['-X', 'utf8', engineCli,
+    'refine', 'eval-brief', '--trial', 'ab-bridge', '--as-json'])
+  const evalBlob = firstJson(evalBrief.stdout)
+  check('refine eval-brief: real CLI returns the evaluation brief instead of unknown action',
+    evalBrief.status === 0 && evalBlob && evalBlob.trial === 'ab-bridge' &&
+      Array.isArray(evalBlob.variants) && evalBlob.variants.some((v) => v.vid === 'v1'),
+    `${evalBrief.status}: ${String(evalBrief.stdout || '').slice(0, 600)}`)
+
+  const beginV0 = await spawnAsync(PYTHON, ['-X', 'utf8', engineCli,
+    'refine', 'ablate-begin', '--trial', 'ab-bridge', '--variant', 'v0', '--round', '1', '--as-json'])
+  const beginV1 = async () => spawnAsync(PYTHON, ['-X', 'utf8', engineCli,
+    'refine', 'ablate-begin', '--trial', 'ab-bridge', '--variant', 'v1', '--round', '1', '--as-json'])
+  const dispatchNote = async (vid) => {
+    const code = [
+      'import sys', 'sys.path.insert(0, sys.argv[1])', 'import ablation as A',
+      'st = A.AblationStore()',
+      'r = st.conn.execute("SELECT note FROM runs WHERE trial_id=? AND variant_id=? AND round=1 AND item=?", ("ab-bridge", sys.argv[2], "__dispatch__")).fetchone()',
+      'print(r[0] if r else "missing")',
+    ].join('\n')
+    const out = await spawnAsync(PYTHON, ['-X', 'utf8', '-c', code, dst, vid])
+    return String(out.stdout || '').trim()
+  }
+  const v0Before = await dispatchNote('v0')
+  const beginV1Result = await beginV1()
+  const v0After = await dispatchNote('v0')
+  const jobs0 = firstJson(beginV0.stdout)?.jobs || []
+  const jobs1 = firstJson(beginV1Result.stdout)?.jobs || []
+  check('parallel ablation: ablate-begin prepares only the requested variant',
+    beginV0.status === 0 && beginV1Result.status === 0 && jobs0.length === 1 && jobs0[0].vid === 'v0' &&
+      jobs1.length === 1 && jobs1[0].vid === 'v1',
+    `${JSON.stringify(jobs0)} / ${JSON.stringify(jobs1)}`)
+  check('parallel ablation: preparing one variant does not reset another variant dispatch clock',
+    /^dispatch_ts=\d+$/.test(v0Before) && v0After === v0Before, `${v0Before} -> ${v0After}`)
 
   // 基础设施异常必须保留 traceback 的最终异常行；旧实现只截取 stderr 前 400
   // 字符，生产 TypeError 根因全被切掉，agent 只能盲试参数。假引擎完全隔离。
@@ -1344,6 +1390,7 @@ async function main() {
   let gwAdmit = () => ({ peer: { id: 'peer-owner' } }) // 默认放行：owner 浏览器
   const gwCmds = []
   const gwSent = []
+  let gwInjectNames = []
   await MOD.apply({
     tools: { register: () => {} },
     commands: { register: (c) => gwCmds.push(c) },
@@ -1354,14 +1401,24 @@ async function main() {
     },
     inject(_names, cb) {
       // 官方 ctx.inject([...services], fiber) 的测试近似：服务齐全立即激活。
+      gwInjectNames = [..._names]
       cb({
         webServer: { register: (route) => { gwRoutes.push(route); return () => {} } },
-        connection: { admit: (req) => gwAdmit(req) },
+        connection: { admit: (req) => {
+          // 模拟 Cordis 关联服务的严格访问校验：admit 内部需要认证子服务。
+          if (!gwInjectNames.includes('connection.authentication')) {
+            throw new Error('cannot get property "connection.authentication" without inject')
+          }
+          return gwAdmit(req)
+        } },
         agents: { get: (sid) => gwAgents.get(String(sid)) },
         effect(fn) { fn(); return () => {} },
       })
     },
   }, { python: PYTHON, engineDir: dst })
+  check('网关: 动态注入显式包含 connection.authentication（admit 的关联认证服务）',
+    gwInjectNames.includes('connection.authentication'),
+    gwInjectNames.join(','))
   check('网关: 命令注册与网关同源（同一批 handler，网关实例注册全命令）',
     ['ctf-dashboard', 'ctf-solve-start', 'ctf-ensure-workspace', 'ctf-logs'].every((n) => gwCmds.some((c) => c.name === n)),
     `cmds=${gwCmds.map((c) => c.name).join(',')}`)

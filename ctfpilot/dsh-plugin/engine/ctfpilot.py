@@ -18,7 +18,8 @@ Usage (run with the project python, UTF-8 mode):
   python -X utf8 ctfpilot.py rsi [cycle|list|approve PID|reject PID]   # 自改进环：提案→人审→采纳台账
   python -X utf8 ctfpilot.py arena [register|stats|pull|record]        # 竞技题库：分级/计分榜（不污染生产轨迹）
   python -X utf8 ctfpilot.py research [add TOPIC|list|evidence|ingest] # 研究队列：草稿模板+证据指针入库路由（离线诚实）
-  python -X utf8 ctfpilot.py eval-suite [--save-baseline]             # 全指标回归门：能力/效率/覆盖/健康/知识/检索六维
+  python -X utf8 ctfpilot.py eval-suite [--save-baseline] [--evidence-out FILE] # 全指标回归门 + 不可变证据记录
+  python -X utf8 ctfpilot.py evidence-verify FILE [--hash-only]      # 校验证据哈希、PASS 状态与当前题目/代码
   python -X utf8 ctfpilot.py redrill [status|diag|...]               # k-fold 交叉重刷（redrill.py；diag=运维诊断快照）
 """
 import argparse
@@ -2132,8 +2133,18 @@ def do_eval_suite(args, cfg):
 
     Ordinary runs fail closed when no metrics baseline exists. Explicit
     --save-baseline initialization is reported separately from a real
-    regression comparison, and both isolated/production snapshots are logged.
+    regression     comparison, and both isolated/production snapshots are logged.
     CTFPILOT_DB is always restored, including on failure."""
+    import evidence as E
+    manifest = E.build_manifest(
+        PROJECT_ROOT, ["tests/challs"],
+        ["ctfpilot.py", "metrics.py", "evidence.py",
+         "redrill.py", "ablation.py", "taxonomy.json", "config.json",
+         "core", "fastpath", "deep", "learn", "memory/trajstore.py",
+         "knowledge.py", "rsi.py", "arena.py", "research.py"],
+        cfg)
+    log("[eval-suite] evidence benchmark=%s run=%s" %
+        (manifest["benchmark_id"][:12], manifest["manifest_id"][:12]))
     previous_db = os.environ.get("CTFPILOT_DB")
     prod_db = previous_db or path_under_project(cfg["memory"]["db_path"])
     tmp_db = os.path.join(PROJECT_ROOT, ".temp", "evalsuite.sqlite")
@@ -2188,6 +2199,7 @@ def do_eval_suite(args, cfg):
             log("[eval-suite] retrieval eval skipped: %s" % e)
 
         snap = M.compute_metrics(tmp_db, knowledge=knowledge, smoke=smoke)
+        snap["evidence"] = manifest
         if retrieval:
             snap["retrieval"] = retrieval
         # Capture production before CTFPILOT_DB was redirected; never confuse
@@ -2224,6 +2236,13 @@ def do_eval_suite(args, cfg):
                 "ok": False,
                 "note": "no baseline; use --save-baseline to initialize explicitly"}]}
             log("[eval-suite] BASELINE: MISSING; ordinary comparison cannot pass")
+        integrity_errors = E.verify_manifest(PROJECT_ROOT, manifest,
+                                             check_code=True)
+        for problem in integrity_errors:
+            verdict["checks"].append({"metric": "run_integrity", "ok": False,
+                                      "note": problem})
+        if integrity_errors:
+            verdict["passed"] = False
         for c in verdict["checks"]:
             mark = "ok" if c["ok"] else "REGRESSION"
             suffix = "" if c["ok"] and c["metric"] != "retrieval_cohort" \
@@ -2262,6 +2281,11 @@ def do_eval_suite(args, cfg):
             "baseline_initialized": baseline_initialized,
             "regression_compared": regression_compared,
         }, hist)
+        evidence_out = getattr(args, "evidence_out", None)
+        if evidence_out:
+            record = E.write_run_record(evidence_out, manifest, snap, verdict)
+            log("[eval-suite] evidence record: %s (id=%s)" %
+                (os.path.abspath(evidence_out), record["record_id"][:12]))
         log("[eval-suite] RESULT: %s" % ("PASS" if verdict["passed"] else
             "FAIL (gate not satisfied)"))
         return 0 if verdict["passed"] else 1
@@ -2270,6 +2294,39 @@ def do_eval_suite(args, cfg):
             os.environ.pop("CTFPILOT_DB", None)
         else:
             os.environ["CTFPILOT_DB"] = previous_db
+
+
+def do_evidence_verify(args, cfg):
+    """Verify a run record, optionally without comparing the live worktree.
+
+    Default mode requires a passing regression verdict AND exact current
+    benchmark/candidate hashes. --hash-only is for historical archives: it
+    validates the immutable payload and PASS verdict without pretending that
+    an older candidate still matches the current tree.
+    """
+    import evidence as E
+    path = os.path.abspath(args.record)
+    try:
+        record = E.load_run_record(path, require_pass=True)
+    except OSError as e:
+        log("[evidence-verify][error] cannot read record: %s" % e)
+        return 2
+    except (TypeError, ValueError) as e:
+        log("[evidence-verify][error] %s" % e)
+        log("[evidence-verify] RESULT: FAIL")
+        return 1
+    manifest = record["manifest"]
+    log("[evidence-verify] record=%s benchmark=%s run=%s mode=%s" %
+        (record["record_id"][:12], manifest["benchmark_id"][:12],
+         manifest["manifest_id"][:12],
+         "hash-only" if args.hash_only else "current-tree"))
+    problems = [] if args.hash_only else E.verify_manifest(
+        PROJECT_ROOT, manifest, check_code=True)
+    for problem in problems:
+        log("[evidence-verify] FAIL: %s" % problem)
+    passed = not problems
+    log("[evidence-verify] RESULT: %s" % ("PASS" if passed else "FAIL"))
+    return 0 if passed else 1
 
 
 def do_rsi(args, cfg):
@@ -2471,8 +2528,11 @@ def do_refine(args, cfg):
             return _ab_json(AB.refine_material(cfg=cfg, tid=args.trial or ""))
         if action == "ablate-begin":
             blob = AB.refine_ablate_begin(cfg=cfg, tid=args.trial or "",
-                                          rnd=int(args.round or 1))
+                                          rnd=int(args.round or 1),
+                                          vid=args.variant or "")
             return _ab_json(blob)
+        if action == "eval-brief":
+            return _ab_json(AB.eval_brief(tid=args.trial or ""))
         if action == "report":
             out = AB.refine_report(cfg=cfg, tid=args.trial or "",
                                    vid=args.variant or "",
@@ -9956,6 +10016,15 @@ def main():
     p.add_argument("--save-baseline", action="store_true",
                    help="record the current snapshot as the new baseline "
                         "(after intentional improvements)")
+    p.add_argument("--evidence-out", dest="evidence_out", default=None,
+                   help="write an immutable hash-verified run record; the "
+                        "target must not already exist")
+
+    p = sub.add_parser("evidence-verify")
+    p.add_argument("record", help="immutable eval-suite run record JSON")
+    p.add_argument("--hash-only", dest="hash_only", action="store_true",
+                   help="verify immutable hashes and PASS only; do not compare "
+                        "the historical candidate against the current worktree")
 
     p = sub.add_parser("rsi")
     p.add_argument("action", nargs="?", default="cycle",
@@ -10060,7 +10129,7 @@ def main():
                             "finalize", "status", "list", "abort"])
     p.add_argument("--name", help="plan: 台账目标题名（已解且有 flag 才可精炼）")
     p.add_argument("--trial", default="", help="trial id（ab-NNNN）")
-    p.add_argument("--variant", default="", help="report/eval-submit: variant id")
+    p.add_argument("--variant", default="", help="ablate-begin/report/eval-submit: variant id")
     p.add_argument("--round", dest="round", type=int, default=1, help="轮次")
     p.add_argument("--rounds", dest="rounds", type=int, default=2,
                    help="plan: 消融轮数（默认 2）")
@@ -10145,6 +10214,8 @@ def main():
         sys.exit(do_lesson_detail(args, cfg))
     elif args.cmd == "eval-suite":
         sys.exit(do_eval_suite(args, cfg))
+    elif args.cmd == "evidence-verify":
+        sys.exit(do_evidence_verify(args, cfg))
     elif args.cmd == "rsi":
         sys.exit(do_rsi(args, cfg))
     elif args.cmd == "arena":

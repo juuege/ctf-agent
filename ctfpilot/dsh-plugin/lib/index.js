@@ -131,14 +131,14 @@ const name = 'ctfpilot'
 // 属性访问要求 inject 先行，未声明时直接 throw
 // "cannot get property \"agentPresets\" without inject"——宿主组合必含该服务，
 // 官方 @deepseek-ai/dsh-agent-preset 声明行同款硬依赖写法）。
-// webServer / connection / agents 三项不进静态声明：它们只服务 HTTP 数据网关
-// （2026-11-20），非 Web profile 缺服务时经运行时 ctx.inject 自然不挂载，
-// 命令通道照常可用——官方 client-connection 的同款动态注入写法。
+// webServer / connection / connection.authentication / agents / sessions 不进静态声明：
+// 它们只服务 HTTP 数据网关（2026-11-20），非 Web profile 缺服务时经运行时
+// ctx.inject 自然不挂载，命令通道照常可用——官方 client-connection 的同款动态注入写法。
 const inject = ['tools', 'sessionProjections', 'commands', 'agentPresets']
 //#endregion
 
 //#region command mapping
-const COMMANDS = ['solve', 'recall', 'learn-writeup', 'rebuild-knowledge', 'eval-retrieval', 'stats', 'selftest', 'fixations', 'dashboard', 'bench-pull', 'eval-suite', 'rsi', 'arena', 'research']
+const COMMANDS = ['solve', 'recall', 'learn-writeup', 'rebuild-knowledge', 'eval-retrieval', 'stats', 'selftest', 'fixations', 'dashboard', 'bench-pull', 'eval-suite', 'evidence-verify', 'rsi', 'arena', 'research']
 
 /** 会写引擎账本（trajectories.sqlite）的子命令：成功返回后主动作废看板快照。
  *  原则宁可多作废不失新鲜——作废只是下次读取重查（约 1.8s），不作废则是陈旧数据。 */
@@ -282,8 +282,14 @@ function buildArgs(args, runId = '') {
       if (args.tag) argv.push('--tag', args.tag)
       return argv
     }
-    case 'eval-suite':
-      return ['eval-suite', ...(args.save_baseline ? ['--save-baseline'] : [])]
+    case 'eval-suite': {
+      const argv = ['eval-suite']
+      if (args.save_baseline) argv.push('--save-baseline')
+      if (args.evidence_out) argv.push('--evidence-out', args.evidence_out)
+      return argv
+    }
+    case 'evidence-verify':
+      return ['evidence-verify', args.record, ...(args.hash_only ? ['--hash-only'] : [])]
     case 'rsi': {
       const argv = ['rsi', args.action || 'cycle']
       if (args.pid) argv.push(args.pid)
@@ -1530,7 +1536,8 @@ function toolDescription() {
     'stats (global bookkeeping), selftest (verify the engine install, isolated memory), fixations --min N (techniques repeatedly used/succeeded — hard-coding candidates, frequency from the trajectory store),',
     'bench-pull --source <local:dir|gh-org:CTF-Archives|gh:owner/repo> --dest <dir> [--tag t] (pull one unused challenge from a local pool or GitHub CTF-Archives repo/org into a working dir, with a _bench_ledger.json pull ledger; legacy --pool <dir> equals --source local:<dir>)',
     'dashboard (generate interactive HTML dashboard from SQLite trajectory data — open in browser)',
-    'eval-suite [--save-baseline] (six-dimension regression gate vs baseline — smoke floor + knowledge non-shrink are hard gates, retrieval ±5pp; run MANDATORY after changing detectors/knowledge; --save-baseline records intentional improvements)',
+    'eval-suite [--save-baseline] [--evidence-out FILE] (six-dimension regression gate vs baseline — smoke floor + knowledge non-shrink are hard gates, retrieval ±5pp; run MANDATORY after changing detectors/knowledge; --save-baseline records intentional improvements; --evidence-out writes an immutable hash-verified run record)',
+    'evidence-verify <record> [--hash-only] (verify an immutable eval-suite run record: record hashes and PASS verdict; default also requires the current benchmark/candidate tree to match, hash-only is for historical archives),',
     'rsi [action cycle|list|approve|reject|adopt + --pid] (self-improvement ring: engine PROPOSES, human + eval-suite ADMIT — proposals never auto-mutate detectors/cards/prompts; adopting a proposal forces a follow-up eval-suite)',
     'arena [action register|pull|record|stats] (practice arena: data-driven difficulty tiers easy/normal/hard + win-rate board; attempts live in a SEPARATE ledger — training data never pollutes production recall/lessons)',
     'research [action add|evidence|ingest|list] (offline-honest study queue: add writes a writeup-aligned draft; ingest requires >=2 evidence pointers AND the draft parsing against the learner grammar; the engine never invents knowledge)',
@@ -1590,6 +1597,12 @@ function renderResult(value) {
       return pass
         ? `eval-suite PASS — 能力地板保持（smoke ${smoke ? smoke[1] + '/' + smoke[2] : '?'}），六维指标全部在容差内`
         : `eval-suite FAIL — 有指标回归（smoke floor 或知识不退等；故意改进后可 --save-baseline 记新基线），per-metric 明细：\n${renderExcerpt(output, 1600)}`
+    }
+    case 'evidence-verify': {
+      const pass = /\[evidence-verify\]\s+RESULT:\s*PASS/.test(output)
+      return pass
+        ? 'evidence-verify PASS — 证据哈希、PASS 状态及所选当前树校验均通过'
+        : `evidence-verify FAIL — 证据损坏、未通过门控或当前题目/代码已变化；见 value.output\n${renderExcerpt(output, 1600)}`
     }
     case 'rsi': {
       const cycleDone = /cycle done/i.test(output)
@@ -1655,6 +1668,9 @@ async function registerCtfpilot(ctx, config = {}) {
         writeups_dir: { type: 'string', description: 'rebuild-knowledge / eval-retrieval: directory of writeup markdown files (e.g. the ctf-20min output dir).' },
         dry_run: { type: 'boolean', description: 'rebuild-knowledge: parse and report without writing anything. Default false.' },
         save_baseline: { type: 'boolean', description: 'eval-retrieval: store current scores as the new baseline (after intentional improvements). Default false.' },
+        evidence_out: { type: 'string', description: 'eval-suite: immutable evidence JSON path; an existing path is rejected.' },
+        record: { type: 'string', description: 'evidence-verify: immutable eval-suite run record JSON path (required).' },
+        hash_only: { type: 'boolean', description: 'evidence-verify: validate archive hashes and PASS without comparing the old candidate to the current worktree. Default false.' },
         min: { type: 'number', description: 'fixations: minimum hit count filter. Default from engine.' },
         out_html: { type: 'string', description: 'dashboard: output HTML file path (default: CTFPilot-看板.html in engineDir)' },
         source: { type: 'string', description: 'bench-pull: source spec — local:<pool_dir>, gh-org:<org> (e.g. gh-org:CTF-Archives), or gh:<owner>/<repo>. Legacy --pool <dir> is equivalent to local:<dir>.' },
@@ -1739,6 +1755,9 @@ async function registerCtfpilot(ctx, config = {}) {
       if (args.command === 'bench-pull' && !args.dest) {
         throw new Error('bench-pull requires `dest`: destination directory for pulled challenges and the _bench_ledger.json ledger')
       }
+      if (args.command === 'evidence-verify' && !args.record) {
+        throw new Error('evidence-verify requires `record`: path to an immutable eval-suite evidence JSON')
+      }
       const engineDir = resolveEngine(cfg.engineDir)
       const python = cfg.python || resolvePython(engineDir)
       const runId = args.command === 'solve' ? randomUUID() : ''
@@ -1776,7 +1795,7 @@ async function registerCtfpilot(ctx, config = {}) {
         value.summary = evidence.solved
           ? `[evidence] SOLVED run_id=${runId}`
           : `[evidence] NOT SOLVED run_id=${runId}`
-      } else if (code !== 0 && !RESULT_LINE.test(stdout) && !/^\[eval-retrieval\]/m.test(stdout) && !/^\[eval-suite\]/m.test(stdout)) {
+      } else if (code !== 0 && !RESULT_LINE.test(stdout) && !/^\[eval-retrieval\]/m.test(stdout) && !/^\[eval-suite\]/m.test(stdout) && !/^\[evidence-verify\]/m.test(stdout)) {
         // Engine prints its own errors distinctly; non-zero exit without a
         // [result] line means infrastructure failure (bad path, missing python pkg).
         // Exception: eval-retrieval / eval-suite report a domain-level regression
@@ -3430,6 +3449,73 @@ async function registerCtfpilot(ctx, config = {}) {
   // 隔离，普通会话不进入 Map，永远直通。仅保护本进程内新派发且注入成功的运行。
   // ------------------------------------------------------------------
   const ablationRuns = new Map()
+  // Run-level control plane for the panel. Engine rows remain the immutable
+  // scoring authority; this ledger adds queued/dispatching/running/failure
+  // observability that a completed `runs` row cannot represent. It is keyed by
+  // trial + variant + round so one failed worker never blocks its neighbours.
+  const ablationRunLedger = new Map()
+  const ABLATION_ACTIVE_PHASES = new Set(['preparing', 'running', 'settling'])
+
+  function ablationLedgerKey(spec) {
+    return `${String(spec.trial || '')}/${String(spec.variant || '')}/r${Math.max(1, Math.round(Number(spec.round) || 1))}`
+  }
+
+  function patchAblationLedger(spec, phase, extra = {}) {
+    const key = ablationLedgerKey(spec)
+    const previous = ablationRunLedger.get(key) || {}
+    const now = Date.now()
+    const row = {
+      ...previous, ...extra,
+      key, trial: String(spec.trial || ''), variant: String(spec.variant || ''),
+      round: Math.max(1, Math.round(Number(spec.round) || 1)),
+      item: String(extra.item !== undefined ? extra.item : (previous.item || spec.item || '')),
+      phase, updated_at: now,
+      started_at: extra.started_at !== undefined ? extra.started_at : (previous.started_at || now),
+      attempt: extra.attempt !== undefined ? extra.attempt : (previous.attempt || 0),
+      reported: extra.reported !== undefined ? !!extra.reported : !!previous.reported,
+      error: String(extra.error !== undefined ? extra.error : (previous.error || '')),
+      reason: String(extra.reason !== undefined ? extra.reason : (previous.reason || '')),
+    }
+    ablationRunLedger.set(key, row)
+    // Bounded diagnostic history. Never evict an active worker; old terminal
+    // entries are disposable because scored results live in SQLite.
+    if (ablationRunLedger.size > 300) {
+      const victim = [...ablationRunLedger.values()]
+        .filter((x) => !ABLATION_ACTIVE_PHASES.has(x.phase))
+        .sort((a, b) => a.updated_at - b.updated_at)[0]
+      if (victim) ablationRunLedger.delete(victim.key)
+    }
+    return row
+  }
+
+  function beginAblationLedger(spec) {
+    const key = ablationLedgerKey(spec)
+    const previous = ablationRunLedger.get(key)
+    if (previous && ABLATION_ACTIVE_PHASES.has(previous.phase)) {
+      return { ok: false, text: `${key} 已处于 ${previous.phase}，拒绝重复派发。` }
+    }
+    const row = patchAblationLedger(spec, 'preparing', {
+      attempt: (previous?.attempt || 0) + 1, error: '', reason: '', reported: false,
+      started_at: Date.now(),
+    })
+    return { ok: true, row }
+  }
+
+  function ablationRunSnapshots(trialId) {
+    return [...ablationRunLedger.values()]
+      .filter((row) => row.trial === String(trialId || ''))
+      .sort((a, b) => a.round - b.round || a.variant.localeCompare(b.variant))
+      .map((row) => ({ ...row }))
+  }
+
+  function ablationStopLabel(reason) {
+    return {
+      'tool-call-budget': `工具调用预算 ${cfg.ablationCallBudget} 次已用尽`,
+      'report-retry-limit': 'report 重试次数已用尽',
+      'wall-clock-timeout': `总墙钟 ${cfg.ablationWallSeconds}s 已超时`,
+      'turn-ended-without-report': '回合结束但未收到上报',
+    }[reason] || String(reason || '运行中止')
+  }
 
   function ablationRunMatches(run, args) {
     return run && args && run.trial === String(args.trial || '') &&
@@ -3466,15 +3552,11 @@ async function registerCtfpilot(ctx, config = {}) {
     if (ablationRuns.get(agent) !== run) return Promise.resolve({ ok: true, text: '消融运行已收尾。' })
     if (run.settling) return run.settling
     if (run.timer) clearTimeout(run.timer)
+    patchAblationLedger(run, 'settling', { reason, error: '' })
     run.settling = (async () => {
       let cancelError = ''
       if (cancel) {
-        const labels = {
-          'tool-call-budget': `工具调用预算 ${cfg.ablationCallBudget} 次已用尽`,
-          'report-retry-limit': 'report 重试次数已用尽',
-          'wall-clock-timeout': `总墙钟 ${cfg.ablationWallSeconds}s 已超时`,
-        }
-        const label = labels[reason] || reason
+        const label = ablationStopLabel(reason)
         const cause = { kind: 'hook', reason: `[ctfpilot] 消融 ${run.trial}/${run.variant} 硬停止：${label}。Host 正在执行物理复核上报。` }
         try { agent.cancel(cause) } catch (err) {
           cancelError = String((err && err.message) || err)
@@ -3494,11 +3576,17 @@ async function registerCtfpilot(ctx, config = {}) {
         if (ablationRuns.get(agent) === run) ablationRuns.delete(agent)
         const output = truncate(String(stdout || ''), 500)
         redrillHostLog(engineDir, 'ablation-guard', 'settled', { trial: run.trial, vid: run.variant, round: run.round, reason })
+        const label = ablationStopLabel(reason)
+        patchAblationLedger(run, 'failed', {
+          reason, reported: true,
+          error: `${label}；Host 已完成物理复核并落账，可单独重试。${cancelError ? ` 取消异常：${cancelError}` : ''}`,
+        })
         return { ok: true, text: `消融硬限制触发（${reason}）。Host 已完成真实物理复核上报，本轮结束。${output}${cancelError ? `\n取消异常：${cancelError}` : ''}` }
       } catch (err) {
         run.terminal = true
         if (ablationRuns.get(agent) === run) ablationRuns.delete(agent)
         const message = `消融硬限制已触发（${reason}），但 Host 自动上报失败：${String((err && err.message) || err)}`
+        patchAblationLedger(run, 'error', { reason, reported: false, error: message.slice(0, 1200) })
         logError(engineRoot(), 'ablation-guard', err, 'host-settle', `trial=${run.trial} vid=${run.variant} round=${run.round}`)
         try { redrillHostLog(engineRoot(), 'ablation-guard', 'settle-error', { trial: run.trial, vid: run.variant, reason, error: String((err && err.message) || err).slice(0, 500) }) } catch { /* 原错误已由 logError 保留 */ }
         try { ctx.logger?.error?.(message) } catch { /* logger 不可用时原错误仍会返回/落盘 */ }
@@ -3514,6 +3602,7 @@ async function registerCtfpilot(ctx, config = {}) {
     run.terminal = true
     if (run.timer) clearTimeout(run.timer)
     ablationRuns.delete(exec.agent)
+    patchAblationLedger(run, 'completed', { reason: 'agent-reported', reported: true, error: '' })
     exec.concludeTurn?.()
     redrillHostLog(engineRoot(), 'ablation-guard', 'agent-reported', { trial: run.trial, vid: run.variant, round: run.round })
   }
@@ -3674,6 +3763,9 @@ async function registerCtfpilot(ctx, config = {}) {
     if (!sw.ok) return { ok: false, text: presetSwitchError(mode, verb, { reason: sw.reason, detail: sw.detail }) }
     let armed = false
     if (runSpec) {
+      if (ablationRuns.has(agent)) {
+        return { ok: false, text: '当前会话已有另一条消融运行，拒绝复用；请为此运行创建独立会话。' }
+      }
       armAblationRun(agent, runSpec)
       armed = true
     }
@@ -3682,8 +3774,14 @@ async function registerCtfpilot(ctx, config = {}) {
       if (armed) disarmAblationRun(agent)
       return { ok: false, text: `注入失败（followup 被拒）：${injected.error}\n请手动发送：\n${text}` }
     }
-    // 已注入但命令信号取消时保留门禁：协议可能仍在收件箱，不能放跑。
-    if (signal && signal.aborted) return { ok: false, text: '命令已取消（协议可能仍在收件箱，Host 硬门禁保持有效）。' }
+    // If the caller's signal was cancelled by followup itself, the protocol is
+    // already accepted and the run guard is armed. Report that accepted state:
+    // marking it as a dispatch failure would release the UI slot and invite a
+    // duplicate retry while the original agent is still running.
+    if (signal && signal.aborted) {
+      if (runSpec && armed) return { ok: true, text: '命令信号已取消，但协议已注入；Host 硬门禁和运行台账继续有效，请勿重复派发。' }
+      return { ok: false, text: '命令已取消（协议可能仍在收件箱，Host 硬门禁保持有效）。' }
+    }
     return { ok: true, text: '' }
   }
 
@@ -3866,7 +3964,7 @@ async function registerCtfpilot(ctx, config = {}) {
   registerCommand({
     name: 'ctf-refine',
     description: 'Ablation-driven knowledge refinery: plan a trial on a solved challenge, dispatch the knowledge-engineer preset to draft candidate descriptions, run ctf-quick ablation rounds on shadow-KB retrieval, dispatch the evaluation officer, then finalize (champion -> production KB, alternate -> library, same-direction expression dupes dropped).',
-    input: { hint: 'plan --name N [--rounds 2] [--prompt P] | gen --trial T | ablate --trial T --variant V [--round R] | eval --trial T | verdict --trial T | finalize --trial T [--confirm] | status [--trial T] | abort --trial T' },
+    input: { hint: 'plan --name N [--rounds 2] [--prompt P] | gen --trial T | ablate --trial T --variant V [--round R] [--retry] | eval --trial T | verdict --trial T | finalize --trial T [--confirm] | status [--trial T] | abort --trial T' },
     handler: async ({ agent, rawInput, signal }) => {
       const line = String(rawInput || '').trim()
       const sub = await refineRunSub(line)
@@ -3880,6 +3978,7 @@ async function registerCtfpilot(ctx, config = {}) {
           if (trialId) argv.push('--trial', trialId)
           const r = await ablationJson(argv, engineDir, python, signal)
           if (!r.ok) return { kind: 'error', text: `refine status 失败：${r.text}` }
+          if (trialId) r.blob.live_runs = ablationRunSnapshots(trialId)
           return { kind: 'success', text: JSON.stringify(r.blob, null, 1) }
         }
         if (sub === 'plan') {
@@ -3914,32 +4013,61 @@ async function registerCtfpilot(ctx, config = {}) {
         if (sub === 'ablate') {
           if (!trialId) return { kind: 'error', text: 'refine ablate 需要 --trial。' }
           const vid = flagArg(line, '--variant')
+          const retry = /(?:^|\s)--retry(?:\s|$)/.test(line)
           let round = 1
           const rm = /(?:^|\s)--round\s+(\d+)/.exec(line)
           if (rm) round = Math.max(1, Number(rm[1]))
+          const fail = (text, spec = null) => {
+            if (spec && spec.variant) patchAblationLedger(spec, 'error', { error: text.slice(0, 1200), reported: false })
+            return { kind: 'error', text }
+          }
           const r = await ablationJson(['refine', 'status', '--trial', trialId, '--as-json'], engineDir, python, signal)
-          if (!r.ok) return { kind: 'error', text: `读 trial 失败：${r.text}` }
+          if (!r.ok) return fail(`读 trial 失败：${r.text}`)
           const tr = r.blob
-          if (tr.rounds && tr.round_done >= tr.rounds && tr.status === 'done') return { kind: 'error', text: `trial ${trialId} 已结算。` }
-          const rr = await ablationJson(['refine', 'ablate-begin', '--trial', trialId, '--round', String(round), '--as-json'], engineDir, python, signal)
-          if (!rr.ok) return { kind: 'error', text: `消融轮准备失败：${rr.text}` }
+          if (tr.rounds && tr.round_done >= tr.rounds && tr.status === 'done') return fail(`trial ${trialId} 已结算。`)
+          const selectedVid = vid || ((tr.variants || []).find((v) => v.role === 'candidate') || {}).vid || ''
+          if (!selectedVid) return fail(`trial ${trialId} 没有候选变体（先 gen 产候选）。`)
+          const runSpec = { trial: trialId, variant: selectedVid, round }
+          const previousRun = (tr.runs || []).find((x) => x.vid === selectedVid && Number(x.round) === round && x.item !== '__dispatch__')
+          // These are validation failures, not new attempts. In particular, never
+          // replace a scored/visible ledger row with `error` merely because the
+          // user clicked an already completed cell again.
+          if (previousRun && previousRun.correct) {
+            return fail(`${selectedVid} 第 ${round} 轮已有成功落账，已保留原记录并拒绝覆盖。`)
+          }
+          if (previousRun && !retry) {
+            return fail(`${selectedVid} 第 ${round} 轮已有记录；如需重跑，请使用看板上的“重试”（--retry）。`)
+          }
+          // Begin only after validation. This synchronous check-and-set is the
+          // single-flight boundary: concurrent commands for the same run cannot
+          // both pass it, while different variant/round keys remain independent.
+          const control = beginAblationLedger(runSpec)
+          if (!control.ok) return { kind: 'error', text: control.text }
+          const rr = await ablationJson([
+            'refine', 'ablate-begin', '--trial', trialId, '--variant', selectedVid,
+            '--round', String(round), '--as-json',
+          ], engineDir, python, signal)
+          if (!rr.ok) return fail(`消融轮准备失败：${rr.text}`, runSpec)
           const jobs = rr.blob.jobs || []
-          const job = vid ? jobs.find((j) => j.vid === vid) : jobs.find((j) => j.role !== 'incumbent')
-          if (!job) return { kind: 'error', text: `trial ${trialId} 没有${vid ? `变体 ${vid}` : '候选变体'}（先 gen 产候选）。` }
+          const job = jobs.find((j) => j.vid === selectedVid)
+          if (!job) return fail(`trial ${trialId} 没有变体 ${selectedVid}（先 gen 产候选）。`, runSpec)
+          runSpec.item = job.item
+          patchAblationLedger(runSpec, 'preparing', { item: job.item, sid: String(agent && agent.id || ''), error: '', reported: false })
           const scope = tr.scope || {}
-          if (!scope.dir_path) return { kind: 'error', text: `trial 缺 dir_path（plan 时台账无目录）——该题无法跑 solve 消融。` }
+          if (!scope.dir_path) return fail(`trial 缺 dir_path（plan 时台账无目录）——该题无法跑 solve 消融。`, runSpec)
           const eb = `& "${python}" -X utf8 "${path.join(engineDir, ABL_ENGINE_CMD)}"`
           let cleanDir = ''
           try {
             cleanDir = stageAblationChallenge(scope.dir_path, engineDir, trialId, job, round)
           } catch (err) {
-            return { kind: 'error', text: `消融题目隔离副本创建失败，未派发：${String((err && err.message) || err)}` }
+            return fail(`消融题目隔离副本创建失败，未派发：${String((err && err.message) || err)}`, runSpec)
           }
           const text = buildRefineAblateText(eb, job, trialId, job.category || scope.category || 'misc', cleanDir, round, rr.blob.rounds || tr.rounds || 1)
-          const dp = await dispatchPresetProtocol(agent, 'quick', '消融派发', text, signal, { trial: trialId, variant: job.vid, round, item: job.item })
-          if (!dp.ok) return { kind: 'error', text: dp.text }
-          redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'ablate', trial: trialId, vid: job.vid, round })
-          return { kind: 'success', text: `✓ 消融协议已注入（ctf-quick 会话）：变体 ${job.vid} 第 ${round} 轮，影子检索库就位（生产零污染）。\nagent 会 recall(影子库)→solve(带 trial 标记)→report；引擎物理计时+复核 flag。\n会话工作收尾后回面板看进度（下一个变体再派发）。` }
+          const dp = await dispatchPresetProtocol(agent, 'quick', '消融派发', text, signal, runSpec)
+          if (!dp.ok) return fail(dp.text, runSpec)
+          patchAblationLedger(runSpec, 'running', { sid: String(agent && agent.id || ''), error: '', reason: '', reported: false })
+          redrillHostLog(engineDir, 'ctf-refine', 'ok', { sub: 'ablate', trial: trialId, vid: job.vid, round, attempt: control.row?.attempt || 1 })
+          return { kind: 'success', text: `✓ 消融协议已注入独立 ctf-quick 会话：变体 ${job.vid} 第 ${round} 轮（第 ${control.row?.attempt || 1} 次启动）。\n影子检索库与干净题目副本已就位；本运行有独立 Host 预算，其他变体可并行。${dp.text ? `\n${dp.text}` : ''}` }
         }
         if (sub === 'eval') {
           if (!trialId) return { kind: 'error', text: 'refine eval 需要 --trial。' }
@@ -4928,7 +5056,9 @@ async function registerCtfpilot(ctx, config = {}) {
   const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor', 'ctf-taxonomy'])
   const GATEWAY_BODY_LIMIT = 1024 * 1024
   if (typeof ctx.inject === 'function') {
-    ctx.inject(['webServer', 'connection', 'agents', 'sessions'], (webCtx) => {
+    // connection.admit() 经 Cordis 关联服务读取 connection.authentication；
+    // 必须显式注入子服务，否则请求会在认证阶段抛 “without inject”。
+    ctx.inject(['webServer', 'connection', 'connection.authentication', 'agents', 'sessions'], (webCtx) => {
       // 正在解题状态板的两路权威源（同一注入批次捕获，网关与状态板共用）：
       // agents.turnBoundaryOf(session) 读官方回合边界投影；sessions.get(sid)
       // 按 id 取活会话对象。注入失败时保持 null，状态板退回镜像。

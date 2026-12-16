@@ -294,6 +294,31 @@ window.__ModuleLoader__.load({
       'ablMetricsFold': '指标与判优（{n}）',
       'ablHistoryFold': '历史档案（{n}）',
       'ablNoPrimary': '当前没有可推荐的下一步；可展开「全部运行控制」查看可用操作。',
+      'ablSwarmTitle': '并行消融台',
+      'ablSwarmSub': '每个格子都是独立会话与独立预算；失败只影响当前格，可单独重试。',
+      'ablSwarmLimit': '同时运行',
+      'ablSwarmStart': '并行启动 {n} 项',
+      'ablSwarmStartOne': '启动',
+      'ablSwarmRetry': '重试此运行',
+      'ablSwarmOpenSession': '查看会话',
+      'ablSwarmCancelQueue': '取消排队',
+      'ablSwarmVariantLane': '变体 / 轮次',
+      'ablSwarmActive': '{n} 条运行中',
+      'ablSwarmQueuedCount': '{n} 条排队',
+      'ablSwarmFailures': '{n} 条需处理',
+      'ablSwarmPending': '待启动',
+      'ablSwarmQueued': '排队中',
+      'ablSwarmDispatching': '创建会话',
+      'ablSwarmPreparing': '准备环境',
+      'ablSwarmRunning': '运行中',
+      'ablSwarmSettling': '复核收尾',
+      'ablSwarmCompleted': '未通过 · 可重试',
+      'ablSwarmSucceeded': '通过',
+      'ablSwarmFailed': '已中止 · 可重试',
+      'ablSwarmError': '启动失败',
+      'ablSwarmNoStartable': '当前没有可启动或重试的运行；成功记录会保留，不会重复覆盖。',
+      'ablSwarmBatchQueued': '已加入 {n} 条运行；最多同时运行 {limit} 条，其余排队，单条失败不会停止批次。',
+      'ablSwarmSessionRequired': '无法创建独立会话，本条未派发（{err}）。请恢复会话/工作区服务后重试；不会降级复用当前会话。',
       'ablWizardTitleRefine': '新建精炼档案',
       'ablWizardTitleEvolve': '新建演进档案',
       'ablWizardClose': '关闭建档弹窗',
@@ -765,6 +790,31 @@ window.__ModuleLoader__.load({
       'ablMetricsFold': 'Metrics and verdict ({n})',
       'ablHistoryFold': 'Past trials ({n})',
       'ablNoPrimary': 'No recommended next action. Expand All run controls to review available operations.',
+      'ablSwarmTitle': 'Parallel ablation bench',
+      'ablSwarmSub': 'Every cell owns a session and budget. A failure stays in its cell and can be retried independently.',
+      'ablSwarmLimit': 'Concurrent runs',
+      'ablSwarmStart': 'Start {n} in parallel',
+      'ablSwarmStartOne': 'Start',
+      'ablSwarmRetry': 'Retry this run',
+      'ablSwarmOpenSession': 'Open session',
+      'ablSwarmCancelQueue': 'Remove from queue',
+      'ablSwarmVariantLane': 'Variant / round',
+      'ablSwarmActive': '{n} running',
+      'ablSwarmQueuedCount': '{n} queued',
+      'ablSwarmFailures': '{n} need attention',
+      'ablSwarmPending': 'Ready',
+      'ablSwarmQueued': 'Queued',
+      'ablSwarmDispatching': 'Creating session',
+      'ablSwarmPreparing': 'Preparing',
+      'ablSwarmRunning': 'Running',
+      'ablSwarmSettling': 'Verifying',
+      'ablSwarmCompleted': 'Not solved · retryable',
+      'ablSwarmSucceeded': 'Passed',
+      'ablSwarmFailed': 'Stopped · retryable',
+      'ablSwarmError': 'Dispatch failed',
+      'ablSwarmNoStartable': 'No runs can be started or retried. Successful records are preserved and cannot be overwritten.',
+      'ablSwarmBatchQueued': 'Queued {n} runs. At most {limit} run together; one failure does not stop the batch.',
+      'ablSwarmSessionRequired': 'Could not create an independent session; this run was not dispatched ({err}). Restore session/workspace services and retry. The current session will not be reused.',
       'ablWizardTitleRefine': 'New refinery trial',
       'ablWizardTitleEvolve': 'New evolution trial',
       'ablWizardClose': 'Close trial wizard',
@@ -1250,6 +1300,37 @@ window.__ModuleLoader__.load({
 .ctfp-workbench__title{font-size:15px;font-weight:680;line-height:1.45;overflow-wrap:anywhere}
 .ctfp-workbench__meta{font-size:12px;color:var(--dsw-alias-label-secondary,#667085);overflow-wrap:anywhere}
 .ctfp-workbench__hint{margin:0}
+.ctfp-swarm{display:flex;flex-direction:column;gap:10px;margin:8px 0 4px;padding:12px 0 2px;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));min-width:0}
+.ctfp-swarm__head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ctfp-swarm__intro{min-width:180px;flex:1 1 260px}
+.ctfp-swarm__intro h3{margin:0;font-size:13px;font-weight:680;line-height:1.5}
+.ctfp-swarm__intro p{margin:2px 0 0;font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-swarm__controls{display:flex;align-items:flex-end;gap:8px;flex-wrap:wrap}
+.ctfp-swarm__limit{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-swarm__limit .ctfp-filter-sel{min-width:56px}
+.ctfp-swarm__pulse{display:flex;align-items:center;gap:6px 16px;flex-wrap:wrap;padding:6px 10px;border-left:2px solid var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 6%,transparent);font-size:11.5px;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-swarm__issue{color:var(--dsw-alias-state-danger-primary,#b42318);font-weight:650}
+.ctfp-swarm__scroll{overflow-x:auto;padding-bottom:4px;scrollbar-width:thin}
+.ctfp-swarm__matrix{border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.32));border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.24))}
+.ctfp-swarm__matrixhead,.ctfp-swarm__lane{display:grid;gap:8px;align-items:stretch;padding:7px 0}
+.ctfp-swarm__matrixhead{font-size:10.5px;font-weight:650;letter-spacing:.04em;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-swarm__matrixhead>span{padding:0 8px}
+.ctfp-swarm__lane{border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.20))}
+.ctfp-swarm__identity{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;padding:0 8px}
+.ctfp-swarm__identity b{font-family:var(--ctfp-mono);font-size:13px;line-height:1.3}
+.ctfp-swarm__identity span{font-size:11px;color:var(--dsw-alias-label-secondary,#667085);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ctfp-swarm__cell{display:flex;flex-direction:column;gap:6px;min-width:0;padding:7px 9px;border-left:2px solid var(--dsw-alias-border-l2,rgba(128,128,128,.26));background:var(--dsw-alias-bg-layer-1,#f7f8fa)}
+.ctfp-swarm__cell--live{border-left-color:var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 6%,transparent)}
+.ctfp-swarm__cell--ok{border-left-color:var(--dsw-alias-state-success-primary,#22c55e)}
+.ctfp-swarm__cell--bad{border-left-color:var(--dsw-alias-state-danger-primary,#dc2626);background:color-mix(in srgb,var(--dsw-alias-state-danger-primary,#dc2626) 6%,transparent)}
+.ctfp-swarm__celltop{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.ctfp-swarm__round{font-family:var(--ctfp-mono);font-size:10.5px;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-swarm__state{font-size:11px;font-weight:650}
+.ctfp-swarm__metrics{font-family:var(--ctfp-mono);font-size:10.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#667085);overflow-wrap:anywhere}
+.ctfp-swarm__error{margin:0;max-height:96px;overflow:auto;font-size:11px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--dsw-alias-state-danger-primary,#b42318)}
+.ctfp-swarm__actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:auto}
+.ctfp-swarm__actions .ctfp-btn{font-size:11px;padding:2px 7px}
+@media(max-width:560px){.ctfp-swarm__controls{width:100%;justify-content:space-between}.ctfp-swarm__pulse{gap:4px 10px}}
 .ctfp-primary-actions{margin-top:0}
 .ctfp-foldbody{padding:4px 0 8px}
 .ctfp-field{display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -2484,6 +2565,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       incumbent: 'ablFinalIncumbent',
     }
 
+    const AB_SWARM_STATUS_LABEL = {
+      pending: 'ablSwarmPending', queued: 'ablSwarmQueued', dispatching: 'ablSwarmDispatching',
+      preparing: 'ablSwarmPreparing', running: 'ablSwarmRunning', settling: 'ablSwarmSettling',
+      completed: 'ablSwarmCompleted', succeeded: 'ablSwarmSucceeded', failed: 'ablSwarmFailed',
+      error: 'ablSwarmError',
+    }
+
     function AblationFlow(props) {
       const t = props.t
       const mode = props.mode === 'evolve' ? 'evolve' : 'refine'
@@ -2508,6 +2596,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [planError, setPlanError] = useState('')
       const [busy, setBusy] = useState(false)
       const busyRef = useRef(false)
+      const [swarmRuns, setSwarmRuns] = useState({})
+      const [swarmLimit, setSwarmLimit] = useState(3)
+      const swarmRunsRef = useRef({})
+      const swarmQueueRef = useRef([])
+      const swarmActiveRef = useRef(new Map())
+      const swarmLimitRef = useRef(3)
+      swarmRunsRef.current = swarmRuns
+      swarmLimitRef.current = swarmLimit
       const reloadRef = useRef(null)
       const activeIdRef = useRef('')
       const detailRequestRef = useRef(0)
@@ -2571,6 +2667,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           const d = parseAbJson(oc.text)
           if (d) {
             setDetail(d)
+            reconcileSwarmRuns(d)
             if (d.verdict && d.verdict.rows) setVerdictRows((prev) => (prev === d.verdict.rows ? prev : d.verdict.rows))
           }
         } catch (_e) { /* 网络面失败：保留旧 detail 不闪屏 */ }
@@ -2605,10 +2702,26 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
       }
 
+      async function reconcileActiveSwarmTrials() {
+        if (mode !== 'refine' || !swarmActiveRef.current.size) return
+        const trialIds = [...new Set([...swarmActiveRef.current.values()].map((task) => task.trial))]
+        // The selected trial is already covered by loadDetail. Keep reconciling
+        // other trials as well so changing archives cannot strand their slots or
+        // stop the shared bounded queue from admitting the next runnable cell.
+        await Promise.all(trialIds.filter((trialId) => trialId && trialId !== activeIdRef.current).map(async (trialId) => {
+          try {
+            const oc = await abCall('/ctf-refine status --trial ' + shellArg(trialId) + ' --as-json')
+            if (!oc.ok) return
+            const detailNow = parseAbJson(oc.text)
+            if (detailNow) reconcileSwarmRuns(detailNow)
+          } catch (_e) { /* retain slots and retry on the next poll */ }
+        }))
+      }
+
       useEffect(() => {
         void load()
         void loadTargets()
-        const iv = setInterval(() => { void load(); void loadDetail() }, 15000)
+        const iv = setInterval(() => { void load(); void loadDetail(); void reconcileActiveSwarmTrials() }, mode === 'refine' ? 5000 : 15000)
         return () => { clearInterval(iv) }
       }, [])
       useEffect(() => { void loadDetail(true) }, [activeId])
@@ -2683,8 +2796,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         try { await fn() } finally { busyRef.current = false; setBusy(false) }
       }
 
-      /** 派发类动作：建 worker 会话 → POST 命令（host 内切预设+注入）→ 跳转。 */
-      async function dispatchToWorker(workerKind, cmdLine) {
+      /** 派发类动作：建 worker 会话 → POST 命令（host 内切预设+注入）。 */
+      async function dispatchToWorkerEx(workerKind, cmdLine, opts = {}) {
         let targetSid = ''
         let wsNote = ''
         try {
@@ -2692,20 +2805,34 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           targetSid = ensured.sid
           wsNote = ensured.note || ''
         } catch (e2) {
-          wsNote = t('formWsFallback', { err: String((e2 && e2.message) || e2).slice(0, 120) })
+          const message = String((e2 && e2.message) || e2)
+          if (opts.requireNew) return { ok: false, sid: '', text: t('ablSwarmSessionRequired', { err: message.slice(0, 180) }) }
+          wsNote = t('formWsFallback', { err: message.slice(0, 120) })
+        }
+        if (opts.requireNew && (!isNonEmptyString(targetSid) || targetSid === currentSessionId)) {
+          return { ok: false, sid: '', text: t('ablSwarmSessionRequired', { err: wsNote || 'sessions.create fallback rejected' }) }
         }
         const routeSid = isNonEmptyString(targetSid) ? targetSid : currentSessionId
-        const oc = await abCall(cmdLine, { sid: routeSid })
-        if (oc.ok) {
-          note('ok', (wsNote ? wsNote + '\n' : '') + t('ablDispatchOk'))
-          if (isNonEmptyString(targetSid) && targetSid !== currentSessionId) {
-            currentSessionId = targetSid
+        try {
+          const oc = await abCall(cmdLine, { sid: routeSid })
+          return { ok: oc.ok, sid: targetSid || routeSid, note: wsNote, text: oc.text || '' }
+        } catch (error) {
+          return { ok: false, sid: targetSid || routeSid, note: wsNote, text: String((error && error.message) || error) }
+        }
+      }
+
+      async function dispatchToWorker(workerKind, cmdLine) {
+        const result = await dispatchToWorkerEx(workerKind, cmdLine)
+        if (result.ok) {
+          note('ok', (result.note ? result.note + '\n' : '') + t('ablDispatchOk'))
+          if (isNonEmptyString(result.sid) && result.sid !== currentSessionId) {
+            currentSessionId = result.sid
             notifySessionChanged()
-            void openTargetSession(targetSid)
+            void openTargetSession(result.sid)
           }
           return true
         }
-        note('bad', t('ablDispatchFailed') + oc.text)
+        note('bad', t('ablDispatchFailed') + result.text)
         return false
       }
 
@@ -2768,24 +2895,125 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         })
       }
 
-      function ablateNextVariant(detail_now) {
-        const roundsN = Math.max(1, detail_now.rounds || 1)
-        const pend = (detail_now.variants || []).find((v) => {
-          const st = v.stats || {}
-          return (st.runs || 0) < roundsN
-        })
-        return pend ? { v: pend, round: ((pend.stats && pend.stats.runs) || 0) + 1 } : null
+      function swarmTaskKey(task) {
+        return `${task.trial}/${task.variant}/r${task.round}`
       }
 
-      async function doAblateNext() {
-        await withBusy(async () => {
-          if (!detail) return
-          const nx = ablateNextVariant(detail)
-          if (!nx) { note('bad', t('ablRunProgress', { done: detail.runs_total, want: detail.runs_planned }) + ' — 完成'); return }
-          const oc = await dispatchToWorker('CTF-ablation-worker',
-            `/ctf-refine ablate --trial ${shellArg(activeId)} --variant ${shellArg(nx.v.vid)} --round ${nx.round}`)
-          if (oc) { await load(true); await loadDetail(true) }
-        })
+      function updateSwarmRun(key, patch) {
+        const previous = swarmRunsRef.current[key] || {}
+        const next = { ...swarmRunsRef.current, [key]: { ...previous, ...patch, key, updated_at: Date.now() } }
+        swarmRunsRef.current = next
+        setSwarmRuns(next)
+      }
+
+      function reconcileSwarmRuns(detailNow) {
+        if (mode !== 'refine' || !detailNow) return
+        const live = Array.isArray(detailNow.live_runs) ? detailNow.live_runs : []
+        const recorded = Array.isArray(detailNow.runs) ? detailNow.runs : []
+        // Adopt every Host-active cell, including a run whose command response
+        // was lost after injection or whose panel was remounted. This restores
+        // both the concurrency slot and session link before pumpSwarm() runs.
+        for (const host of live) {
+          if (!['preparing', 'running', 'settling'].includes(host.phase)) continue
+          const key = host.key || `${detailNow.trial}/${host.variant}/r${host.round}`
+          if (swarmActiveRef.current.has(key)) continue
+          const task = {
+            key, trial: String(host.trial || detailNow.trial), variant: String(host.variant),
+            round: Number(host.round) || 1, retry: true,
+          }
+          swarmActiveRef.current.set(key, task)
+          updateSwarmRun(key, {
+            phase: host.phase, sid: host.sid || '', error: host.error || '',
+            trial: task.trial, variant: task.variant, round: task.round,
+          })
+        }
+        let released = false
+        for (const [key, task] of [...swarmActiveRef.current.entries()]) {
+          if (task.trial !== detailNow.trial) continue
+          const host = live.find((row) => row.key === key) || null
+          const result = recorded.find((row) => row.vid === task.variant && Number(row.round) === Number(task.round)) || null
+          const hostActive = host && ['preparing', 'running', 'settling'].includes(host.phase)
+          if (hostActive || (!host && !result)) continue
+          swarmActiveRef.current.delete(key)
+          updateSwarmRun(key, {
+            phase: (host && host.phase) || 'completed',
+            error: (host && host.error) || '',
+            reported: !!result || !!(host && host.reported),
+          })
+          released = true
+        }
+        if (released) pumpSwarm()
+      }
+
+      async function executeSwarmRun(task) {
+        const key = task.key
+        let keepSlot = false
+        updateSwarmRun(key, { phase: 'dispatching', error: '', trial: task.trial, variant: task.variant, round: task.round })
+        try {
+          const cmd = `/ctf-refine ablate --trial ${shellArg(task.trial)} --variant ${shellArg(task.variant)} --round ${task.round}${task.retry ? ' --retry' : ''}`
+          const result = await dispatchToWorkerEx('CTF-ablation-worker', cmd, { requireNew: true })
+          if (!result.ok) {
+            updateSwarmRun(key, { phase: 'error', sid: result.sid || '', error: t('ablDispatchFailed') + result.text })
+            return
+          }
+          keepSlot = true
+          updateSwarmRun(key, {
+            phase: 'running', sid: result.sid || '', error: '', note: result.note || '',
+            trial: task.trial, variant: task.variant, round: task.round,
+          })
+        } catch (error) {
+          updateSwarmRun(key, { phase: 'error', error: String((error && error.message) || error) })
+        } finally {
+          if (!keepSlot) swarmActiveRef.current.delete(key)
+          if (activeIdRef.current === task.trial) await loadDetail(true)
+          if (!keepSlot) pumpSwarm()
+        }
+      }
+
+      function pumpSwarm() {
+        while (swarmActiveRef.current.size < swarmLimitRef.current && swarmQueueRef.current.length) {
+          const task = swarmQueueRef.current.shift()
+          if (!task || swarmActiveRef.current.has(task.key)) continue
+          swarmActiveRef.current.set(task.key, task)
+          void executeSwarmRun(task)
+        }
+      }
+
+      function queueSwarmRuns(rows) {
+        const queuedKeys = new Set(swarmQueueRef.current.map((task) => task.key))
+        const tasks = []
+        for (const row of rows) {
+          if (!row || !row.retryable || queuedKeys.has(row.key) || swarmActiveRef.current.has(row.key)) continue
+          queuedKeys.add(row.key)
+          const task = {
+            key: row.key, trial: activeIdRef.current, variant: row.vid,
+            round: row.round, retry: !!row.hasResult || ['failed', 'error'].includes(row.phase),
+          }
+          tasks.push(task)
+          updateSwarmRun(row.key, {
+            phase: 'queued', error: '', trial: task.trial, variant: row.vid, round: row.round,
+          })
+        }
+        if (!tasks.length) { note('bad', t('ablSwarmNoStartable')); return }
+        swarmQueueRef.current.push(...tasks)
+        note('ok', t('ablSwarmBatchQueued', { n: tasks.length, limit: swarmLimitRef.current }))
+        pumpSwarm()
+      }
+
+      function doAblateAll() {
+        queueSwarmRuns(swarmRows.filter((row) => row.retryable))
+      }
+
+      function doAblateOne(row) {
+        queueSwarmRuns([row])
+      }
+
+      function cancelQueuedSwarmRun(row) {
+        swarmQueueRef.current = swarmQueueRef.current.filter((task) => task.key !== row.key)
+        const next = { ...swarmRunsRef.current }
+        delete next[row.key]
+        swarmRunsRef.current = next
+        setSwarmRuns(next)
       }
 
       async function doAblateEngine() {
@@ -2879,7 +3107,37 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const roundsN = d ? Math.max(1, d.rounds || 1) : 1
       const runFull = d ? (d.runs_total >= d.runs_planned && d.runs_planned > 0) : false
       const evalFull = d ? (d.evals_done >= Math.max(cands.length, 1) && cands.length > 0) : false
-      const nx = d ? ablateNextVariant(d) : null
+      const localSwarm = Object.values(swarmRuns).filter((row) => row && row.trial === (d && d.trial))
+      const hostSwarm = d && Array.isArray(d.live_runs) ? d.live_runs : []
+      const recordedSwarm = d && Array.isArray(d.runs) ? d.runs : []
+      const swarmRows = mode === 'refine' && d ? (d.variants || []).flatMap((variant) => (
+        Array.from({ length: roundsN }, (_unused, index) => {
+          const round = index + 1
+          const key = `${d.trial}/${variant.vid}/r${round}`
+          const local = localSwarm.find((row) => row.key === key) || null
+          const host = hostSwarm.find((row) => row.key === key) || null
+          const result = recordedSwarm.find((row) => row.vid === variant.vid && Number(row.round) === round) || null
+          const localPhase = String(local && local.phase || '')
+          const hostPhase = String(host && host.phase || '')
+          let phase = ['queued', 'dispatching'].includes(localPhase)
+            ? localPhase : (hostPhase || localPhase || (result ? 'completed' : 'pending'))
+          const active = ['queued', 'dispatching', 'preparing', 'running', 'settling'].includes(phase)
+          if (!active && result && result.correct) phase = 'succeeded'
+          else if (!active && result && !['failed', 'error'].includes(phase)) phase = 'completed'
+          return {
+            key, vid: variant.vid, round, name: variant.name, role: variant.role,
+            direction: variant.direction || '', phase, result, hasResult: !!result,
+            active, sid: (local && local.sid) || (host && host.sid) || '',
+            error: String((host && host.error) || (local && local.error) || ''),
+            retryable: !active && !(result && result.correct) && status !== 'done' && status !== 'aborted',
+          }
+        })
+      )) : []
+      const swarmStartable = swarmRows.filter((row) => row.retryable)
+      const swarmActiveCount = swarmRows.filter((row) => ['dispatching', 'preparing', 'running', 'settling'].includes(row.phase)).length
+      const swarmQueuedCount = swarmRows.filter((row) => row.phase === 'queued').length
+      const swarmIssueCount = swarmRows.filter((row) => row.retryable && (row.hasResult || ['failed', 'error'].includes(row.phase))).length
+      const swarmGridStyle = { gridTemplateColumns: `minmax(150px,1.15fr) repeat(${roundsN}, minmax(168px,1fr))` }
       const vRows = verdictRows || (d && d.verdict && d.verdict.rows) || []
       const championRow = vRows.find((r) => r.final === 'champion') || null
       const doneAll = status === 'done'
@@ -2919,7 +3177,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         if (mode === 'evolve' && d.hold) primaryAction = { label: t('ablBtnRelease'), run: doRelease, disabled: false }
         else if (!cands.length) primaryAction = { label: mode === 'refine' ? t('ablBtnGenRefine') : t('ablBtnGenEvolve'), run: doGen, disabled: runFull }
         else if (!runFull) {
-          if (mode === 'refine' && nx) primaryAction = { label: `${t('ablBtnAblateNext')} ${nx.v.vid} · r${nx.round}`, run: doAblateNext, disabled: false }
+          if (mode === 'refine') primaryAction = { label: t('ablSwarmStart', { n: swarmStartable.length }), run: doAblateAll, disabled: !swarmStartable.length }
           else if (mode === 'evolve') primaryAction = { label: t('ablBtnAblateEngine'), run: doAblateEngine, disabled: false }
         } else if (!evalFull) primaryAction = { label: t('ablBtnEval'), run: doEval, disabled: false }
         else if (!championRow) primaryAction = { label: t('ablBtnVerdict'), run: doVerdict, disabled: false }
@@ -2936,7 +3194,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             className: 'ctfp-btn ctfp-btn--primary', type: 'button', ref: planTriggerRef,
             onClick: openPlan, disabled: busy,
           }, t('ablNewArchive'))),
-        // —— 当前档案：首屏只保留状态、当前阶段和唯一下一步 ——
+        // —— 当前档案：首屏保留状态、当前阶段和推荐下一步；并行矩阵逐格操作 ——
         d ? h('section', { className: 'ctfp-workbench', 'aria-label': t('ablTrialLabel') },
             h('div', { className: 'ctfp-workbench__head' },
               h('div', { className: 'ctfp-workbench__identity' },
@@ -2958,6 +3216,69 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               ? h('div', { className: 'ctfp-actions ctfp-primary-actions' },
                   btn(primaryAction.label, primaryAction.run, { disabled: primaryAction.disabled, primary: true }))
               : h('p', { className: 'ctfp-sub ctfp-workbench__hint' }, t('ablNoPrimary')),
+            mode === 'refine' && cands.length ? h('section', { className: 'ctfp-swarm', 'aria-labelledby': 'ctfp-swarm-title' },
+              h('div', { className: 'ctfp-swarm__head' },
+                h('div', { className: 'ctfp-swarm__intro' },
+                  h('h3', { id: 'ctfp-swarm-title' }, t('ablSwarmTitle')),
+                  h('p', null, t('ablSwarmSub'))),
+                h('div', { className: 'ctfp-swarm__controls' },
+                  h('label', { className: 'ctfp-swarm__limit' },
+                    h('span', null, t('ablSwarmLimit')),
+                    h('select', {
+                      className: 'ctfp-filter-sel', value: String(swarmLimit),
+                      'aria-label': t('ablSwarmLimit'),
+                      onChange: (e) => {
+                        const next = Math.max(1, Math.min(6, Number(e.target.value) || 3))
+                        swarmLimitRef.current = next
+                        setSwarmLimit(next)
+                        pumpSwarm()
+                      },
+                    }, [1, 2, 3, 4, 5, 6].map((n) => h('option', { key: n, value: String(n) }, String(n))))),
+                  h('button', {
+                    className: 'ctfp-btn ctfp-btn--primary ctfp-btn--sm', type: 'button',
+                    disabled: !swarmStartable.length, onClick: doAblateAll,
+                  }, t('ablSwarmStart', { n: swarmStartable.length })))),
+              h('div', { className: 'ctfp-swarm__pulse', role: 'status', 'aria-live': 'polite' },
+                h('span', null, t('ablSwarmActive', { n: swarmActiveCount })),
+                h('span', null, t('ablSwarmQueuedCount', { n: swarmQueuedCount })),
+                h('span', { className: swarmIssueCount ? 'ctfp-swarm__issue' : '' }, t('ablSwarmFailures', { n: swarmIssueCount }))),
+              h('div', { className: 'ctfp-swarm__scroll' },
+                h('div', { className: 'ctfp-swarm__matrix', style: { minWidth: `${190 + roundsN * 184}px` } },
+                  h('div', { className: 'ctfp-swarm__matrixhead', style: swarmGridStyle },
+                    h('span', null, t('ablSwarmVariantLane')),
+                    Array.from({ length: roundsN }, (_unused, i) => h('span', { key: `rh${i}` }, `r${i + 1}`))),
+                  (d.variants || []).map((variant) => h('div', {
+                    key: variant.vid, className: 'ctfp-swarm__lane', style: swarmGridStyle,
+                  },
+                    h('div', { className: 'ctfp-swarm__identity' },
+                      h('b', null, variant.vid),
+                      h('span', null, variant.role === 'incumbent' ? t('ablFinalIncumbent') : (variant.direction || variant.name))),
+                    swarmRows.filter((row) => row.vid === variant.vid).map((row) => {
+                      const stateClass = row.phase === 'succeeded' ? ' ctfp-swarm__cell--ok'
+                        : ['failed', 'error'].includes(row.phase) ? ' ctfp-swarm__cell--bad'
+                          : row.active ? ' ctfp-swarm__cell--live' : ''
+                      return h('article', { key: row.key, className: 'ctfp-swarm__cell' + stateClass },
+                        h('div', { className: 'ctfp-swarm__celltop' },
+                          h('span', { className: 'ctfp-swarm__round' }, `${variant.vid} / r${row.round}`),
+                          h('span', { className: 'ctfp-swarm__state' }, t(AB_SWARM_STATUS_LABEL[row.phase] || 'ablSwarmPending'))),
+                        row.result ? h('div', { className: 'ctfp-swarm__metrics' },
+                          `${t('ablColCorrect')} ${row.result.correct ? '1' : '0'} · ${row.result.steps || 0} ${t('ablColSteps')} · ${row.result.cost_tokens || 0} tokens`) : null,
+                        row.error ? h('p', { className: 'ctfp-swarm__error', role: 'alert' }, row.error) : null,
+                        h('div', { className: 'ctfp-swarm__actions' },
+                          row.sid ? h('button', {
+                            className: 'ctfp-btn ctfp-btn--sm', type: 'button',
+                            onClick: () => { void openTargetSession(row.sid) },
+                          }, t('ablSwarmOpenSession')) : null,
+                          row.phase === 'queued' ? h('button', {
+                            className: 'ctfp-btn ctfp-btn--sm', type: 'button',
+                            onClick: () => cancelQueuedSwarmRun(row),
+                          }, t('ablSwarmCancelQueue')) : null,
+                          row.retryable ? h('button', {
+                            className: 'ctfp-btn ctfp-btn--sm', type: 'button',
+                            onClick: () => doAblateOne(row),
+                          }, t(row.hasResult || ['failed', 'error'].includes(row.phase) ? 'ablSwarmRetry' : 'ablSwarmStartOne')) : null))
+                    })))))
+            ) : null,
             h('details', { className: 'ctfp-fold' },
               h('summary', null, t('ablMoreControls')),
               h('div', { className: 'ctfp-foldbody' },
@@ -2965,7 +3286,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                   status !== 'done' && status !== 'aborted' ? h(React.Fragment, null,
                     btn(mode === 'refine' ? t('ablBtnGenRefine') : t('ablBtnGenEvolve'), doGen, { disabled: runFull }),
                     mode === 'refine'
-                      ? btn(`${t('ablBtnAblateNext')}${nx ? ' ' + nx.v.vid + ' · r' + nx.round : ''}`, doAblateNext, { disabled: !cands.length || !nx })
+                      ? btn(t('ablSwarmStart', { n: swarmStartable.length }), doAblateAll, { disabled: !cands.length || !swarmStartable.length })
                       : h(React.Fragment, null,
                           btn(t('ablBtnAblateEngine'), doAblateEngine, { disabled: !cands.length }),
                           btn(t('ablBtnBench'), () => doBench(''), { disabled: !cands.length }),

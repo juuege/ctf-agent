@@ -261,8 +261,11 @@ class AblationStore(object):
     def __init__(self, db_path=None):
         p = db_path or _db_path()
         os.makedirs(os.path.dirname(os.path.abspath(p)), exist_ok=True)
-        self.conn = sqlite3.connect(p)
+        # Parallel workers share this database. Wait for short SQLite writer
+        # transactions instead of failing a whole dispatch on a transient lock.
+        self.conn = sqlite3.connect(p, timeout=30.0)
         try:
+            self.conn.execute("PRAGMA busy_timeout=30000")
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
         except sqlite3.Error:
@@ -882,7 +885,7 @@ def refine_submit(store=None, tid="", payload_json=""):
     return added
 
 
-def refine_ablate_begin(cfg=None, traj=None, store=None, tid="", rnd=1):
+def refine_ablate_begin(cfg=None, traj=None, store=None, tid="", rnd=1, vid=""):
     """出第 rnd 轮的执行清单（Host 据此派发 ctf-quick 会话）并落 KB 影子副本：
 生产 case 集 - 目标题原卡 + 该变体描述，写成 kb-<vid>.jsonl（与
  load_cases 同构）。检索层变体注入零污染生产。"""
@@ -895,6 +898,10 @@ def refine_ablate_begin(cfg=None, traj=None, store=None, tid="", rnd=1):
     variants = ab.variants_of(tid)
     if not [v for v in variants if v["role"] == "candidate"]:
         raise ValueError("trial %s 尚无候选（先生成/提交）" % tid)
+    if vid:
+        variants = [v for v in variants if v["vid"] == vid]
+        if not variants:
+            raise ValueError("trial %s 无变体 %s" % (tid, vid))
     from knowledge import load_cases
     cases = load_cases(os.path.join(ENGINE_ROOT, "skills")) or []
     name = trial["target"]
@@ -1624,9 +1631,11 @@ def trial_status(store=None, tid=""):
          "status": trial["status"], "rounds": trial["rounds"],
          "round_done": trial["round_done"], "user_prompt": trial["user_prompt"],
          "scope": public_scope,
+         "runs": [{"vid": r["vid"], "round": r["round"], "item": r["item"],
+                   "correct": r["correct"], "duration_ms": r["duration_ms"],
+                   "cost_tokens": r["cost_tokens"], "steps": r["steps"],
+                   "note": r["note"], "ts": r["ts"]} for r in items_real],
           "runs_planned": want_runs,
-          # evolve 会话口径复测中（变体临时应用未 release）：面板高亮提醒。
-          "hold": (_hold_snapshot(tid) if trial["kind"] == "evolve" else None),
           # evolve 会话口径复测中（变体临时应用未 release）：面板高亮提醒。
           "hold": _hold_snapshot(tid) if trial["kind"] == "evolve" else None,
          "variants": [{"vid": v["vid"], "name": v["name"], "role": v["role"],

@@ -283,6 +283,8 @@ let ablationDeferred = false // true 时详情请求由测试手动按序释放
 let ablationPlanError = false // 建档失败：弹窗保留输入并内联显错
 let ablationNextPlanId = '' // 非空时下一次 plan 返回该新 trial，并加入后续状态列表
 let ablationPlanCreatedId = '' // 已由 plan 创建的新 trial；验证创建后自动选中
+let refineSwarmFixture = null // 并行消融矩阵：{list, detail}，详情由测试模拟 Host 台账推进
+let refineSwarmDispatchHandler = null // ablate 注入桩：可模拟单条失败、独立 sid 与 retry 命令
 const ablationDetailRequests = []
 
 
@@ -338,8 +340,18 @@ function ablationDetailText(id, marker) {
 
 function fakeRemoteExecute(sessionId, line) {
   if (String(line).startsWith('/ctf-refine status')) {
+    if (refineSwarmFixture) {
+      const hit = String(line).match(/--trial\s+([^\s]+)/)
+      return Promise.resolve(ablationEnvelope(JSON.stringify(hit
+        ? refineSwarmFixture.detail
+        : { kind: 'refine', trials: refineSwarmFixture.list || [] })))
+    }
     // [ablation 2026-12-01] 空列表口径（面板首挂 = 无档案，干净空态）。
     return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify({ kind: 'refine', trials: [] }) } } })
+  }
+  if (String(line).startsWith('/ctf-refine ablate') && refineSwarmFixture) {
+    if (typeof refineSwarmDispatchHandler === 'function') return refineSwarmDispatchHandler(sessionId, String(line))
+    return Promise.resolve(ablationEnvelope('✓ synthetic ablation injected'))
   }
   if (String(line).startsWith('/ctf-evolve targets')) {
     if (evolveTargetsLegacyText) {
@@ -2627,11 +2639,207 @@ try {
   check('建档弹窗: 精炼创建命令保持 name/rounds/prompt 参数与原有顺序',
     refinePlanCall && refinePlanCall.line === '/ctf-refine plan --name b64chain --rounds 3 --prompt "tighten lessons"',
     refinePlanCall ? refinePlanCall.line : 'no refine plan call')
+
+  /* ------------------------------------------------------------------ *
+   * 12. 并行消融台：有界队列、失败隔离、独立会话、单条重试与成功保护
+   * ------------------------------------------------------------------ */
+  const swarmCell = (frame, vid, round) => findAllByClass(frame, 'ctfp-swarm__cell')
+    .find((cell) => htmlOf(cell).includes(`${vid} / r${round}`))
+  const mountRefineSwarm = async () => {
+    React.reset()
+    try { globalThis.window.__ctfpilotPanelCacheReset__() } catch (_e) {}
+    renderRefine()
+    await flushat()
+    renderRefine()
+    await flushat()
+    return renderRefine()
+  }
+  const refreshRefineSwarm = async () => {
+    renderRefine()
+    await flushat()
+    renderRefine()
+    await flushat()
+    return renderRefine()
+  }
+  const makeSwarmDetail = (trial, variants, rounds) => ({
+    kind: 'refine', trial, target: 'b64chain', target_label: 'b64chain', status: 'generated', rounds,
+    runs_total: 0, runs_planned: variants.length * rounds, evals_done: 0,
+    variants: variants.map((vid) => ({ vid, role: vid === 'v0' ? 'incumbent' : 'candidate', name: vid, direction: `${vid} direction`, stats: {} })),
+    runs: [], live_runs: [],
+  })
+
+  tailDef.inject('sess-swarm-current')
+  reuseList = { items: [{ workspaceId: 'ws-ablation', title: 'CTF-ablation-worker', path: 'C:/Users/mock/CTF-ablation-worker' }] }
+  let swarmSessionSeq = 0
+  sessionsStub.create = async (opts) => { wsCalls.createSession.push(opts); return `sess-swarm-${++swarmSessionSeq}` }
+  refineSwarmFixture = {
+    list: [{ id: 'swarm-T', status: 'generated' }],
+    detail: makeSwarmDetail('swarm-T', ['v0', 'v1', 'v2'], 2),
+  }
+  refineSwarmDispatchHandler = (sessionId, line) => {
+    const vid = (/--variant\s+(\S+)/.exec(line) || [])[1] || ''
+    const round = Number((/--round\s+(\d+)/.exec(line) || [])[1] || 1)
+    if (vid === 'v0' && round === 2 && !line.includes('--retry')) {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: 'synthetic-startup-failure' } } })
+    }
+    const key = `swarm-T/${vid}/r${round}`
+    const live = refineSwarmFixture.detail.live_runs.filter((row) => row.key !== key)
+    live.push({ key, trial: 'swarm-T', variant: vid, round, phase: 'running', reported: false, error: '' })
+    refineSwarmFixture.detail.live_runs = live
+    return Promise.resolve(ablationEnvelope(`✓ injected ${key} into ${sessionId}`))
+  }
+
+  let swarmFrame = await mountRefineSwarm()
+  check('并行消融台: 变体×轮次矩阵和并发控制完整上屏',
+    htmlOf(swarmFrame).includes('并行消融台') && findAllByClass(swarmFrame, 'ctfp-swarm__cell').length === 6 &&
+      Boolean(findNodeDeep(swarmFrame, (el) => el.type === 'select' && el.props['aria-label'] === '同时运行')))
+  const limitSelect = findNodeDeep(swarmFrame, (el) => el.type === 'select' && el.props['aria-label'] === '同时运行')
+  limitSelect.props.onChange({ target: { value: '2' } })
+  swarmFrame = renderRefine()
+  remoteCalls.length = 0
+  wsCalls.open.length = 0
+  const startSwarmBtn = findButtonByText(findByClass(swarmFrame, 'ctfp-swarm'), '并行启动 6 项')
+  if (!startSwarmBtn) throw new Error('parallel swarm start button missing')
+  startSwarmBtn.props.onClick()
+  startSwarmBtn.props.onClick() // 同帧双击：队列与 active Map 必须同步去重
+  await flushat(); await flushat(); await flushat(); await flushat()
+  swarmFrame = renderRefine()
+  let swarmAblateCalls = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+  check('并行消融台: 并发=2 时首条成功保持槽位，启动失败立即补入下一条而非停止批次',
+    swarmAblateCalls.length === 3 &&
+      swarmAblateCalls.some((c) => c.line.includes('--variant v0 --round 2')) &&
+      swarmAblateCalls.some((c) => c.line.includes('--variant v1 --round 1')),
+    JSON.stringify(swarmAblateCalls.map((c) => c.line)))
+  check('并行消融台: 同帧双击不会重复入队或重复派发', swarmAblateCalls.length === 3,
+    JSON.stringify(swarmAblateCalls.map((c) => c.line)))
+  check('并行消融台: 每次派发使用不同新会话，且绝不复用当前会话',
+    swarmAblateCalls.length === 3 && new Set(swarmAblateCalls.map((c) => c.sessionId)).size === 3 &&
+      swarmAblateCalls.every((c) => c.sessionId && c.sessionId !== 'sess-swarm-current'),
+    JSON.stringify(swarmAblateCalls.map((c) => c.sessionId)))
+  check('并行消融台: 批量启动不自动跳转或抢占当前会话焦点', wsCalls.open.length === 0, JSON.stringify(wsCalls.open))
+  const startupFailedCell = swarmCell(swarmFrame, 'v0', 2)
+  check('并行消融台: 单条启动失败只在当前格显错并保留独立重试入口',
+    Boolean(startupFailedCell) && htmlOf(startupFailedCell).includes('synthetic-startup-failure') &&
+      Boolean(findButtonByText(startupFailedCell, '重试此运行')),
+    startupFailedCell ? htmlOf(startupFailedCell).slice(0, 500) : 'missing failed cell')
+
+  const queuedCell = swarmCell(swarmFrame, 'v2', 2)
+  const cancelQueueBtn = queuedCell && findButtonByText(queuedCell, '取消排队')
+  if (!cancelQueueBtn) throw new Error('queued swarm cell/cancel button missing')
+  cancelQueueBtn.props.onClick()
+  swarmFrame = renderRefine()
+  check('并行消融台: 取消排队只移除目标格，不取消其他运行',
+    htmlOf(swarmCell(swarmFrame, 'v2', 2)).includes('待启动') &&
+      !htmlOf(swarmCell(swarmFrame, 'v2', 2)).includes('排队中') &&
+      htmlOf(swarmCell(swarmFrame, 'v0', 1)).includes('运行中'))
+
+  // Host 对账：v0/r1 预算收尾失败，释放一个槽位后应启动 v1/r2。
+  refineSwarmFixture.detail.live_runs = refineSwarmFixture.detail.live_runs.map((row) => row.key === 'swarm-T/v0/r1'
+    ? { ...row, phase: 'failed', reported: true, error: 'synthetic-budget-stop' } : row)
+  refineSwarmFixture.detail.runs.push({ vid: 'v0', round: 1, item: 'synthetic-item', correct: 0, steps: 8, cost_tokens: 100 })
+  swarmFrame = await refreshRefineSwarm()
+  swarmAblateCalls = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+  check('并行消融台: 运行期失败对账后释放槽位并继续后续队列',
+    swarmAblateCalls.length === 4 && swarmAblateCalls.some((c) => c.line.includes('--variant v1 --round 2')),
+    JSON.stringify(swarmAblateCalls.map((c) => c.line)))
+
+  // v1/r1 成功落账：释放槽位启动 v2/r1；成功格不得出现启动/重试。
+  refineSwarmFixture.detail.live_runs = refineSwarmFixture.detail.live_runs.map((row) => row.key === 'swarm-T/v1/r1'
+    ? { ...row, phase: 'completed', reported: true } : row)
+  refineSwarmFixture.detail.runs.push({ vid: 'v1', round: 1, item: 'synthetic-item', correct: 1, steps: 3, cost_tokens: 50 })
+  swarmFrame = await refreshRefineSwarm()
+  const succeededCell = swarmCell(swarmFrame, 'v1', 1)
+  check('并行消融台: correct=true 显示通过且没有覆盖性启动/重试按钮',
+    Boolean(succeededCell) && htmlOf(succeededCell).includes('通过') &&
+      !findButtonByText(succeededCell, '重试此运行') && !findButtonByText(succeededCell, '启动'),
+    succeededCell ? htmlOf(succeededCell).slice(0, 500) : 'missing successful cell')
+  swarmAblateCalls = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+  check('并行消融台: 成功对账同样只释放一个槽位并补入一条',
+    swarmAblateCalls.length === 5 && swarmAblateCalls.some((c) => c.line.includes('--variant v2 --round 1')),
+    JSON.stringify(swarmAblateCalls.map((c) => c.line)))
+
+  // 失败格显式重试先排队；v1/r2 收尾后补入，命令必须携带 --retry。
+  const retryBtn = findButtonByText(swarmCell(swarmFrame, 'v0', 1), '重试此运行')
+  if (!retryBtn) throw new Error('failed run retry button missing')
+  retryBtn.props.onClick()
+  refineSwarmFixture.detail.live_runs = refineSwarmFixture.detail.live_runs.map((row) => row.key === 'swarm-T/v1/r2'
+    ? { ...row, phase: 'completed', reported: true } : row)
+  refineSwarmFixture.detail.runs.push({ vid: 'v1', round: 2, item: 'synthetic-item', correct: 0, steps: 6, cost_tokens: 80 })
+  swarmFrame = await refreshRefineSwarm()
+  const retryCall = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+    .find((c) => c.line.includes('--variant v0 --round 1 --retry'))
+  check('并行消融台: 失败记录可独立重试，实际命令带 --retry',
+    Boolean(retryCall) && retryCall.sessionId !== 'sess-swarm-current', retryCall ? retryCall.line : 'retry command missing')
+
+  // 会话服务全失败：requireNew 必须把失败留在格内，不能 POST 到当前会话。
+  refineSwarmFixture = {
+    list: [{ id: 'swarm-no-session', status: 'generated' }],
+    detail: makeSwarmDetail('swarm-no-session', ['v1'], 1),
+  }
+  sessionsStub.create = async (opts) => { wsCalls.createSession.push(opts); throw new Error('synthetic-session-service-down') }
+  swarmFrame = await mountRefineSwarm()
+  remoteCalls.length = 0
+  wsCalls.open.length = 0
+  const noSessionStart = findButtonByText(swarmCell(swarmFrame, 'v1', 1), '启动')
+  if (!noSessionStart) throw new Error('no-session start button missing')
+  noSessionStart.props.onClick()
+  await flushat(); await flushat(); await flushat(); await flushat()
+  swarmFrame = renderRefine()
+  check('并行消融台: 独立会话创建失败时不回退当前会话、不发送消融命令',
+    !remoteCalls.some((c) => String(c.line).startsWith('/ctf-refine ablate')) &&
+      htmlOf(swarmFrame).includes('不会降级复用当前会话') && htmlOf(swarmFrame).includes('synthetic-session-service-down'),
+    htmlOf(swarmFrame).slice(-1000))
+  check('并行消融台: 独立会话失败同样不自动跳转会话', wsCalls.open.length === 0, JSON.stringify(wsCalls.open))
+
+  // 注入已被 Host 接受、但命令响应丢失：客户端必须根据 live_runs 重新接管
+  // 活动槽位，不能把它当普通启动失败立即补派下一条造成超并发。
+  sessionsStub.create = async (opts) => { wsCalls.createSession.push(opts); return `sess-swarm-${++swarmSessionSeq}` }
+  refineSwarmFixture = {
+    list: [{ id: 'swarm-lost-response', status: 'generated' }],
+    detail: makeSwarmDetail('swarm-lost-response', ['v1', 'v2'], 1),
+  }
+  refineSwarmDispatchHandler = (sessionId, line) => {
+    const vid = (/--variant\s+(\S+)/.exec(line) || [])[1] || ''
+    const key = `swarm-lost-response/${vid}/r1`
+    refineSwarmFixture.detail.live_runs = [...refineSwarmFixture.detail.live_runs.filter((row) => row.key !== key),
+      { key, trial: 'swarm-lost-response', variant: vid, round: 1, phase: 'running', sid: sessionId, reported: false, error: '' }]
+    if (vid === 'v1') {
+      return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'error', text: 'synthetic-response-lost-after-injection' } } })
+    }
+    return Promise.resolve(ablationEnvelope(`✓ injected ${key}`))
+  }
+  swarmFrame = await mountRefineSwarm()
+  const lostLimit = findNodeDeep(swarmFrame, (el) => el.type === 'select' && el.props['aria-label'] === '同时运行')
+  lostLimit.props.onChange({ target: { value: '1' } })
+  swarmFrame = renderRefine()
+  remoteCalls.length = 0
+  const lostStart = findButtonByText(findByClass(swarmFrame, 'ctfp-swarm'), '并行启动 2 项')
+  if (!lostStart) throw new Error('lost-response swarm start button missing')
+  lostStart.props.onClick()
+  await flushat(); await flushat(); await flushat(); await flushat()
+  swarmFrame = renderRefine()
+  let lostCalls = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+  const adoptedCell = swarmCell(swarmFrame, 'v1', 1)
+  check('并行消融台: 注入后响应丢失会接管 Host 活动槽位，不误判失败并超并发补派',
+    lostCalls.length === 1 && Boolean(adoptedCell) && htmlOf(adoptedCell).includes('运行中') &&
+      Boolean(findButtonByText(adoptedCell, '查看会话')),
+    `${JSON.stringify(lostCalls.map((c) => c.line))} :: ${adoptedCell ? htmlOf(adoptedCell).slice(0, 500) : 'missing cell'}`)
+  refineSwarmFixture.detail.live_runs = refineSwarmFixture.detail.live_runs.map((row) => row.key === 'swarm-lost-response/v1/r1'
+    ? { ...row, phase: 'completed', reported: true } : row)
+  refineSwarmFixture.detail.runs.push({ vid: 'v1', round: 1, item: 'synthetic-item', correct: 0 })
+  swarmFrame = await refreshRefineSwarm()
+  lostCalls = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-refine ablate'))
+  check('并行消融台: 被接管的运行收尾后才释放槽位并继续队列',
+    lostCalls.length === 2 && lostCalls.some((c) => c.line.includes('--variant v2 --round 1')),
+    JSON.stringify(lostCalls.map((c) => c.line)))
 } finally {
   ablationPlanError = false
   ablationNextPlanId = ''
   ablationPlanCreatedId = ''
   ablationFixture = false
+  refineSwarmFixture = null
+  refineSwarmDispatchHandler = null
+  sessionsStub.create = async (opts) => { wsCalls.createSession.push(opts); return 'sess-new-1' }
 }
 
 /* ------------------------------------------------------------------ *
