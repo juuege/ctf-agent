@@ -87,12 +87,58 @@ INTERACTIVE_KEYWORDS = (
     "天气预报", "社交平台", "车牌",
 )
 
+# [fix-20261216] Meta channel labels and bookkeeping artifacts recorded in
+# lessons.technique. They accumulate real solve counts (the model channel
+# solves a lot) but they name a CHANNEL, not a technique -- compiling one
+# into a detector is meaningless.
+META_TECHNIQUES = {
+    "model-channel", "confirm-gate", "fast-path", "fastpath",
+    "deep-channel", "manual", "human-channel",
+}
+
+# [fix-20261216] Categories whose low solve rate is primarily an
+# ENVIRONMENT limitation (no binary runtime / live service), not missing
+# card techniques. card-thicken skips them: "add 3 writeups" cannot fix an
+# absent runtime. They are surfaced in the proposal evidence instead.
+RUNTIME_BOUND_CATS = {"pwn"}
+
+# [fix-20261216] Narrative-fragment markers: a lessons.technique carrying
+# these describes ONE challenge's note/log, not a reusable technique name
+# (real stream rows: '无任何附件补传', 'md5 与「file3.7z」全网检索无镜像',
+# '引擎 1.1s/24 attempts NOT SOLVED...').
+FRAGMENT_TOKENS = (
+    "「", "」", "→", "http://", "https://", ".zip", ".7z",
+    "无镜像", "无任何附件", "附件补传", "全网检索", "not solved",
+    "比盲猜", "原仓库", "fork",
+)
+
+# [fix-20261216] raw-echo classes (v2 + legacy bare) form a provenance
+# surface owned by flagcheck-tighten alone: excluded from prompt-fix so one
+# surface never yields two proposals, and merged in the echo numerator.
+ECHO_CLASSES = ("semantic:raw-echo", "raw-echo")
+
 
 def _is_interactive(label):
     """Does this technique clause depend on a live service / network /
     binary runtime? (keyword registry, engine-owned data like CARD_COVERED)"""
     low = label.lower()
     return any(k in low for k in INTERACTIVE_KEYWORDS)
+
+
+def _technique_name_ok(label):
+    """Does a fixation technique look like a reusable technique NAME?
+    [fix-20261216] The 2026-12-16 audit found the proposal stream filling
+    with narrative scraps ('无任何附件补传', single-challenge notes with
+    arrows/quotes/file names) and meta channel labels ('model-channel').
+    The length bound is generous -- real names like 'AES CBC decryption
+    with extracted hardcoded key (ECB/CBC0/CBC-IV-prefix triage)' are
+    long; the fragment tokens do the actual separating."""
+    low = str(label or "").strip().lower()
+    if len(low) < 3 or len(low) > 100:
+        return False
+    if low in META_TECHNIQUES:
+        return False
+    return not any(tok in low for tok in FRAGMENT_TOKENS)
 
 
 def _covered_by_detector(label):
@@ -123,14 +169,24 @@ def _redundant_detector(p):
 def _pick_balanced(props, k):
     """Keep proposal diversity: at most 2 detectors, at most 1 of each other
     type, then fill remaining slots from the leftover pool. A global top-k
-    sorted with detectors first would always hide card-thicken/prompt-fix."""
+    sorted with detectors first would always hide card-thicken/prompt-fix.
+    [fix-20261216] the two detector slots are split by SOURCE -- one
+    card-gap (authored knowledge) and one fixation (observed solves) --
+    before any leftover fill, so high-hit fixation rows can no longer
+    starve the authored card gaps out of every cycle."""
     quotas = {"detector": 2, "prompt-fix": 1, "card-thicken": 1,
               "flagcheck-tighten": 1}
+    src_used = {}
     chosen, used = [], set()
     for p in props:
         t = p["type"]
         if quotas.get(t, 1) <= 0:
             continue
+        if t == "detector":
+            s = p.get("source") or "card-gap"
+            if src_used.get(s, 0) >= 1:
+                continue
+            src_used[s] = src_used.get(s, 0) + 1
         chosen.append(p)
         used.add(id(p))
         quotas[t] = quotas.get(t, 1) - 1
@@ -419,7 +475,14 @@ def skill_card_gaps(root=None):
 
 def signal_gather(store, root=None):
     """Pull the raw signal set from the live trajectory connection plus
-    the skill-card technique gap scan (`root` scopes both reads)."""
+    the skill-card technique gap scan (`root` scopes both reads).
+
+    [fix-20261216] attach concrete evidence samples so a proposal is
+    reviewable without re-querying the store: up to 3 recent failing
+    attempts per non-ok error class, up to 3 lesson rows for the top
+    fixation candidates, and up to 3 unsolved challenge ids/names per weak
+    category. Best-effort: a missing table/column just leaves the sample
+    list empty (selftest scratch stores stay valid)."""
     sig = {"fixations": [], "errors": {}, "bycat": [], "echoes": 0,
            "card_gaps": []}
     try:
@@ -445,10 +508,50 @@ def signal_gather(store, root=None):
             sig["bycat"] = [{"cat": r[0], "total": r[1],
                              "solved": r[2] or 0} for r in rows]
             sig["echoes"] = conn.execute(
-                "SELECT COUNT(*) FROM attempts "
-                "WHERE error_class = 'semantic:raw-echo'").fetchone()[0]
+                "SELECT COUNT(*) FROM attempts WHERE error_class IN (?,?)",
+                ECHO_CLASSES).fetchone()[0]
         except Exception:
             pass
+        # -- evidence samples (best-effort, independent of the aggregates) --
+        for cls, stats in (sig["errors"] or {}).items():
+            if cls == "ok" or cls.startswith("exec:ok"):
+                continue
+            try:
+                rows = conn.execute(
+                    "SELECT challenge_id, ts, "
+                    "substr(COALESCE(detail,''),1,140) FROM attempts "
+                    "WHERE error_class=? AND COALESCE(success,0)=0 "
+                    "ORDER BY id DESC LIMIT 3", (cls,)).fetchall()
+                stats["samples"] = [
+                    {"challenge_id": r[0], "ts": r[1], "detail": r[2]}
+                    for r in rows]
+            except Exception:
+                pass
+        for fx in (sig["fixations"] or [])[:12]:
+            try:
+                rows = conn.execute(
+                    "SELECT challenge_id, ts, "
+                    "substr(COALESCE(when_to_use,''),1,140) FROM lessons "
+                    "WHERE category=? AND technique=? "
+                    "ORDER BY id DESC LIMIT 3",
+                    (fx["category"], fx["technique"])).fetchall()
+                fx["samples"] = [
+                    {"challenge_id": r[0], "ts": r[1], "when_to_use": r[2]}
+                    for r in rows]
+            except Exception:
+                pass
+        for c in sig["bycat"]:
+            rate = c["solved"] / max(c["total"], 1)
+            if rate > CARD_RATE_MAX or c["total"] < CARD_TOTAL_MIN:
+                continue
+            try:
+                rows = conn.execute(
+                    "SELECT id, name FROM challenges WHERE category=? "
+                    "AND COALESCE(solved,0)=0 AND COALESCE(mode,'')<>'learn' "
+                    "ORDER BY id DESC LIMIT 3", (c["cat"],)).fetchall()
+                c["unsolved"] = [{"id": r[0], "name": r[1]} for r in rows]
+            except Exception:
+                pass
     return sig
 
 
@@ -457,30 +560,37 @@ def propose_signals(sig, k=5, seq=0, existing=None):
     same signals + same seq -> same proposal set (idempotent re-runs).
     `seq` seeds the stable proposal ids; `existing` is the set of
     (type, target) keys already in the proposal stream, so repeated cycles
-    never append the same proposal again."""
+    never append the same proposal again.
+
+    [fix-20261216] signal-quality gates after the 2026-12-16 audit found
+    the stream filling with zero-success fixations and narrative scraps:
+      - a detector now requires >=1 observed solve (a fast path compiles a
+        PROVEN behaviour; 115 recalls with 0 solves is a failing route,
+        not a tool), plus a technique-shaped name that is neither a meta
+        channel label nor an interactive/live-service family (the same
+        boundary the card-gap scan already enforced);
+      - zero-success fixations are re-typed as prompt-fix (deep-channel
+        blind spot) instead of detectors;
+      - raw-echo classes are owned by flagcheck-tighten alone (no duplicate
+        prompt-fix for the same surface), and the echo ratio's denominator
+        excludes 'ok' rows (success-exec bookkeeping, not an error);
+      - card-thicken skips RUNTIME_BOUND_CATS (pwn's low rate is an
+        environment limitation the "add writeups" prescription cannot
+        fix) and categories already in the stream, walking to the next
+        weak one instead of going silent;
+      - every proposal carries a `source` tag and any failure/unsolved
+        samples the gather attached, so human review starts from concrete
+        cases instead of bare counters."""
+    existing = existing or set()
     props = []
 
-    # 1) detectors from fixations: top by hits+successes
-    for fx in list(sig.get("fixations") or []):
-        score = fx["hits"] + fx["successes"]
-        if score < 3:
-            continue
-        props.append({
-            "type": "detector",
-            "target": "%s/%s" % (fx["category"], fx["technique"]),
-            "evidence": {"hits": fx["hits"], "successes": fx["successes"],
-                         "rows": fx["rows"]},
-            "why": ("fixation trigger reached (hits+successes=%d): compile "
-                    "into a fast-path detector" % score),
-            "gate": "eval-suite (smoke floor + retrieval 5pp + cost ceiling)",
-        })
-
-    # 1b) detectors from skill-card technique gaps: the cards' 常见打法
-    # bullets that name no existing fast-path detector. Card-authored
-    # candidates get an explicit card pointer; nothing is implemented here.
+    # 1) detectors from skill-card technique gaps FIRST: the cards' 常见打法
+    # bullets are authored expert knowledge, the highest-trust source.
+    # Card-authored candidates get an explicit card pointer; nothing is
+    # implemented here.
     for gap in sig.get("card_gaps") or []:
         props.append({
-            "type": "detector",
+            "type": "detector", "source": "card-gap",
             "target": "%s/%s" % (gap["category"], gap["bullet"][:60]),
             "evidence": {"card_path": gap["path"], "bullet": gap["bullet"]},
             "why": ("skill card lists this technique with no fast-path "
@@ -489,7 +599,37 @@ def propose_signals(sig, k=5, seq=0, existing=None):
             "gate": "eval-suite (smoke floor + retrieval 5pp + cost ceiling)",
         })
 
-    # 2) prompt-fix from failure hot spots: classes that dominate failures
+    # 2) detectors from fixations: top by hits+successes, but ONLY with a
+    # proven solve. Zero-success fixations fall through to (3b).
+    zero_fx = []
+    for fx in list(sig.get("fixations") or []):
+        score = fx["hits"] + fx["successes"]
+        if score < 3:
+            continue
+        label = str(fx.get("technique") or "")
+        if not _technique_name_ok(label):
+            continue
+        if fx["successes"] < 1:
+            zero_fx.append(fx)
+            continue
+        if _is_interactive(label):
+            # Live-service family WITH solves: the deep-channel playbook
+            # already works; a fast path is the wrong home (same boundary
+            # as the card-gap scan).
+            continue
+        props.append({
+            "type": "detector", "source": "fixation",
+            "target": "%s/%s" % (fx["category"], fx["technique"]),
+            "evidence": {"hits": fx["hits"], "successes": fx["successes"],
+                         "rows": fx["rows"],
+                         "samples": fx.get("samples") or []},
+            "why": ("fixation trigger reached with proven solves "
+                    "(hits+successes=%d, solves=%d): compile into a "
+                    "fast-path detector" % (score, fx["successes"])),
+            "gate": "eval-suite (smoke floor + retrieval 5pp + cost ceiling)",
+        })
+
+    # 3) prompt-fix from failure hot spots: classes that dominate failures
     errs = sorted((sig.get("errors") or {}).items(),
                   key=lambda kv: -(kv[1]["count"] - kv[1]["success"]))
     for cls, stats in errs:
@@ -497,58 +637,107 @@ def propose_signals(sig, k=5, seq=0, existing=None):
         # count-success delta is not a failure mode (audit 2026-11-16).
         if cls == "ok" or cls.startswith("exec:ok"):
             continue
+        # raw-echo is a provenance surface owned by flagcheck-tighten (5);
+        # a second prompt-fix row for the same surface is duplicate noise.
+        if cls in ECHO_CLASSES:
+            continue
         failed = stats["count"] - stats["success"]
         if failed >= ERR_FAIL_MIN:
             props.append({
-                "type": "prompt-fix",
+                "type": "prompt-fix", "source": "error-class",
                 "target": cls,
-                "evidence": {"count": stats["count"], "failed": failed},
+                "evidence": {"count": stats["count"], "failed": failed,
+                             "samples": stats.get("samples") or []},
                 "why": ("failure class '%s' accumulated %d failures -- deep "
-                        "channel likely blind to it" % (cls, failed)),
+                        "channel likely blind to it (see sample cases)" %
+                        (cls, failed)),
                 "gate": "eval-suite + 3-challenge spot check",
             })
 
-    # 3) card-thicken: weakest qualifying category (lowest rate first, not
-    # the first one in total-order -- crypto 3.8% must beat forensics 7.9%)
+    # 3b) zero-success fixations: recalled often, NEVER solved -- the deep
+    # channel keeps retrying a failing route. That is a strategy blind spot
+    # (prompt-fix), explicitly NOT a detector candidate.
+    for fx in sorted(zero_fx, key=lambda f: -f["hits"]):
+        props.append({
+            "type": "prompt-fix", "source": "fixation-zero",
+            "target": "fixation:%s/%s" % (fx["category"],
+                                          str(fx["technique"])[:60]),
+            "evidence": {"hits": fx["hits"], "successes": 0,
+                         "rows": fx["rows"],
+                         "samples": fx.get("samples") or []},
+            "why": ("technique recalled %d times with ZERO solves (%d "
+                    "lesson rows) -- deep channel retries a failing "
+                    "route; review the strategy, do NOT compile a "
+                    "detector" % (fx["hits"], fx["rows"])),
+            "gate": "eval-suite + 3-challenge spot check",
+        })
+
+    # 4) card-thicken: weakest qualifying category (lowest rate first, not
+    # the first one in total-order -- crypto 3.8% must beat forensics 7.9%).
+    # Runtime-bound categories are skipped (environment, not cards) and so
+    # are categories already proposed -- walk to the next weak one.
+    runtime_limited = []
     weak = None
     ranked = sorted(sig.get("bycat") or [],
                     key=lambda c: c["solved"] / max(c["total"], 1))
     for c in ranked:
         rate = c["solved"] / max(c["total"], 1)
-        if rate <= CARD_RATE_MAX and c["total"] >= CARD_TOTAL_MIN:
-            weak = c
-            break
+        if rate > CARD_RATE_MAX or c["total"] < CARD_TOTAL_MIN:
+            continue
+        if c["cat"] in RUNTIME_BOUND_CATS:
+            runtime_limited.append({"cat": c["cat"], "total": c["total"],
+                                    "solved": c["solved"],
+                                    "rate": round(rate, 2)})
+            continue
+        if ("card-thicken", c["cat"]) in existing:
+            continue
+        weak = c
+        break
     if weak is not None:
         rate = weak["solved"] / max(weak["total"], 1)
+        why = ("category '%s' solve rate %.0f%% with %d challenges -- "
+               "lowest non-runtime-bound rate; card gaps + retrieval "
+               "coverage are the actionable hypotheses" %
+               (weak["cat"], rate * 100, weak["total"]))
+        if runtime_limited:
+            why += (" (excluded %s: environment-limited, not a card "
+                    "problem)" % ", ".join(
+                        "%s %.0f%%" % (r["cat"], r["rate"] * 100)
+                        for r in runtime_limited))
         props.append({
-            "type": "card-thicken",
+            "type": "card-thicken", "source": "category",
             "target": weak["cat"],
             "evidence": {"total": weak["total"], "solved": weak["solved"],
-                         "rate": round(rate, 2)},
-            "why": ("category '%s' solve rate %.0f%% with %d challenges -- "
-                    "skill card likely missing techniques" %
-                    (weak["cat"], rate * 100, weak["total"])),
+                         "rate": round(rate, 2),
+                         "runtime_limited": runtime_limited,
+                         "unsolved_samples": weak.get("unsolved") or []},
+            "why": why,
             "gate": "eval-retrieval + 3 new writeups",
         })
 
-    # 4) flagcheck-tighten: raw-echo ratio above threshold
-    att = sum((v["count"] for v in (sig.get("errors") or {}).values()))
+    # 5) flagcheck-tighten: raw-echo ratio above threshold. Denominator is
+    # NON-ok attempts only ('ok' is success-exec bookkeeping; counting it
+    # diluted the real rate in the 2026-12-16 audit), and the numerator
+    # merges the legacy bare 'raw-echo' class with the v2 one.
+    att = sum(v["count"] for cls, v in (sig.get("errors") or {}).items()
+              if cls != "ok" and not cls.startswith("exec:ok"))
     if att and sig.get("echoes", 0) > 0:
         echo_rate = sig["echoes"] / att
         if echo_rate >= ECHO_RATE_MIN:
             props.append({
-                "type": "flagcheck-tighten",
+                "type": "flagcheck-tighten", "source": "echo",
                 "target": "flagcheck.require_derived",
                 "evidence": {"echo_rows": sig["echoes"],
                              "error_rows": att,
-                             "rate": round(echo_rate, 4)},
-                "why": ("%.1f%% of error-classified attempts are raw-echo "
-                        "(%d rows) -- provenance surface needs review" %
+                             "rate": round(echo_rate, 4),
+                             "classes": list(ECHO_CLASSES)},
+                "why": ("%.1f%% of non-ok attempts are raw-echo "
+                        "(%d rows, legacy class merged) -- provenance "
+                        "surface needs review" %
                         (echo_rate * 100, sig["echoes"])),
                 "gate": "eval-suite + known-answer challenge set",
             })
 
-    existing = existing or set()
     seen, deduped = set(), []
     for p in props:
         key = _proposal_key(p)

@@ -3383,6 +3383,42 @@ def do_selftest(args, cfg):
             "card gaps must become detector proposals"
         assert R.skill_card_gaps(root=scratch) == [], \
             "gap scan must be silent without skill cards (scratch)"
+        # [fix-20261216] signal-quality gates: zero-success fixations are
+        # re-typed prompt-fix (never detectors); narrative fragments, meta
+        # labels and interactive families are filtered out of detectors;
+        # echo denominator excludes ok rows; runtime-bound cats skipped.
+        sig = {"fixations": [
+            {"category": "misc", "technique": "chain-decode",
+             "hits": 0, "successes": 9, "rows": 2},
+            {"category": "crypto", "technique": "RSA modulus/factoring analysis",
+             "hits": 115, "successes": 0, "rows": 54},
+            {"category": "misc", "technique": "无任何附件补传",
+             "hits": 6, "successes": 0, "rows": 1},
+            {"category": "web", "technique": "SSRF scheme abuse",
+             "hits": 52, "successes": 5, "rows": 4},
+            {"category": "crypto", "technique": "rsa-wiener-test",
+             "hits": 5, "successes": 2, "rows": 2},
+            {"category": "misc", "technique": "model-channel",
+             "hits": 0, "successes": 6, "rows": 3}],
+            "errors": {"ok": {"count": 100, "success": 100},
+                       "semantic:raw-echo": {"count": 10, "success": 0}},
+            "bycat": [{"cat": "pwn", "total": 55, "solved": 2}],
+            "echoes": 10}
+        props = R.propose_signals(sig, k=5, seq=0)
+        dets = [p for p in props if p["type"] == "detector"]
+        assert len(dets) == 1 and "rsa-wiener-test" in dets[0]["target"], \
+            "only the proven, non-interactive, well-named fixation may " \
+            "become a detector, got %s" % [p["target"] for p in dets]
+        pfx = [p for p in props if p["type"] == "prompt-fix"]
+        assert len(pfx) == 1 and pfx[0]["target"].startswith("fixation:crypto/RSA"), \
+            "zero-success fixation must be re-typed prompt-fix (echo " \
+            "classes stay with flagcheck), got %s" % [p["target"] for p in pfx]
+        assert not any(p["type"] == "card-thicken" for p in props), \
+            "runtime-bound pwn must not draw the add-writeups prescription"
+        fc = [p for p in props if p["type"] == "flagcheck-tighten"]
+        assert len(fc) == 1 and fc[0]["evidence"]["error_rows"] == 10 \
+            and fc[0]["evidence"]["rate"] == 1.0, \
+            "echo denominator must exclude ok rows"
         mod_results.append(True)
     except Exception:
         log("selftest rsi failed:"); traceback.print_exc()
@@ -9505,9 +9541,36 @@ def do_selftest(args, cfg):
         import contextlib as _ctx_p0
         import io as _io_p0
         _eval_root_p0 = os.path.join(scratch, "p0-evalsuite")
+        # [fix-20261216] the evidence manifest is fail-closed: it refuses
+        # an EMPTY benchmark scope and any missing code-scope input. The
+        # scratch root must therefore carry one real input file per
+        # challenge plus the real code files the manifest fingerprints
+        # (do_solve is faked below; only the manifest reads these bytes).
+        # Without this the contract test died inside build_manifest
+        # before any of the baseline/DB-isolation assertions ran.
+        import shutil as _sh_p0
         for _name_p0 in ("one", "two"):
-            os.makedirs(os.path.join(_eval_root_p0, "tests", "challs",
-                                     _name_p0), exist_ok=True)
+            _chall_dir_p0 = os.path.join(_eval_root_p0, "tests", "challs",
+                                         _name_p0)
+            os.makedirs(_chall_dir_p0, exist_ok=True)
+            with open(os.path.join(_chall_dir_p0, "attachment.txt"),
+                      "w", encoding="utf-8") as _fh_p0:
+                _fh_p0.write("p0 fixture payload for %s\n" % _name_p0)
+        _engine_root_p0 = os.path.dirname(os.path.abspath(__file__))
+        for _rel_p0 in ("ctfpilot.py", "metrics.py", "evidence.py",
+                        "redrill.py", "ablation.py", "taxonomy.json",
+                        "config.json", "core", "fastpath", "deep", "learn",
+                        "memory/trajstore.py", "knowledge.py", "rsi.py",
+                        "arena.py", "research.py"):
+            _src_p0 = os.path.join(_engine_root_p0, _rel_p0)
+            _dst_p0 = os.path.join(_eval_root_p0, _rel_p0)
+            if os.path.isdir(_src_p0):
+                _sh_p0.copytree(_src_p0, _dst_p0, dirs_exist_ok=True,
+                                ignore=_sh_p0.ignore_patterns(
+                                    "__pycache__", ".temp"))
+            else:
+                os.makedirs(os.path.dirname(_dst_p0), exist_ok=True)
+                _sh_p0.copy2(_src_p0, _dst_p0)
         os.makedirs(os.path.join(_eval_root_p0, "skills", "knowledge"),
                     exist_ok=True)
         _prod_db_p0 = os.path.join(_eval_root_p0, "production.sqlite")
