@@ -857,21 +857,32 @@ const MODES = {
 function modeLabel(id) { const m = MODES[String(id || '')]; return m ? m.label : '深度解析' }
 
 // Same shape as workflows/ctf-solve-pipeline.js FLAG_RE — text/CoT scanner.
-// i 必须保留：原 scanFlags 每次用 'gi' 重建，大小写混合的 Flag{} 也能命中。
-// 2026-11-25 放宽下限 4→3：端口/计数类题目的答案常是 3 位数字
-// （如本机实测 nmap 端口 135/445/9002 → flag{149}），旧下限 4 永远抽不出。
-// 3 字符下限仍能挡住 flag{a}/flag{} 这类占位碎片，误报风险可忽略。
+// 只接收真实 brace 形式候选；明显占位文本不能进入可复制列表。
 const FLAG_SCAN_RE = /\b(?:flag|FLAG|ctf|CTF|DASCTF|NSSCTF|SUCTF|hgame)\s*\{[^}\s]{3,256}\}/gi
+const FLAG_PLACEHOLDER_RE = /^(?:x+|your[_-]?flag|flag[_-]?here|insert[_-]?(?:the[_-]?)?flag(?:[_-]?here)?|replace[_-]?me|placeholder|redacted|dummy|example|sample|test)$/i
+function isPlausibleFlagCandidate(raw) {
+  const value = String(raw || '').trim()
+  const open = value.indexOf('{')
+  const close = value.lastIndexOf('}')
+  if (open < 0 || close <= open + 3) return false
+  const body = value.slice(open + 1, close)
+  // `flag{...}` / `flag{???}` / `flag{___}` 都是格式示例，不是候选。
+  if (!/[A-Za-z0-9]/.test(body) || /^[.?*_-]+$/.test(body)) return false
+  if (FLAG_PLACEHOLDER_RE.test(body)) return false
+  return true
+}
 function scanFlags(text) {
   const src = String(text || '')
-  // 快速失败：flag 必含 '{'；绝大多数普通消息不进入正则引擎。
   if (src.indexOf('{') < 0) return []
-  // matchAll 克隆正则游标，不修改模块级 FLAG_SCAN_RE 的 lastIndex；
-  // 原实现每次 new RegExp 重新编译（每条 assistant/tool 事件都会调一次）。
   const out = []
+  const seen = new Set()
   for (const m of src.matchAll(FLAG_SCAN_RE)) {
+    const value = m[0]
+    // flag 内容大小写敏感：原样保留、按精确值去重，不能 lowercase 合并。
+    if (seen.has(value) || !isPlausibleFlagCandidate(value)) continue
+    seen.add(value)
+    out.push(value)
     if (out.length >= 30) break
-    out.push(m[0])
   }
   return out
 }
@@ -906,17 +917,19 @@ function shellSplitTokens(raw) {
 // One tokenizer shared by /ctf-solve-start and its projection fold.
 function parseSolveStartArgs(raw) {
   const parts = shellSplitTokens(raw)
-  const out = { mode: '', category: '', target: '', attaches: [], text: [] }
+  const out = { mode: '', name: '', url: '', category: '', target: '', attaches: [], text: [] }
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i].v
     if (p === '--mode') { out.mode = String((parts[++i] || {}).v || ''); continue }
     if (p.startsWith('--mode=')) { out.mode = p.slice(7); continue }
+    if (p === '--name') { out.name = String((parts[++i] || {}).v || ''); continue }
+    if (p.startsWith('--name=')) { out.name = p.slice(7); continue }
+    if (p === '--url') { out.url = String((parts[++i] || {}).v || ''); continue }
+    if (p.startsWith('--url=')) { out.url = p.slice(6); continue }
     if (p === '--category') { out.category = String((parts[++i] || {}).v || ''); continue }
     if (p.startsWith('--category=')) { out.category = p.slice(11); continue }
-    // 靶机地址（2026-11-24）：扫描/连接类题目的授权靶标。会话 2193d69d 实锤：
-    // 题面只说「nmap 扫出来的所有端口」，没给目标 → agent 无法使用已装好的
-    // nmap，只能 fast-fail 反问。表单/命令行显式传入后，题面自带靶标，
-    // agent 可直接开扫（仅限用户声明授权的靶机，与 persona 的授权口径一致）。
+    // --target 是旧命令与旧记录的兼容别名；新表单只发送 --url。
+    // 两者同义，仅限用户已明确授权的目标；两个旧值不同时保留历史语义。
     if (p === '--target') { out.target = String((parts[++i] || {}).v || ''); continue }
     if (p.startsWith('--target=')) { out.target = p.slice(9); continue }
     if (p === '--attach') { out.attaches.push(String((parts[++i] || {}).v || '')); continue }
@@ -932,6 +945,10 @@ function parseSolveStartArgs(raw) {
       out.text.push(p)
     }
   }
+  // 题目网址与授权靶机地址是同义字段。旧命令可继续只传 --target；
+  // 若旧数据同时给出两个不同值则原样保留，避免静默改写历史语义。
+  if (!out.url && out.target) out.url = out.target
+  if (!out.target && out.url) out.target = out.url
   // 词间单空格重组：shellSplitTokens 的引号感知保证含空格路径/词汇完整入列，
   // join(' ') 只压缩多处连续空格，对题面语义无损。
   if (!out.mode) out.mode = 'quick'
@@ -941,14 +958,25 @@ function parseSolveStartArgs(raw) {
 function solvePromptText(args) {
   const mode = MODES[args.mode] ? args.mode : 'deep'
   const lines = []
+  const title = String(args.name || '').trim()
+  const url = String(args.url || args.target || '').trim()
+  const target = String(args.target || args.url || '').trim()
   const body = args.text.join(' ').trim()
-  lines.push(body ? `题目描述：${body}` : '（未提供题面文字，关注下方附件路径。）', '')
-  if (args.target) lines.push(`靶机地址（用户声明已授权的靶标）：${args.target}`)
+  if (title) lines.push(`题目标题：${title}`)
+  if (url) lines.push(url === target
+    ? `题目网址（即用户声明已授权的靶机地址）：${url}`
+    : `题目网址：${url}`)
+  lines.push(body
+    ? `题目描述：${body}`
+    : (title || url ? '题面：未提供；先根据上述标题和网址定位题目。' : '题面：未提供；仅依据下方已明确给出的附件或靶机信息开始。'))
+  if (target && target !== url) lines.push(`靶机地址（旧记录中的另一授权靶标）：${target}`)
   if (args.attaches.length) lines.push(`附件路径：${args.attaches.join('; ')}`)
   if (args.category) lines.push(`题型（可选信息）：${args.category}`)
   lines.push(
     '',
-    `按当前预设口径（${modeLabel(mode)}）推进；拿到候选 flag 后走 propose_submit 人审卡片确认，确认后才计入台账。`,
+    '立即开始解题，目标是尽快得到第一个可提交尝试的候选 flag。不要先检查预设、人审卡、台账或 writeup 流程。',
+    '一旦发现疑似 flag，先单独输出一行 `FLAG_CANDIDATE: <原样候选值>`，再继续分析或验证；不要等长验证结束后才报告。',
+    '候选不代表平台已接受，不得编造验证结果。用户到平台确认正确后会另行请求 writeup，本轮不要提前归档或记账。',
   )
   return { mode, text: lines.join('\n') }
 }
@@ -2303,6 +2331,7 @@ async function registerCtfpilot(ctx, config = {}) {
             const m = preset === 'ctf-quick' ? 'quick' : preset === 'ctf-deep' ? 'deep' : ''
             if (m && mode !== m) { mode = m; label = modeLabel(m); changed = true }
           }
+          let flagText = ''
           if (event.type === 'assistant/message' || event.type === 'tool/result') {
             // 正文在 data.message.content（官方 v4 事件形态）；兼容字符串与
             // 旧形态 data.text/data.content。
@@ -2310,22 +2339,30 @@ async function registerCtfpilot(ctx, config = {}) {
             const msg = d.message && typeof d.message === 'object' ? d.message : null
             const content = (msg && Array.isArray(msg.content)) ? msg.content
               : (Array.isArray(d.content) ? d.content : null)
-            const text = typeof d.text === 'string' ? d.text
+            flagText = typeof d.text === 'string' ? d.text
               : content ? content.map((c) => (c && typeof c.text === 'string') ? c.text : '').join('')
                 : ''
-            if (text) {
-              let cloned = false
-              const ensureFlags = () => {
-                if (cloned) return
-                flags = flags.slice()
-                flagsCount = flagsCount.slice()
-                cloned = true
-              }
-              for (const f of scanFlags(text)) {
-                const i = flags.indexOf(f)
-                if (i < 0) { ensureFlags(); flags.push(f); flagsCount.push(1); changed = true }
-                else if ((flagsCount[i] || 1) < 99) { ensureFlags(); flagsCount[i] = (flagsCount[i] || 1) + 1; changed = true }
-              }
+          } else if (event.type === 'tool/call') {
+            // propose_submit 的 tool/call 在执行前落日志：不必等工具结果或长验证，
+            // 模型一旦给出候选，状态板即可复制。它不是平台验证成功信号。
+            const d = event.data || {}
+            if (d.name === 'propose_submit') {
+              const args = parseArguments(d.arguments)
+              if (args && args.flag) flagText = String(args.flag)
+            }
+          }
+          if (flagText) {
+            let cloned = false
+            const ensureFlags = () => {
+              if (cloned) return
+              flags = flags.slice()
+              flagsCount = flagsCount.slice()
+              cloned = true
+            }
+            for (const f of scanFlags(flagText)) {
+              const i = flags.indexOf(f)
+              if (i < 0) { ensureFlags(); flags.push(f); flagsCount.push(1); changed = true }
+              else if ((flagsCount[i] || 1) < 99) { ensureFlags(); flagsCount[i] = (flagsCount[i] || 1) + 1; changed = true }
             }
           }
           if (!changed) return state
@@ -4273,8 +4310,8 @@ async function registerCtfpilot(ctx, config = {}) {
   // ------------------------------------------------------------------
   registerCommand({
     name: 'ctf-solve-start',
-    description: 'Start a solve in the current session: switch its agent preset (quick/deep), then inject body + target + attachment paths as the next user message.',
-    input: { hint: 'quick|deep [--category C] [--target 靶机地址] [--attach P …] 题目描述文字' },
+    description: 'Start a solve in the current session: switch its agent preset (quick/deep), then inject title + URL + body + target + attachment paths as the next user message.',
+    input: { hint: 'quick|deep [--name 题目标题] [--url 题目网址/授权靶机] [--category C] [--target 旧别名] [--attach P …] 题目描述文字' },
     handler: async ({ agent, rawInput, signal }) => {
       const args = parseSolveStartArgs(rawInput)
       const modeOk = MODES[args.mode] ? args.mode : 'deep'
@@ -4774,10 +4811,12 @@ async function registerCtfpilot(ctx, config = {}) {
   // ------------------------------------------------------------------
   registerCommand({
     name: 'ctf-writeup',
-    description: 'After marking solved: stop the active round, then on the same conversation ask the model to summarize into a writeup (learn-writeup + rebuild-knowledge).',
-    input: { hint: '[--name "挑战名"]' },
+    description: 'After platform-confirmed success: stop the active round, then write a truthful writeup using the exact accepted flag and the real successful trajectory.',
+    input: { hint: '[--name "挑战名"] --flag "平台已接受的正确值"' },
     handler: async ({ agent, rawInput, signal }) => {
       const name = optArg(String(rawInput || ''), 'name') || ''
+      const flag = String(optArg(String(rawInput || ''), 'flag') || '').trim()
+      if (!flag) return { kind: 'error', text: 'ctf-writeup 需要 --flag：只能根据用户在题目平台确认正确的值归档，不能从候选中猜测。' }
       disarmSolveRun(agent, 'writeup')
       // 仅当确有进行中的回合才 cancel（2026-11-25 用户实锤「已解出不写
       // writeup」根因）：对空闲 agent 先 cancel 会把驱动推入「活动取消」
@@ -4800,7 +4839,8 @@ async function registerCtfpilot(ctx, config = {}) {
       if (signal && signal.aborted) return { kind: 'error', text: '已取消。' }
       const dir = path.join(resolveEngine(config.engineDir || ''), 'writeups')
       const ask = [
-        `本轮「${name || '挑战'}」已解出。请把本次解题过程归档为 writeup：`,
+        `本轮「${name || '挑战'}」已解出。用户已在题目平台提交并确认正确 flag：${flag}`,
+        '请把本次真实解题过程归档为 writeup。结果段必须使用上述正确值；只能依据本轮实际命令、工具输出和最终成功获取路径，不得从其他候选中猜测，不得编造平台响应。',
         `1) 写到 ${dir}\\<挑战名>.md（目录不存在先创建；内容用标准模板：分类/载体/识别信号/核心技术链/有效技术/陷阱/可迁移模式/结果）。`,
         '2) 完成后调用 ctfpilot learn-writeup "<该文件路径>" --name "<挑战名>"，再 ctfpilot rebuild-knowledge "' + path.dirname(dir) + '"。',
       ].join('\n')
@@ -4825,23 +4865,27 @@ async function registerCtfpilot(ctx, config = {}) {
   registerCommand({
     name: 'ctf-continue',
     description: 'Continue an unfinished solve in the SAME conversation: inject a follow-up turn that keeps all context and asks the agent to press on with a fresh strategy (no preset switch, no fork).',
-    input: { hint: '[--category C] [--target 靶机地址] [--attach P …] 题目描述文字' },
+    input: { hint: '[--name 题目标题] [--url 题目网址/授权靶机] [--category C] [--target 旧别名] [--attach P …] 题目描述文字' },
     handler: async ({ agent, rawInput, signal }) => {
       const args = parseSolveStartArgs(rawInput)
       const body = args.text.join(' ').trim()
       const info = []
+      if (args.name) info.push(`题目标题：${args.name}`)
+      const url = String(args.url || args.target || '').trim()
+      const target = String(args.target || args.url || '').trim()
+      if (url) info.push(url === target ? `题目网址（即用户声明已授权的靶机地址）：${url}` : `题目网址：${url}`)
       if (body) info.push(`题面：${body}`)
       if (args.category) info.push(`题型：${args.category}`)
-      if (args.target) info.push(`靶机地址（用户声明已授权的靶标）：${args.target}`)
+      if (target && target !== url) info.push(`靶机地址（旧记录中的另一授权靶标）：${target}`)
       if (args.attaches.length) info.push(`附件路径：${args.attaches.join('; ')}`)
       const ask = [
         '上一轮未解出，现在在同一会话继续解题：上下文、已跑轨迹和工具输出全部保留，不换预设、不重开对话。',
         '请接着上一轮的进度推进，不要从头重做已完成的工作：',
-        '1) 先用一两句话回顾上一轮已确认的结论（开放端口/入口/已试路径/卡点），作为续攻基线；',
+        '1) 直接沿用上一轮已确认的结论继续；不写长回顾，不重做已完成的工作。',
         '2) 针对卡点换策略：同一路径最多再试一次，仍不行就换攻击面（换协议/换入口/换工具/读源码比对/换字典口径/检查编码与隐写）；',
         '3) 扫描与爆破保持有界（先 -F/常用端口，再按需全端口；注意单命令超时上限，临近超时就拆批或后台化）；',
         '4) 每步结论以真实命令输出为依据，禁止编造；',
-        '5) 拿到候选 flag 后走 propose_submit 人审卡片确认，确认后才计入台账。',
+        '5) 发现疑似 flag 立即单独输出 `FLAG_CANDIDATE: <原样候选值>`，不要等待长验证；候选未获用户平台确认前，不写 writeup、不记账。',
       ]
       if (info.length) ask.push('', '题目信息（续攻定位用）：', ...info)
       const text = ask.join('\n')

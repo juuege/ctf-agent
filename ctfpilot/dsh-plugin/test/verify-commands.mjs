@@ -282,6 +282,24 @@ async function main() {
   // ctf-gen / ctf-evaluate 的 terminal-bash 注入 terminals；同一 isolate realm
   // 必须挂载 @deepseek-ai/dsh-terminal，否则预设 resolve 直接 waiting for terminals。
   const patchSrc = readFileSync(path.join(ROOT, 'cordis.patch.yml'), 'utf8')
+  const quickPresetStart = patchSrc.indexOf('- id: preset-ctf-quick')
+  const deepPresetStart = patchSrc.indexOf('- id: preset-ctf-deep')
+  const quickPresetBlock = quickPresetStart >= 0 ? patchSrc.slice(quickPresetStart, deepPresetStart > quickPresetStart ? deepPresetStart : patchSrc.length) : ''
+  const deepPresetEnd = patchSrc.indexOf('\n- insert:', deepPresetStart + 1)
+  const deepPresetBlock = deepPresetStart >= 0 ? patchSrc.slice(deepPresetStart, deepPresetEnd > deepPresetStart ? deepPresetEnd : patchSrc.length) : ''
+  check('quick preset: first candidate optimizes wall-clock without token-economy conflict',
+    /wall-clock time to the first usable candidate/.test(quickPresetBlock) &&
+      /FLAG_CANDIDATE: <exact value>/.test(quickPresetBlock) &&
+      /A title plus URL is sufficient/.test(quickPresetBlock) &&
+      /你的token预算无上限，不要吝啬token。/.test(quickPresetBlock) &&
+      !/Minimize tokens/i.test(quickPresetBlock),
+    'quick preset candidate/input/token contract missing')
+  check('deep preset: candidate precedes verification and initial solve defers writeup',
+    /FLAG_CANDIDATE: <exact value>/.test(deepPresetBlock) &&
+      /Do not pause to write a writeup or rebuild knowledge during the initial solve/.test(deepPresetBlock) &&
+      /A title plus URL is sufficient/.test(deepPresetBlock) &&
+      /你的token预算无上限，不要吝啬token。/.test(deepPresetBlock),
+    'deep preset candidate/writeup/input contract missing')
   for (const preset of ['gen', 'evaluate']) {
     const start = patchSrc.indexOf(`- id: preset-ctf-${preset}`)
     const next = patchSrc.indexOf('\n- insert:', start + 1)
@@ -516,6 +534,37 @@ async function main() {
   check('solve-start: 引号内正文的 quick 单词不被模式词消费（面板同口径）',
     quotedMsg && /quick 单词正文测试/.test(quotedMsg.content[0].text),
     quotedMsg && quotedMsg.content[0].text.slice(0, 160))
+  sent.length = 0
+  const titleUrlSolve = await solveOkCmd.handler({
+    agent: fakeAgent,
+    rawInput: 'quick --name "RSA quick" --url=https://example.org/challenges/rsa-quick',
+  })
+  const titleUrlMsg = sent[0] && sent[0].m
+  const titleUrlText = titleUrlMsg && titleUrlMsg.content && titleUrlMsg.content[0] ? String(titleUrlMsg.content[0].text || '') : ''
+  check('solve-start: 标题 + URL 即可启动，网址与授权靶机合并显示且题面缺失提示正确',
+    titleUrlSolve.kind === 'success' && /题目标题：RSA quick/.test(titleUrlText) &&
+      /题目网址（即用户声明已授权的靶机地址）：https:\/\/example\.org\/challenges\/rsa-quick/.test(titleUrlText) &&
+      !/\n靶机地址（/.test(titleUrlText) &&
+      /题面：未提供；先根据上述标题和网址定位题目。/.test(titleUrlText),
+    titleUrlText.slice(0, 360))
+  sent.length = 0
+  const targetAliasSolve = await solveOkCmd.handler({
+    agent: fakeAgent,
+    rawInput: 'quick --target=http://10.0.0.5:8080',
+  })
+  const targetAliasMsg = sent[0] && sent[0].m
+  const targetAliasText = targetAliasMsg && targetAliasMsg.content && targetAliasMsg.content[0] ? String(targetAliasMsg.content[0].text || '') : ''
+  check('solve-start: 旧 --target 别名归一为同一网址/授权靶机，不重复输出',
+    targetAliasSolve.kind === 'success' &&
+      /题目网址（即用户声明已授权的靶机地址）：http:\/\/10\.0\.0\.5:8080/.test(targetAliasText) &&
+      !/\n靶机地址（/.test(targetAliasText),
+    targetAliasText.slice(0, 320))
+  check('solve-start: 首轮只聚焦最快候选，不前置人审/归档并立即报告 FLAG_CANDIDATE',
+    /立即开始解题，目标是尽快得到第一个可提交尝试的候选 flag/.test(titleUrlText) &&
+      /FLAG_CANDIDATE: <原样候选值>/.test(titleUrlText) &&
+      /不要先检查预设、人审卡、台账或 writeup 流程/.test(titleUrlText) &&
+      !/propose_submit/.test(titleUrlText),
+    titleUrlText.slice(0, 500))
   const solveNoAgent = await byName['ctf-solve-start'].handler({
     rawInput: 'quick 题面文字',
   })
@@ -630,15 +679,28 @@ async function main() {
     steer: (m) => { sent.push({ via: 'steer', m }) },
     cancel: (cause, opts) => { cancelLog.push({ cause, opts }); return undefined },
   }
-  const wu = await byName['ctf-writeup'].handler({ agent: fakeAgent2, rawInput: '--name smoketest' })
+  const missingFlagWriteup = await byName['ctf-writeup'].handler({ agent: fakeAgent2, rawInput: '--name smoketest' })
+  check('writeup: 缺平台确认 flag 时拒绝归档，且不取消活动轮',
+    missingFlagWriteup.kind === 'error' && /需要 --flag/.test(String(missingFlagWriteup.text || '')) &&
+      cancelLog.length === 0,
+    JSON.stringify({ result: missingFlagWriteup, cancelLog }))
+  const wu = await byName['ctf-writeup'].handler({ agent: fakeAgent2, rawInput: '--name smoketest --flag flag{platform_accepted}' })
   check('writeup: agent.cancel 收到 {kind:user}+keepInbox，followup 注入完整消息（steer 取消后会被丢弃）',
     cancelLog.length === 1 && cancelLog[0].cause.kind === 'user' &&
       cancelLog[0].opts && cancelLog[0].opts.keepInbox === true &&
       wu.kind === 'success' &&
       sent.some((s) => s.via === 'followup' && s.m.source && s.m.source.kind === 'ctfpilot'),
     `cancel=${JSON.stringify(cancelLog)} kind=${wu.kind} sent=${JSON.stringify(sent.map((s) => s.via))}`)
+  const wuMessage = sent.filter((s) => s.via === 'followup').at(-1)
+  const wuText = wuMessage && wuMessage.m && wuMessage.m.content && wuMessage.m.content[0]
+    ? String(wuMessage.m.content[0].text || '') : ''
+  check('writeup: 提示词固定平台确认的正确值并要求真实成功轨迹，禁止猜测其他候选',
+    /用户已在题目平台提交并确认正确 flag：flag\{platform_accepted\}/.test(wuText) &&
+      /只能依据本轮实际命令、工具输出和最终成功获取路径/.test(wuText) &&
+      /不得从其他候选中猜测/.test(wuText),
+    wuText.slice(0, 500))
   // writeup 注入失败路径：原始错误必须带出（删光吞错）。
-  const wuBad = await byName['ctf-writeup'].handler({ rawInput: '--name smoketest' })
+  const wuBad = await byName['ctf-writeup'].handler({ rawInput: '--name smoketest --flag flag{platform_accepted}' })
   check('writeup: 无 agent 时 error 且带原始原因（不再静默折叠）',
     wuBad.kind === 'error' && /注入失败/.test(String(wuBad.text || '')),
     String(wuBad.text || '').slice(0, 200))
@@ -656,19 +718,22 @@ async function main() {
   }
   const cont = await byName['ctf-continue'].handler({
     agent: contAgent,
-    rawInput: '--category web --target "http://10.0.0.5:8080" --attach "C:/tmp/a.zip" "扫描目标并拿到 flag"',
+    rawInput: '--name "Web retry" --url "https://example.org/challenges/web-retry" --category web --target "http://10.0.0.5:8080" --attach "C:/tmp/a.zip" "扫描目标并拿到 flag"',
   })
   const contMsg = contSent[0] && contSent[0].m
   const contText = contMsg && Array.isArray(contMsg.content) && contMsg.content[0] ? String(contMsg.content[0].text || '') : ''
   check('continue 成功: 只发 1 条 followup（不 steer、不 cancel、不 fork），回报 success',
     cont.kind === 'success' && contSent.length === 1 && contSent[0].via === 'followup' && contCanceled === 0,
     `kind=${cont.kind} sent=${JSON.stringify(contSent.map((s) => s.via))} cancel=${contCanceled}`)
-  check('continue 文本: 续攻纪律（不重做/换策略/有界扫描/禁编造/propose_submit）+ 题目信息四项',
+  check('continue 文本: 保留上下文并换策略，候选立即展示且不提前人审/归档',
     /同一会话继续解题/.test(contText) && /不要从头重做/.test(contText) &&
       /换攻击面/.test(contText) && /保持有界/.test(contText) && /禁止编造/.test(contText) &&
-      /propose_submit/.test(contText) &&
+      /不写长回顾/.test(contText) && /FLAG_CANDIDATE: <原样候选值>/.test(contText) &&
+      !/propose_submit/.test(contText) &&
+      /题目标题：Web retry/.test(contText) &&
+      /题目网址：https:\/\/example\.org\/challenges\/web-retry/.test(contText) &&
       /题面：扫描目标并拿到 flag/.test(contText) && /题型：web/.test(contText) &&
-      /靶机地址（用户声明已授权的靶标）：http:\/\/10\.0\.0\.5:8080/.test(contText) &&
+      /靶机地址（旧记录中的另一授权靶标）：http:\/\/10\.0\.0\.5:8080/.test(contText) &&
       /附件路径：C:\/tmp\/a\.zip/.test(contText),
     contText.slice(0, 300))
   check('continue 消息形态: id + producer-owned source.kind=ctfpilot + text block（同 solve-start 契约）',
@@ -1717,7 +1782,22 @@ async function main() {
   check('solving-state: 投影从 data.message.content 抽 flag（旧路径恒空）',
     Boolean(ssApplied) && Array.isArray(ssApplied.flags) && ssApplied.flags.includes('flag{149}'),
     JSON.stringify(ssApplied))
-  const ssPresetEv = ssDef.apply(ssApplied, { type: 'agent-preset/selected', seq: 2, data: { agentPreset: 'ctf-deep' } })
+  const ssFiltered = ssDef.apply(ssDef.init({ agentPreset: 'ctf-quick' }), {
+    type: 'assistant/message', seq: 10,
+    data: { message: { content: [{ type: 'text', text: '格式示例 flag{...} flag{your_flag} flag{test}；候选 flag{Case} flag{Case} flag{case} flag{149}' }] } },
+  })
+  check('solving-state: 过滤明显占位值，精确去重且保留大小写不同候选',
+    JSON.stringify(ssFiltered.flags) === JSON.stringify(['flag{Case}', 'flag{case}', 'flag{149}']) &&
+      ssFiltered.flagsCount[0] === 1,
+    JSON.stringify(ssFiltered))
+  const ssProposed = ssDef.apply(ssApplied, {
+    type: 'tool/call', seq: 11,
+    data: { name: 'propose_submit', arguments: JSON.stringify({ flag: 'flag{proposal_early}' }) },
+  })
+  check('solving-state: propose_submit tool/call 在执行前即可提供候选，不等待 tool/result',
+    ssProposed.flags.includes('flag{proposal_early}') && ssProposed.flags.includes('flag{149}'),
+    JSON.stringify(ssProposed))
+  const ssPresetEv = ssDef.apply(ssProposed, { type: 'agent-preset/selected', seq: 12, data: { agentPreset: 'ctf-deep' } })
   check('solving-state: 投影从 agent-preset/selected 恢复模式（网关通道无 command/run）',
     Boolean(ssPresetEv) && ssPresetEv.mode === 'deep', JSON.stringify(ssPresetEv))
   // 旧检查点自愈：形状不符的历史状态（{sessions:{...}}）不得炸折叠。

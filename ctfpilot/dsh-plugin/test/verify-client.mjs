@@ -123,6 +123,19 @@ function findByClass(root, want) {
   return hit
 }
 
+/** 按 id 深度查找表单控件。 */
+function findById(root, want) {
+  let hit = null
+  function walk(el) {
+    if (hit || !el || typeof el !== 'object' || el.type === 'style') return
+    if (Array.isArray(el)) { for (const c of el) walk(c); return }
+    if (el.props && el.props.id === want) { hit = el; return }
+    for (const c of el.children || []) walk(c)
+  }
+  walk(expand(root))
+  return hit
+}
+
 /** 收集全部匹配 className 的后代元素（按文档序）。 */
 function findAllByClass(root, want) {
   const out = []
@@ -285,6 +298,7 @@ let ablationNextPlanId = '' // 非空时下一次 plan 返回该新 trial，并�
 let ablationPlanCreatedId = '' // 已由 plan 创建的新 trial；验证创建后自动选中
 let refineSwarmFixture = null // 并行消融矩阵：{list, detail}，详情由测试模拟 Host 台账推进
 let refineSwarmDispatchHandler = null // ablate 注入桩：可模拟单条失败、独立 sid 与 retry 命令
+let solvingStateFixture = null // /ctf-solving-state 权威快照；null 返回空 sessions
 const ablationDetailRequests = []
 
 
@@ -394,6 +408,9 @@ function fakeRemoteExecute(sessionId, line) {
     return Promise.resolve(ablationEnvelope(JSON.stringify({
       trial: ablationPlanCreatedId, kind: 'evolve', target: 'plugin-uiux', status: 'drafting',
     })))
+  }
+  if (String(line).startsWith('/ctf-solving-state')) {
+    return Promise.resolve({ ok: true, value: { commandId: `cmd-${remoteCalls.length}`, result: { kind: 'success', text: JSON.stringify(solvingStateFixture || { sessions: {} }) } } })
   }
   if (String(line).startsWith('/ctf-continue')) {
     // Host 真实口径（2026-11-25 用户方案）：不切预设、不 fork，直接在原会话
@@ -1508,7 +1525,7 @@ check('双源恢复: broken 开关复位后重挂拉回双卡数据并重建缓�
  *             只收 workspaceId 单参；④ 任一步失败降级为当前会话且显式提示。
  * ------------------------------------------------------------------ */
 
-const wsCalls = { createDirectory: [], create: [], createSession: [], open: [], openSession: [], forkSession: [] }
+const wsCalls = { createDirectory: [], create: [], createSession: [], rename: [], open: [], openSession: [], forkSession: [] }
 let sessListSnap = { ids: [], byId: {}, current: undefined, phase: 'ready' } // sessions 列表快照（零会话段重置）
 const wsStub = {
   listDirectory: async () => ({ path: 'C:/Users/mock', home: 'C:/Users/mock', entries: [], crumbs: [] }),
@@ -1525,6 +1542,7 @@ let reuseList = { items: [{ workspaceId: 'ws-home', title: 'Home', path: 'C:/Use
 const sessionsStub = {
   // 官方 New Session 同款 API：建会话（层1/层2 都走它）
   create: async (opts) => { wsCalls.createSession.push(opts); return 'sess-new-1' },
+  binding: (sid) => ({ session: { rename: async (title) => { wsCalls.rename.push({ sid, title }); return { ok: true } } } }),
   open: (sid) => { wsCalls.open.push(sid) },
   list: { getSnapshot: () => sessListSnap, subscribe: () => () => {} },
 }
@@ -1542,7 +1560,7 @@ plugin.apply(ctx)
 
 React.reset()
 remoteCalls.length = 0
-wsCalls.createDirectory.length = 0; wsCalls.create.length = 0; wsCalls.createSession.length = 0
+wsCalls.createDirectory.length = 0; wsCalls.create.length = 0; wsCalls.createSession.length = 0; wsCalls.rename.length = 0
 wsCalls.open.length = 0; wsCalls.openSession.length = 0
 
 /** 挂载面板并切到「开始解题」标签，返回该帧元素树。 */
@@ -1556,11 +1574,14 @@ React.render(Panel, { t })
 await flushat() // dashboard 异步落地后标签栏才上屏
 clickTab(React.render(Panel, { t }), '开始解题')
 
-// 填题面（受控 textarea；onChange 后重渲染取最新闭包）
+// 只填标题和网址（受控 input；每次 onChange 后重渲染取最新闭包）。
 const sf0 = openSolveTab()
-const areaTa = findByClass(sf0, 'ctfp-input-area')
-if (!areaTa || typeof areaTa.props.onChange !== 'function') throw new Error('challenge textarea not found')
-areaTa.props.onChange({ target: { value: '题目：解出 flag{mock_case}' } })
+const nameInput = findById(sf0, 'ctfp-solve-name')
+if (!nameInput || typeof nameInput.props.onChange !== 'function') throw new Error('challenge name input not found')
+nameInput.props.onChange({ target: { value: 'RSA 快速候选' } })
+const urlInput = findById(openSolveTab(), 'ctfp-solve-url')
+if (!urlInput || typeof urlInput.props.onChange !== 'function') throw new Error('challenge URL input not found')
+urlInput.props.onChange({ target: { value: 'https://example.org/challenges/rsa-quick' } })
 
 // 点「开始解题」主按钮 → 走 listDirectory → createDirectory → create → connectWorkspace
 const startBtn = findAllByClass(openSolveTab(), 'ctfc-btn--primary')
@@ -1587,7 +1608,22 @@ check('开始解题: sessions.open 聚焦新会话 sess-new-1（openSession 兑�
 check('开始解题: /ctf-solve-start 发往新会话 sess-new-1（网关 POST + sid）',
   remoteCalls.some((c) => c.sessionId === 'sess-new-1' && c.method === 'POST' && /^\/ctf-solve-start quick /.test(String(c.line))),
   JSON.stringify(remoteCalls.slice(-3)))
-check('开始解题: 成功提示上屏', htmlOf(openSolveTab()).includes('已完成'))
+const titleOnlyStart = remoteCalls.find((c) => c.sessionId === 'sess-new-1' && String(c.line).startsWith('/ctf-solve-start'))
+check('开始解题: 只有标题和网址也可启动，命令不伪造题面、附件或重复靶机参数',
+  Boolean(titleOnlyStart) && titleOnlyStart.line.includes('--name "RSA 快速候选"') &&
+    titleOnlyStart.line.includes('--url https://example.org/challenges/rsa-quick') &&
+    !titleOnlyStart.line.includes('--target') &&
+    !titleOnlyStart.line.includes('--attach') && !titleOnlyStart.line.includes('mock_case'),
+  titleOnlyStart ? titleOnlyStart.line : 'no solve-start call')
+check('开始解题: 题目网址与授权靶机合并为一个输入项',
+  htmlOf(sf0).includes('题目网址（即授权靶机地址）') &&
+    !htmlOf(sf0).includes('题型与靶机（可选）') &&
+    !htmlOf(sf0).includes('IP 或域名，仅填写已授权目标'),
+  htmlOf(sf0).slice(0, 500))
+check('开始解题: 新对话创建后按题目标题重命名',
+  wsCalls.rename.some((r) => r.sid === 'sess-new-1' && r.title === 'RSA 快速候选'),
+  JSON.stringify(wsCalls.rename))
+check('开始解题: 成功提示上屏', htmlOf(openSolveTab()).includes('已开始解题'))
 
 // —— 固定 CTF-worker 复用：列表里已有 CTF-worker → 不建不注册直接用 ——
 // （2026-11-20 用户令：只建唯一 CTF-worker，已存在则直接复用。）
@@ -1690,7 +1726,40 @@ check('零会话: 强制刷新走网关 GET 且无 sid（数据读取零会话�
   JSON.stringify(remoteCalls.slice(-3)))
 check('零会话: 「开始解题」表单仍可渲染（不因无会话被空态拦截）',
   (() => {
-    clickTab(React.render(Panel, { t }), '开始解题')
+clickTab(React.render(Panel, { t }), '开始解题')
+
+const sfDesign = openSolveTab()
+const sfDesignHtml = htmlOf(sfDesign)
+check('开始解题 UI: 具备语义化主标题、任务标识与一句式副标题',
+  Boolean(findByClass(sfDesign, 'ctfp-solve-eyebrow')) &&
+    sfDesignHtml.includes('CTFPILOT · 新建任务') &&
+    sfDesignHtml.includes('填写标题和网址即可开题；题面与附件可稍后补充。') &&
+    !sfDesignHtml.includes('模式切换的是新对话') && !sfDesignHtml.includes('点「开始解题」默认新建'))
+check('开始解题 UI: 标题和网址字段存在，题面明确标为可选',
+  Boolean(findById(sfDesign, 'ctfp-solve-name')) && Boolean(findById(sfDesign, 'ctfp-solve-url')) &&
+    sfDesignHtml.includes('用于会话命名') && sfDesignHtml.includes('标题 + 网址即可启动'))
+check('开始解题 UI: 主内容区与设置侧栏分离，题型默认折叠',
+  Boolean(findByClass(sfDesign, 'ctfp-solve-main')) && Boolean(findByClass(sfDesign, 'ctfp-solve-side')) &&
+    (() => { const more = findByClass(sfDesign, 'ctfp-solve-more'); return more && more.type === 'details' && !more.props.open })())
+const solveCatSelect = findById(sfDesign, 'ctfp-solve-cat')
+check('开始解题 UI: 题型使用领域分组下拉框，默认不指定且不提供自由文本输入',
+  Boolean(solveCatSelect) && solveCatSelect.type === 'select' &&
+    sfDesignHtml.includes('不指定题型') && sfDesignHtml.includes('CTF 夺旗') &&
+    sfDesignHtml.includes('密码学') && sfDesignHtml.includes('数据脱敏与去标识化') &&
+    !sfDesignHtml.includes('如 crypto / web / pwn'))
+if (!solveCatSelect) throw new Error('solve category select not found')
+solveCatSelect.props.onChange({ target: { value: 'crypto' } })
+const sfCatPicked = openSolveTab()
+check('开始解题 UI: 下拉选择题型后写回引擎 category id',
+  findById(sfCatPicked, 'ctfp-solve-cat').props.value === 'crypto')
+findById(sfCatPicked, 'ctfp-solve-cat').props.onChange({ target: { value: '' } })
+check('开始解题 UI: 快解与深度解析使用可点选模式卡',
+  findAllByClass(sfDesign, 'ctfp-mode-option').length === 2 &&
+    findAllByClass(sfDesign, 'ctfp-mode-option--on').length === 1 &&
+    sfDesignHtml.includes('优先速度，先尝试已知打法') && sfDesignHtml.includes('深入分析，调用完整工具链'))
+check('开始解题 UI: 附件按钮文案完整，主按钮有独立行动区',
+  findAllByClass(sfDesign, 'ctfp-btn').some((b) => String(b.children[0]) === '选择目录') &&
+    Boolean(findByClass(sfDesign, 'ctfp-solve-actions')) && Boolean(findByClass(sfDesign, 'ctfp-solve-submit')))
     return Boolean(grabComponent(React.render(Panel, { t }), (n) => /SolveForm/.test(n)))
   })())
 
@@ -1951,6 +2020,7 @@ check('面板缓存: 拉取成功后持久化到 localStorage（panels.v1，重�
 
 const boardEntry = (over) => ({
   mode: 'quick', cat: 'web', target: 'http://10.0.0.5:8080',
+  name: 'Web 靶机续攻', url: 'https://example.org/challenges/web-retry',
   attaches: ['C:/tmp/a.zip'], body: '帮我扫这个站并拿到 flag',
   startedAt: Date.now(), running: false, flags: [], status: 'running',
   ...over,
@@ -1967,6 +2037,13 @@ async function openSolvingBoardPanel() {
 function findButtonByText(root, label) {
   return findAllByClass(root, 'ctfp-btn')
     .find((b) => b.type === 'button' && String(Array.isArray(b.children) ? b.children[0] : '') === label)
+}
+
+/** 从主面板原始树先展开 SolvingBoard，再取尚未执行的 SolveCardInner。 */
+function solveCardComponent(panelFrame) {
+  const boardComp = grabComponent(panelFrame, (n) => /SolvingBoard/.test(n))
+  if (!boardComp) return null
+  return grabComponent(React.render(boardComp.type, boardComp.props), (n) => /SolveCardInner/.test(n))
 }
 
 // SolvingBoard 的 4s 轮询在 React 桩里拿不到 cleanup（useEffect 返回值被丢弃），
@@ -1990,12 +2067,20 @@ if (!confirmBtnA) throw new Error('确认执行 button missing')
 confirmBtnA.props.onClick({ stopPropagation() {} })
 await flushat()
 const contCall = remoteCalls.find((c) => String(c.line).startsWith('/ctf-continue'))
+const contRestoreCall = remoteCalls.find((c) => String(c.line).startsWith('/ctf-ensure-workspace'))
+check('续攻: 聚焦原会话前先幂等恢复固定 CTF-worker 实体目录',
+  Boolean(contRestoreCall) && contRestoreCall.line.includes('C:/Users/mock/CTF-worker') &&
+    contRestoreCall.method === 'POST' &&
+    remoteCalls.indexOf(contRestoreCall) < remoteCalls.indexOf(contCall),
+  JSON.stringify(remoteCalls.map((c) => c.line)))
 check('续攻: 确认后先聚焦原会话再发 /ctf-continue，且绝不 fork 新会话',
   Boolean(contCall) && wsCalls.forkSession.length === 0 && wsCalls.open.includes('sess-board-1'),
   `calls=${JSON.stringify(remoteCalls.map((c) => c.line))} open=${JSON.stringify(wsCalls.open)} fork=${wsCalls.forkSession.length}`)
 check('续攻: 命令带齐题面/分类/靶机/附件且 sid 指向原会话',
   Boolean(contCall) && contCall.sessionId === 'sess-board-1' && contCall.method === 'POST' &&
     contCall.line.includes('--category web') &&
+    contCall.line.includes('--name "Web 靶机续攻"') &&
+    contCall.line.includes('--url https://example.org/challenges/web-retry') &&
     contCall.line.includes('--target') && contCall.line.includes('10.0.0.5') &&
     contCall.line.includes('--attach') && contCall.line.includes('a.zip') &&
     contCall.line.includes('扫这个站'),
@@ -2017,6 +2102,27 @@ const unsolvedBtnA3 = findButtonByText(boardA3, '未解出')
 check('续攻: 一轮结束（running=false）后「未解出」按钮重新可点（支持多轮续攻）',
   Boolean(unsolvedBtnA3) && unsolvedBtnA3.props.disabled === false,
   unsolvedBtnA3 ? `disabled=${unsolvedBtnA3.props.disabled}` : 'button missing')
+// —— 工作区实体目录恢复失败：必须在续攻前显式失败，不能唤醒坏 cwd 会话 ——
+ensureWorkspaceBroken = true
+remoteCalls.length = 0
+lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: { 'sess-board-1': boardEntry() } }))
+React.reset()
+const boardWs = await openSolvingBoardPanel()
+const unsolvedBtnWs = findButtonByText(boardWs, '未解出')
+if (!unsolvedBtnWs) throw new Error('未解出 button missing (workspace recovery case)')
+unsolvedBtnWs.props.onClick({ stopPropagation() {} })
+const boardWs2 = React.render(Panel, { t })
+const confirmBtnWs = findButtonByText(boardWs2, '确认执行')
+if (!confirmBtnWs) throw new Error('确认执行 button missing (workspace recovery case)')
+confirmBtnWs.props.onClick({ stopPropagation() {} })
+await flushat()
+const boardWsFail = htmlOf(React.render(Panel, { t }))
+check('续攻: 工作区恢复失败显式上屏且不发送 /ctf-continue',
+  boardWsFail.includes('固定工作区目录恢复失败') && boardWsFail.includes('ensure-workspace boom') &&
+    !remoteCalls.some((c) => String(c.line).startsWith('/ctf-continue')),
+  boardWsFail.slice(0, 260))
+ensureWorkspaceBroken = false
+
 // —— 失败路径：注入失败必须显式上屏（旧实现静默吞掉）——
 continueBroken = true
 lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: { 'sess-board-1': boardEntry() } }))
@@ -2071,6 +2177,141 @@ check('状态行: 「跳转到该对话」按钮归位操作行（acts 内，不
         .filter(Boolean)
         .some((k) => String((Array.isArray(k.children) ? k.children[0] : k.children) || '') === '跳转到该对话')),
   'jump button not in acts row')
+
+/* ------------------------------------------------------------------ *
+ * 9.7 候选 flag：权威快照幂等、真实值复制、正确值归档与标题摘要
+ * ------------------------------------------------------------------ */
+
+check('候选轮询: 0.8 秒间隔且带防重入/乱序响应保护',
+  /setInterval\(\(\) => \{ void poll\(\) \}, 800\)/.test(cssText) &&
+    /if \(disposed \|\| inFlight\) return/.test(cssText) && /seq < appliedSeq/.test(cssText))
+
+const fullBriefMarker = 'FULL_BRIEF_MUST_NOT_LEAK_INTO_CARD_TITLE'
+lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: {
+  'sess-candidates': boardEntry({
+    name: '候选复制专项', url: 'https://example.org/challenges/candidates', body: fullBriefMarker,
+    running: true, status: 'running', flags: [{ f: 'flag{first}', n: 1 }],
+  }),
+} }))
+solvingStateFixture = { sessions: { 'sess-candidates': {
+  running: false, flags: ['flag{first}', 'flag{Second}'], flagsCount: [4, 2],
+} } }
+React.reset()
+remoteCalls.length = 0
+let candidateBoard = await openSolvingBoardPanel()
+await flushat()
+candidateBoard = React.render(Panel, { t })
+await flushat()
+const candidateHtml = htmlOf(candidateBoard)
+check('候选卡片: 展示实际候选值且只显示题目标题，不展开整段题面',
+  candidateHtml.includes('候选复制专项') && candidateHtml.includes('flag{first}') &&
+    candidateHtml.includes('flag{Second}') && !candidateHtml.includes(fullBriefMarker) &&
+    !candidateHtml.includes('×4') && !candidateHtml.includes('×2'),
+  candidateHtml.slice(0, 500))
+let candidateStored = JSON.parse(String(lsStore.get('ctfpilot.solveboard.v1') || '{}'))
+check('候选快照: 采用 Host 权威计数且保持候选原值与大小写',
+  candidateStored.sessions['sess-candidates'].flags.length === 2 &&
+    candidateStored.sessions['sess-candidates'].flags[0].f === 'flag{first}' &&
+    candidateStored.sessions['sess-candidates'].flags[0].n === 4 &&
+    candidateStored.sessions['sess-candidates'].flags[1].f === 'flag{Second}' &&
+    candidateStored.sessions['sess-candidates'].flags[1].n === 2 &&
+    candidateStored.sessions['sess-candidates'].running === false,
+  JSON.stringify(candidateStored.sessions['sess-candidates']))
+React.render(Panel, { t })
+await flushat()
+candidateStored = JSON.parse(String(lsStore.get('ctfpilot.solveboard.v1') || '{}'))
+check('候选快照: 相同快照重复到达幂等，不重复累加计数',
+  candidateStored.sessions['sess-candidates'].flags.length === 2 &&
+    candidateStored.sessions['sess-candidates'].flags.every((f, i) => f.n === [4, 2][i]),
+  JSON.stringify(candidateStored.sessions['sess-candidates'].flags))
+
+const copiedFlags = []
+let copyPropagationStopped = false
+const navigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+Object.defineProperty(globalThis, 'navigator', {
+  configurable: true,
+  value: { clipboard: { writeText: async (value) => { copiedFlags.push(value) } } },
+})
+try {
+  candidateBoard = React.render(Panel, { t })
+  const copyButtons = findAllByClass(candidateBoard, 'ctfp-candidate__copy')
+  check('候选复制: 每个候选都有独立复制按钮，最新候选排在最前',
+    copyButtons.length === 2 && copyButtons[0].props['data-flag'] === 'flag{Second}',
+    copyButtons.map((b) => b.props['data-flag']).join(','))
+  copyButtons[0].props.onClick({ stopPropagation() { copyPropagationStopped = true } })
+  await flushat()
+  check('候选复制: 写入真实候选原值并阻止整卡跳转冒泡',
+    copiedFlags.length === 1 && copiedFlags[0] === 'flag{Second}' && copyPropagationStopped,
+    JSON.stringify({ copiedFlags, copyPropagationStopped }))
+
+  const candidateComp = solveCardComponent(React.render(Panel, { t }))
+  if (!candidateComp) throw new Error('candidate SolveCardInner missing')
+  const candidateCard = React.render(candidateComp.type, candidateComp.props)
+  findButtonByText(candidateCard, '已解出').props.onClick({ stopPropagation() {} })
+  const chooseFrame = React.render(candidateComp.type, candidateComp.props)
+  const correctSelect = findAllByClass(chooseFrame, 'ctfp-filter-sel')
+    .find((el) => el.type === 'select')
+  check('已解出: 多候选时要求用户选择正确值，而非默认取最新候选',
+    Boolean(correctSelect) && findButtonByText(chooseFrame, '确认执行').props.disabled === true,
+    htmlOf(chooseFrame).slice(0, 500))
+  correctSelect.props.onChange({ target: { value: 'flag{first}' } })
+  const confirmCorrect = findButtonByText(React.render(candidateComp.type, candidateComp.props), '确认执行')
+  confirmCorrect.props.onClick({ stopPropagation() {} })
+  await flushat()
+  const writeupCall = remoteCalls.filter((c) => String(c.line).startsWith('/ctf-writeup')).at(-1)
+  candidateStored = JSON.parse(String(lsStore.get('ctfpilot.solveboard.v1') || '{}'))
+  check('已解出: writeup 使用用户选定的正确 flag，并保存 confirmedFlag',
+    Boolean(writeupCall) && writeupCall.sessionId === 'sess-candidates' &&
+      writeupCall.line.includes('--flag flag{first}') &&
+      !writeupCall.line.includes('--flag flag{Second}') &&
+      candidateStored.sessions['sess-candidates'].confirmedFlag === 'flag{first}' &&
+      candidateStored.sessions['sess-candidates'].status === 'solved',
+    JSON.stringify({ writeupCall, entry: candidateStored.sessions['sess-candidates'] }))
+} finally {
+  if (navigatorDescriptor) Object.defineProperty(globalThis, 'navigator', navigatorDescriptor)
+  else delete globalThis.navigator
+}
+
+// 单候选自动填入；无候选必须允许平台确认后的手工值。
+lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: {
+  'sess-single': boardEntry({ name: '单候选', flags: [{ f: 'flag{only_one}', n: 1 }] }),
+} }))
+solvingStateFixture = { sessions: {} }
+React.reset()
+const singleBoard = await openSolvingBoardPanel()
+const singleComp = solveCardComponent(singleBoard)
+const singleCard = React.render(singleComp.type, singleComp.props)
+findButtonByText(singleCard, '已解出').props.onClick({ stopPropagation() {} })
+const singleConfirmFrame = React.render(singleComp.type, singleComp.props)
+check('已解出: 单候选默认选中且可直接确认',
+  findButtonByText(singleConfirmFrame, '确认执行').props.disabled === false &&
+    htmlOf(singleConfirmFrame).includes('flag{only_one}'))
+findButtonByText(singleConfirmFrame, '确认执行').props.onClick({ stopPropagation() {} })
+await flushat()
+check('已解出: 单候选 writeup 自动携带唯一正确值',
+  remoteCalls.some((c) => String(c.line).startsWith('/ctf-writeup') && String(c.line).includes('--flag flag{only_one}')))
+
+lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: {
+  'sess-manual': boardEntry({ name: '手工正确值', flags: [] }),
+} }))
+React.reset()
+const manualBoard = await openSolvingBoardPanel()
+const manualComp = solveCardComponent(manualBoard)
+const manualCard = React.render(manualComp.type, manualComp.props)
+findButtonByText(manualCard, '已解出').props.onClick({ stopPropagation() {} })
+let manualFrame = React.render(manualComp.type, manualComp.props)
+const manualInput = findAllByClass(manualFrame, 'ctfp-search').find((el) => el.type === 'input')
+check('已解出: 无候选时提供手工输入，空值不可确认',
+  Boolean(manualInput) && findButtonByText(manualFrame, '确认执行').props.disabled === true)
+manualInput.props.onChange({ target: { value: 'flag{platform_accepted}' } })
+manualFrame = React.render(manualComp.type, manualComp.props)
+findButtonByText(manualFrame, '确认执行').props.onClick({ stopPropagation() {} })
+await flushat()
+check('已解出: 手工正确值进入 writeup 命令',
+  remoteCalls.some((c) => String(c.line).startsWith('/ctf-writeup') && String(c.line).includes('--flag flag{platform_accepted}')))
+
+solvingStateFixture = null
+lsStore.set('ctfpilot.solveboard.v1', JSON.stringify({ version: 1, sessions: {} }))
 
 globalThis.setInterval = realSetInterval
 

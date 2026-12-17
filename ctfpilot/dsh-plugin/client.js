@@ -430,27 +430,37 @@ window.__ModuleLoader__.load({
       // —— 三界面：解题表单 / 正在解题状态板 / 工具管理 ——
       'modeQuick': '快解',
       'modeDeep': '深度解析',
+      'modeQuickHint': '优先速度，先尝试已知打法',
+      'modeDeepHint': '深入分析，调用完整工具链',
+      'formEyebrow': 'CTFPILOT · 新建任务',
       'formTitle': '开始解题',
-      'formSub': '选好模式与题面：默认新建工作区+对话并自动应用所选模式预设，再注入题面开始解题',
-      'formMode': '模式',
-      'formNewSessionNote': '点「开始解题」默认新建工作区与对话，自动应用所选模式的 agent 预设，再注入题面开始解题',
-      'formModeNote': '模式切换的是新对话的 agent 预设：快解＝竞赛口径；深度解析＝实验室口径（含委派 / web / 目标管理工具）；新建工作区+对话时预设直接应用在该新对话上',
+      'formSub': '填写标题和网址即可开题；题面与附件可稍后补充。',
+      'formName': '题目标题',
+      'formNameRule': '用于会话命名',
+      'formNamePh': '如：NSSCTF · BabyRSA',
+      'formUrl': '题目网址（即授权靶机地址）',
+      'formUrlRule': '标题 + 网址即可启动；仅填写已授权目标',
+      'formUrlPh': 'https://… 或 http://IP:端口',
+      'formMode': '解题模式',
       'formBody': '题面',
-      'formBodyPh': '粘贴题目描述（也可只填附件路径）',
-      'formAttach': '附件路径',
-      'formAttachPh': '多个路径用 ; 或换行分隔；也可以直接把文件拖进来',
-      'formAttachPick': '选择…',
-      'formCat': '题型（可选）',
-      'formCatPh': '如 crypto / web / pwn …',
-      'formTarget': '靶机地址（可选，扫描/连接类题目强烈建议填写）',
-      'formTargetPh': '如 127.0.0.1 / 192.168.1.10 / example.com —— 只填你已授权的靶标',
+      'formBodyRule': '可选',
+      'formBodyPh': '粘贴题目描述、已知条件或关键线索…',
+      'formAttach': '附件 / 题目目录',
+      'formAttachHint': '支持拖入文件或粘贴多个路径',
+      'formAttachPh': '粘贴路径，多个路径用 ; 或换行分隔',
+      'formAttachPick': '选择目录',
+      'formMore': '题型（可选）',
+      'formCat': '题型',
+      'formCatNone': '不指定题型',
+      'formSessionNote': '将在 CTF-worker 中新建对话',
       'formStart': '开始解题',
-      'formStartBusy': '正在切换预设并注入题面…',
-      'formShortWarn': '题面只有几个字、也没有附件路径——看起来不是有效题目。确定开跑吗？（占位/测试请点取消，避免 agent 全盘搜索白烧时钟）',
-      'formShortGo': '就是测试，开跑',
-      'formShortCancel': '取消',
-      'formStarted': '已完成：已按所选模式切换本会话的 agent 预设，题面已注入，模型已开始解题。可在「正在解题」标签查看实时进度。',
-      'formNeedInput': '请至少填写「题面」或「附件路径」之一。',
+      'formStartBusy': '正在创建对话并启动…',
+      'formShortWarn': '题面很短且没有附件，可能无法有效解题。仍要开始吗？',
+      'formShortGo': '仍要开始',
+      'formShortCancel': '返回修改',
+      'formStarted': '已开始解题，可前往「正在解题」查看进度。',
+      'formNeedInput': '请填写题目标题、题目网址、题面或附件路径中的至少一项。',
+      'formRenameFail': '对话已创建，但按题目标题重命名失败：{err}',
       'formNoSession': '请先打开任意一个对话，再开始解题。',
       'formNoBridge': '当前客户端缺少会话工厂服务，无法自动开会话：请复制下方提示词，直接粘贴到对话框发送。',
       'formStartFail': '开启会话失败：检查客户端状态后重试，或直接复制下方提示词手动发送。',
@@ -510,14 +520,23 @@ window.__ModuleLoader__.load({
       'solvingEmpty': '暂无在解题的会话：用主面板的「开始解题」标签发起一题即可。',
       'solvingRunning': '运行中',
       'solvingIdle': '本轮已结束',
-      'solvingFlagsTitle': '已出现过的 Flag（只增不覆盖）',
-      'solvingNoFlags': '暂未抽到 flag',
+      'solvingFlagsTitle': '候选 flag（未经平台验证）',
+      'solvingNoFlags': '暂未发现候选',
+      'solvingFlagsHint': '复制后到题目平台提交；确认正确后再点「已解出」。',
+      'flagCopy': '复制',
+      'flagCopied': '已复制',
+      'flagCopyFail': '复制失败，请选中候选值手动复制。',
+      'confirmedFlagLabel': '平台验证正确的 flag',
+      'confirmedFlagPick': '请选择正确候选',
+      'confirmedFlagManual': '输入平台已接受的 flag',
+      'solvedNeedFlag': '请先选择或输入平台验证正确的 flag。',
       'btnSolved': '已解出',
       'btnUnsolved': '未解出',
       'startFailedBadge': '启动失败',
       'solvedQNote': '终止当前对话轮，并在同一会话上写 writeup 总结归档。',
       'unsolvedQNote': '在同一会话开新回合继续解题：上下文与进度全部保留，可换策略再攻（不迁移、不重开对话）。',
       'unsolvedWhileRunning': '对话进行中，不能标记未解出——本轮结束后再点。',
+      'unsolvedWorkspaceRestoreFail': '固定工作区目录恢复失败（{dir}）：{err}',
       'solvedMarked': '已标记解出：活动轮已终止，并在同会话请求 writeup 归档。',
       'unsolvedContinueQueued': '已标记未解出：已在同一会话开新回合继续解题（上下文与进度保留）。',
       'jumpHint': '跳转到该对话',
@@ -931,27 +950,37 @@ window.__ModuleLoader__.load({
       // —— Three UIs: solve form / live solving board / tools manager ——
       'modeQuick': 'Quick solve',
       'modeDeep': 'Deep analysis',
+      'modeQuickHint': 'Move fast with proven playbooks first',
+      'modeDeepHint': 'Go deeper with the full analysis toolchain',
+      'formEyebrow': 'CTFPILOT · NEW CHALLENGE',
       'formTitle': 'Start Solving',
-      'formSub': 'Pick mode + challenge text; by default a new workspace + conversation is created with the selected-mode preset applied, then the challenge is injected to start solving',
-      'formMode': 'Mode',
-      'formNewSessionNote': 'Clicking "Start solving" creates a new workspace + conversation by default, applies the selected mode\u2019s agent preset, then injects the challenge text to begin solving',
-      'formModeNote': 'Mode picks the conversation\u2019s agent preset: quick = contest pace (recall first, fast path, minimal round-trips); deep = lab pace (trace-driven, parallel delegation, writeup loop). When starting a new session, the preset applies directly to that conversation',
-      'formBody': 'Challenge',
-      'formBodyPh': 'Paste the challenge statement (or only attachment paths)',
-      'formAttach': 'Attachments',
-      'formAttachPh': 'Separate paths with ; or newlines; dragging a file works too',
-      'formAttachPick': 'Pick…',
-      'formCat': 'Category (optional)',
-      'formCatPh': 'e.g. crypto / web / pwn …',
-      'formTarget': 'Target host (optional; strongly recommended for scan/recon challenges)',
-      'formTargetPh': 'e.g. 127.0.0.1 / 192.168.1.10 / example.com — only targets you are authorized to test',
+      'formSub': 'A title and URL are enough to start; add the brief and attachments later if needed.',
+      'formName': 'Challenge title',
+      'formNameRule': 'Used as the conversation name',
+      'formNamePh': 'e.g. NSSCTF · BabyRSA',
+      'formUrl': 'Challenge URL (authorized target)',
+      'formUrlRule': 'Title + URL can start; use an authorized target only',
+      'formUrlPh': 'https://… or http://IP:port',
+      'formMode': 'Solving mode',
+      'formBody': 'Challenge brief',
+      'formBodyRule': 'Optional',
+      'formBodyPh': 'Paste the challenge, known facts, or useful clues…',
+      'formAttach': 'Attachments / challenge folder',
+      'formAttachHint': 'Drop files or paste multiple paths',
+      'formAttachPh': 'Paste paths, separated by ; or newlines',
+      'formAttachPick': 'Choose folder',
+      'formMore': 'Category (optional)',
+      'formCat': 'Category',
+      'formCatNone': 'No category',
+      'formSessionNote': 'A new conversation will open in CTF-worker',
       'formStart': 'Start solving',
-      'formStartBusy': 'Switching preset and injecting the challenge…',
-      'formShortWarn': 'The challenge text is only a few characters with no attachments — it does not look like a real challenge. Start anyway? (Cancel if this is just a placeholder/test, to avoid a pointless disk-wide hunt.)',
-      'formShortGo': 'Just testing — start anyway',
-      'formShortCancel': 'Cancel',
-      'formStarted': 'Done: the preset matched to the mode is active, the challenge text is injected, the model is solving — follow it on the Solving tab',
-      'formNeedInput': 'Fill in the challenge text or at least one attachment path.',
+      'formStartBusy': 'Creating a conversation and starting…',
+      'formShortWarn': 'The brief is very short and has no attachments. Start anyway?',
+      'formShortGo': 'Start anyway',
+      'formShortCancel': 'Keep editing',
+      'formStarted': 'Solving has started. Follow progress on the Solving tab.',
+      'formNeedInput': 'Provide at least one of: challenge title, URL, brief, or attachment path.',
+      'formRenameFail': 'The conversation was created, but renaming it to the challenge title failed: {err}',
       'formNoBridge': 'The client has no session factory; copy the challenge text below and paste it into the composer to send manually.',
       'formStartFail': 'Starting the session failed: retry, or copy the challenge text below and send manually.',
       'formWsFallback': 'New-workspace creation failed; continuing in the current conversation ({err}).',
@@ -1009,14 +1038,23 @@ window.__ModuleLoader__.load({
       'solvingEmpty': 'No snapshot yet: launch a challenge via the Start-Solving tab above',
       'solvingRunning': 'running',
       'solvingIdle': 'round ended',
-      'solvingFlagsTitle': 'Flags seen so far (append-only)',
-      'solvingNoFlags': 'no flag yet',
+      'solvingFlagsTitle': 'Candidate flags (not platform-verified)',
+      'solvingNoFlags': 'no candidates yet',
+      'solvingFlagsHint': 'Copy a candidate to the challenge platform. Mark solved only after it is accepted.',
+      'flagCopy': 'Copy',
+      'flagCopied': 'Copied',
+      'flagCopyFail': 'Copy failed. Select the candidate and copy it manually.',
+      'confirmedFlagLabel': 'Flag accepted by the challenge platform',
+      'confirmedFlagPick': 'Select the accepted candidate',
+      'confirmedFlagManual': 'Enter the flag accepted by the platform',
+      'solvedNeedFlag': 'Select or enter the flag accepted by the challenge platform first.',
       'btnSolved': 'Solved',
       'btnUnsolved': 'Not solved',
       'startFailedBadge': 'Start failed',
       'solvedQNote': 'Stop the active round, then ask the same conversation to write up the solution.',
       'unsolvedQNote': 'Continue in the same conversation: a new turn keeps all context and progress so the agent can retry with a fresh strategy.',
       'unsolvedWhileRunning': 'Cannot mark not-solved while the round runs — click after the round ends.',
+      'unsolvedWorkspaceRestoreFail': 'Could not restore the fixed workspace directory ({dir}): {err}',
       'solvedMarked': 'Marked solved: round stopped, writeup requested on the same conversation.',
       'unsolvedContinueQueued': 'Marked not-solved: queued a new turn in the same conversation to keep solving (context and progress preserved).',
       'jumpHint': 'Open this conversation',
@@ -1264,7 +1302,9 @@ window.__ModuleLoader__.load({
 /* 滚动修复（用户实锤「UI 不能往下滑动」）：宿主侧栏面板槽是定高盒子，
  * .ctfp-root 必须自己成为有界滚动容器：height:100% 对齐父盒定高，
  * overflow-y:auto 让内容超出时内部滚动；min-height:0 允许 flex 子项收缩。 */
-.ctfp-root{display:flex;flex-direction:column;gap:16px;padding:20px 24px 28px;color:var(--dsw-alias-label-primary,#1a1a1a);font-size:14px;line-height:1.62;font-family:inherit;font-variant-numeric:tabular-nums;min-width:0;box-sizing:border-box;min-height:0;height:100%;flex:1 1 auto;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,rgba(128,128,128,.4)) transparent}
+.ctfp-root{display:flex;flex-direction:column;gap:16px;padding:20px 24px 28px;color:var(--dsw-alias-label-primary,#1a1a1a);font-size:14px;line-height:1.62;font-family:inherit;font-variant-numeric:tabular-nums;min-width:0;box-sizing:border-box;min-height:0;height:100%;max-height:100%;max-height:min(100%,calc(100vh - 48px));max-height:min(100%,calc(100dvh - 48px));flex:1 1 auto;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-gutter:stable;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,rgba(128,128,128,.4)) transparent}
+/* flex 子项若允许收缩，长表单会被裁在根盒内而不是形成可滚内容。 */
+.ctfp-root>.ctfp-section,.ctfp-root>.ctfp-dock-card{flex:none}
 /* 细滚动条：官方 scrollbar 令牌，hover 反馈与宿主一致 */
 .ctfp-root::-webkit-scrollbar{width:8px;height:8px}
 .ctfp-root::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2,rgba(128,128,128,.38));border-radius:999px}
@@ -1601,6 +1641,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 .ctfp-scard:hover{border-color:var(--dsw-alias-state-brand-primary,var(--dsw-alias-brand-primary,#3b82f6));background:var(--dsw-alias-card-fill-hover,var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06)))}
 .ctfp-scard__top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .ctfp-scard__meta{font-size:12.5px;color:var(--dsw-alias-label-secondary,#667085);overflow-wrap:anywhere}
+.ctfp-candidates{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border-left:2px solid var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 5%,transparent);min-width:0}
+.ctfp-candidates__head{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ctfp-candidates__title{font-size:12px;font-weight:650;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-candidates__hint,.ctfp-candidates__empty{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-candidate-list{display:flex;flex-direction:column;gap:5px;min-width:0}
+.ctfp-candidate{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px;min-width:0}
+.ctfp-candidate__value{font-family:var(--ctfp-mono);font-size:12px;line-height:1.5;padding:3px 7px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.28));border-radius:6px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#1a1a1a);overflow-wrap:anywhere;word-break:break-all;min-width:0}
+.ctfp-candidate__copy{white-space:nowrap;min-width:58px;justify-content:center}
+.ctfp-candidates__error{font-size:11.5px;color:var(--dsw-alias-state-danger-primary,#dc2626)}
+.ctfp-solved-flag{display:flex;flex-direction:column;align-items:stretch;gap:6px;margin:8px 0;font-size:12px}
+.ctfp-solved-flag .ctfp-filter-sel,.ctfp-solved-flag .ctfp-search{width:100%;max-width:none;margin:0;box-sizing:border-box}
 .ctfp-scard__acts{display:flex;gap:8px;flex-wrap:wrap}
 .ctfp-actions-note{font-size:12px;color:var(--dsw-alias-label-secondary,#667085)}
 /* 状态行：圆点 + 状态文字的组合容器（点归点、字归字，两者不可塞进同一元素） */
@@ -1646,6 +1697,57 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 [data-ds-dark-theme] .ctfp-scard__del{color:var(--dsw-alias-label-secondary,#9ca3af)}
 [data-ds-dark-theme] .ctfp-scard__del:hover{color:var(--dsw-alias-label-primary,#e5e7eb)}
 [data-ds-dark-theme] .ctfp-sflag{color:var(--dsw-alias-label-primary,#e5e7eb);border-color:var(--dsw-alias-border-l3,#3f3f46)}
+/* —— 开始解题 · 2026-12-16 UI refresh：内容主区 + 设置侧栏，首屏只留必要决策 —— */
+.ctfp-dock-card{gap:0;padding:0;overflow:hidden;border-color:var(--dsw-alias-border-l2,rgba(128,128,128,.28));background:var(--dsw-alias-bg-layer-02,var(--dsw-alias-bg-layer-01,#fff))}
+.ctfp-dock-head{align-items:center;justify-content:flex-start;gap:12px;flex-wrap:nowrap;padding:20px 22px 18px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:linear-gradient(120deg,color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 6%,transparent),transparent 58%)}
+.ctfp-dock-head__identity{display:flex;align-items:center;gap:12px;min-width:0}
+.ctfp-dock-head__icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:10px;color:var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 11%,transparent)}
+.ctfp-solve-eyebrow{font-size:10.5px;font-weight:650;line-height:1.4;letter-spacing:.09em;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-dock-title{margin:2px 0 0;font-size:20px;font-weight:680;line-height:1.3;letter-spacing:-.02em}
+.ctfp-dock-note{margin:4px 0 0;font-size:12.5px;line-height:1.55;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-solve-layout{display:grid;grid-template-columns:minmax(0,1fr) 286px;align-items:stretch}
+.ctfp-solve-main{display:flex;flex-direction:column;gap:16px;min-width:0;padding:20px 22px}
+.ctfp-solve-identity{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:12px}
+.ctfp-solve-identity .ctfp-search{margin:0;min-width:0}
+.ctfp-solve-side{display:flex;flex-direction:column;gap:16px;min-width:0;padding:20px 18px;border-left:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-layer-1,#f7f8fa)}
+.ctfp-solve-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.ctfp-solve-label{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12.5px;font-weight:650;line-height:1.5;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-solve-label small{font-size:11px;font-weight:400;line-height:1.5;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-input-area{min-height:136px;padding:11px 12px;border-color:var(--dsw-alias-border-l3,rgba(128,128,128,.34));border-radius:var(--ctfp-radius);line-height:1.65}
+.ctfp-input-area::placeholder,.ctfp-solve-main .ctfp-search::placeholder,.ctfp-solve-more .ctfp-search::placeholder{color:var(--dsw-alias-label-tertiary,#98a2b3);opacity:1}
+.ctfp-attrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.ctfp-attrow .ctfp-search{min-width:0;margin:0;padding-top:8px;padding-bottom:8px}
+.ctfp-attrow .ctfp-btn{min-width:92px;justify-content:center;white-space:nowrap;padding-top:8px;padding-bottom:8px}
+.ctfp-solve-mode{margin:0;padding:0;border:0}
+.ctfp-solve-mode legend{width:100%;padding:0}
+.ctfp-mode-options{display:grid;gap:8px;margin-top:8px}
+.ctfp-mode-option{display:flex;align-items:flex-start;gap:9px;min-width:0;padding:10px 11px;border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.30));border-radius:var(--ctfp-radius-sm);background:var(--dsw-alias-bg-base,#fff);cursor:pointer;transition:border-color .15s ease,background-color .15s ease,box-shadow .15s ease}
+.ctfp-mode-option:hover{border-color:var(--dsw-alias-state-business-primary,#3b82f6)}
+.ctfp-mode-option--on{border-color:var(--dsw-alias-state-business-primary,#3b82f6);background:color-mix(in srgb,var(--dsw-alias-state-business-primary,#3b82f6) 7%,var(--dsw-alias-bg-base,#fff));box-shadow:inset 3px 0 0 var(--dsw-alias-state-business-primary,#3b82f6)}
+.ctfp-mode-option input{flex:none;margin:3px 0 0;accent-color:var(--dsw-alias-state-business-primary,#3b82f6)}
+.ctfp-mode-option:focus-within{outline:2px solid var(--dsw-alias-state-business-primary,#3b82f6);outline-offset:2px}
+.ctfp-mode-copy{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ctfp-mode-name{font-size:13px;font-weight:650;line-height:1.45;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-mode-desc{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-solve-more{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22))}
+.ctfp-solve-more summary{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-secondary,#667085);cursor:pointer;user-select:none}
+.ctfp-solve-more summary:hover{color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-solve-more__body{display:flex;flex-direction:column;gap:12px;padding-top:12px}
+.ctfp-solve-more .ctfp-search{margin:0}
+.ctfp-solve-actions{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));background:var(--dsw-alias-bg-layer-1,#f7f8fa)}
+.ctfp-solve-launch{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-solve-submit{min-width:132px;justify-content:center;padding:8px 18px;white-space:nowrap}
+.ctfp-solve-submit::after{content:'→';font-size:15px;line-height:1}
+.ctfp-solve-submit:disabled::after{content:none}
+.ctfp-solve-feedback{margin:0 22px 16px}
+.ctfp-solve-feedback .ctfc-status{width:100%;box-sizing:border-box;white-space:pre-wrap}
+.ctfp-solve-confirm{margin:0 22px 16px;padding:12px 14px;border:1px solid var(--dsw-alias-state-warning-primary,#d97706);border-radius:var(--ctfp-radius-sm);background:color-mix(in srgb,var(--dsw-alias-state-warning-primary,#d97706) 8%,transparent)}
+.ctfp-solve-confirm p{margin:0 0 10px;font-size:12.5px}
+.ctfp-solve-confirm__actions{display:flex;gap:8px;flex-wrap:wrap}
+.ctfp-solve-live{margin:0 22px 18px}
+@media(max-width:900px){.ctfp-solve-layout{grid-template-columns:1fr}.ctfp-solve-side{border-left:0;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22))}.ctfp-mode-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:560px){.ctfp-dock-head{padding:16px}.ctfp-dock-head__icon{width:36px;height:36px}.ctfp-dock-title{font-size:18px}.ctfp-solve-main,.ctfp-solve-side{padding:16px}.ctfp-solve-identity{grid-template-columns:1fr}.ctfp-mode-options{grid-template-columns:1fr}.ctfp-attrow{grid-template-columns:1fr}.ctfp-attrow .ctfp-btn{width:100%}.ctfp-solve-actions{align-items:stretch;flex-direction:column;gap:10px;padding:14px 16px}.ctfp-solve-submit{width:100%}.ctfp-solve-feedback,.ctfp-solve-confirm,.ctfp-solve-live{margin-left:16px;margin-right:16px}}
+@media(prefers-reduced-motion:reduce){.ctfp-mode-option{transition:none}}
 `
 
     /* <style> 描述同一元素在各树间复用：内容幂等，多份渲染无副作用。 */
@@ -5491,7 +5593,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                       onDoctor: () => { selectTab('evolution') },
                     })
                   : null,
-                tab === 'solve' ? h(SolveFormPanel, { t }) : null,
+                tab === 'solve' ? h(SolveFormPanel, { t, blob }) : null,
                 tab === 'tools' ? h(ToolsPanel, { t }) : null,
               ),
             ),
@@ -5790,7 +5892,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function defaultSolveEntry(mode) {
       return {
         mode: mode === 'deep' ? 'deep' : 'quick',
-        cat: '', target: '', attaches: [], body: '',
+        name: '', url: '', cat: '', target: '', attaches: [], body: '', confirmedFlag: '',
         startedAt: 0, running: true, flags: [], status: 'running',
       }
     }
@@ -5811,9 +5913,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       return base
     }
 
-    /** 把投影快照并入状态板：running 翻转 + flags 只追加计数（上限 99），
-     *  一次读写 + 一次广播。轮询每 4s 一次，按会话逐条 read/write 会把
-     *  JSON.parse/stringify 放大成 O(会话数) 次。 */
+    /** 把权威快照并入状态板：running 取当前值，flag 按原值去重，计数直接
+     *  采用 Host 的累计值。相同快照重复到达必须完全幂等。 */
     function applySolveBoardSnapshot(snapSessions) {
       if (!snapSessions || typeof snapSessions !== 'object') return
       const all = readSolveBoard()
@@ -5828,11 +5929,15 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
         if (Array.isArray(ss.flags) && ss.flags.length > 0) {
           const flags = Array.isArray(cur.flags) ? cur.flags : (cur.flags = [])
-          for (const f of ss.flags) {
+          ss.flags.forEach((raw, index) => {
+            const f = String(raw || '').trim()
+            if (!f) return
+            const remoteCount = Array.isArray(ss.flagsCount) ? Number(ss.flagsCount[index]) : 0
+            const n = Number.isFinite(remoteCount) && remoteCount > 0 ? Math.min(99, remoteCount) : 1
             const i = flags.findIndex((x) => x && x.f === f)
-            if (i < 0) { flags.push({ f, n: 1 }); touched = true }
-            else if ((flags[i].n || 1) < 99) { flags[i].n = (flags[i].n || 1) + 1; touched = true }
-          }
+            if (i < 0) { flags.push({ f, n }); touched = true }
+            else if ((flags[i].n || 1) !== n) { flags[i].n = n; touched = true }
+          })
         }
       }
       if (!touched) return
@@ -5852,6 +5957,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     }
 
     function solveLabel(t, mode) { return mode === 'quick' ? t('modeQuick') : t('modeDeep') }
+    function solveEntryTitle(entry) {
+      const e = entry && typeof entry === 'object' ? entry : {}
+      return String(e.name || e.url || String(e.body || '').slice(0, 80) || e.cat || '未命名挑战').trim()
+    }
 
     function pad2(v) { return String(v).padStart(2, '0') }
     function fmtClock(ts) {
@@ -5982,6 +6091,27 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       }
     }
 
+    async function renameCreatedSession(sid, title) {
+      const name = String(title || '').trim()
+      if (!sid || !name) return { ok: true, error: '' }
+      try {
+        const svc = sessionsHolder
+        const binding = svc && typeof svc.binding === 'function' ? svc.binding(sid) : null
+        const session = binding && binding.session
+        if (!session || typeof session.rename !== 'function') {
+          return { ok: false, error: '当前 sessions 服务未提供 binding(sid).session.rename' }
+        }
+        const result = await session.rename(name)
+        if (result && result.ok === false) {
+          const err = result.error
+          return { ok: false, error: String((err && err.message) || err || 'rename rejected').slice(0, 180) }
+        }
+        return { ok: true, error: '' }
+      } catch (err) {
+        return { ok: false, error: String((err && err.message) || err).slice(0, 180) }
+      }
+    }
+
     async function pickAttachmentDir() {
       const ws = uiWorkspaceHolder
       if (ws && typeof ws.pickDirectory === 'function') {
@@ -6001,15 +6131,18 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       return out
     }
 
-    function buildStartCommand(mode, cat, attaches, body, target) {
+    function buildStartCommand(mode, cat, attaches, body, target, name, url) {
       const parts = ['/ctf-solve-start', mode === 'deep' ? 'deep' : 'quick']
+      const n = String(name || '').trim()
+      if (n) parts.push('--name', shellArg(n))
+      // 网址与授权靶机是同义字段。新表单只发 --url，Host 同步补齐 target；
+      // 仅旧记录确实保存了两个不同值时才保留 --target，避免改写历史。
+      const u = String(url || target || '').trim()
+      const tg = String(target || url || '').trim()
+      if (u) parts.push('--url', shellArg(u))
+      if (tg && tg !== u) parts.push('--target', shellArg(tg))
       const c = String(cat || '').trim()
       if (c) parts.push('--category', shellArg(c))
-      // 靶机地址（2026-11-24）：扫描/连接类题目的授权靶标——session-2193d69d
-      // 实锤：题面只说「nmap 扫出来的所有端口」没给目标，agent 无法使用已装好的
-      // nmap 只能反问。显式传 --target 后题面自带靶标，agent 可直接开扫。
-      const tg = String(target || '').trim()
-      if (tg) parts.push('--target', shellArg(tg))
       for (const a of attaches) if (isNonEmptyString(a)) parts.push('--attach', shellArg(a))
       const b = String(body || '').trim()
       // 正文永远带引号：单词正文也不被 Host 的位置模式词（quick/deep）误吞。
@@ -6020,12 +6153,16 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     /** 「未解出 → 同会话续攻」命令（2026-11-25 用户方案）：字段拼装同
      *  buildStartCommand，但命令头是 /ctf-continue——Host 不切预设、不 fork，
      *  直接对原会话 followup 开新回合（上下文与进度全保留）。 */
-    function buildContinueCommand(cat, attaches, body, target) {
+    function buildContinueCommand(cat, attaches, body, target, name, url) {
       const parts = ['/ctf-continue']
+      const n = String(name || '').trim()
+      if (n) parts.push('--name', shellArg(n))
+      const u = String(url || target || '').trim()
+      const tg = String(target || url || '').trim()
+      if (u) parts.push('--url', shellArg(u))
+      if (tg && tg !== u) parts.push('--target', shellArg(tg))
       const c = String(cat || '').trim()
       if (c) parts.push('--category', shellArg(c))
-      const tg = String(target || '').trim()
-      if (tg) parts.push('--target', shellArg(tg))
       for (const a of (attaches || [])) if (isNonEmptyString(a)) parts.push('--attach', shellArg(a))
       const b = String(body || '').trim()
       // 正文永远带引号：单词正文也不被 Host 的位置模式词（quick/deep）误吞。
@@ -6033,11 +6170,99 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       return parts.join(' ')
     }
 
+    /** 续攻前修复“工作区记录仍在、实体目录已丢失”的偏斜。
+     * DSH 会在 open/followup 唤醒会话时校验 working-directory；必须先恢复目录，
+     * 再 openTargetSession，否则用户只会看到宿主抛出的 cwd unavailable。 */
+    async function restoreContinueWorkspace(t) {
+      const svc = workspacesHolder
+      let items = []
+      try {
+        const snap = svc && svc.list && typeof svc.list.getSnapshot === 'function'
+          ? svc.list.getSnapshot() : null
+        items = snap && Array.isArray(snap.items) ? snap.items : []
+      } catch { return '' } // 旧 Host 无列表服务时保留原续攻兼容路径。
+      const worker = items.find((it) => it && isNonEmptyString(it.path) &&
+        (/[\\/]CTF-worker$/i.test(String(it.path).trim()) ||
+         /^CTF-worker$/i.test(String(it.title || '').trim())))
+      const dir = worker ? String(worker.path || '').trim() : ''
+      if (!dir) return ''
+      let out
+      try {
+        out = await panelDataFetch(`/ctf-ensure-workspace --dir ${shellArg(dir)}`, { method: 'POST' })
+      } catch (err) {
+        throw new Error(t('unsolvedWorkspaceRestoreFail', { dir, err: String((err && err.message) || err) }))
+      }
+      const oc = remoteOutcome(out)
+      if (!oc.ok) {
+        throw new Error(t('unsolvedWorkspaceRestoreFail', { dir, err: String(oc.text || '') }))
+      }
+      return dir
+    }
+
     /* ============================================================
      * UI-1 + UI-2 卡片：composer.dock 内的解题表单与该会话的实时
      * 状态卡；「正在解题」标签复用同一张卡片实现。
      * 双按钮均先展开内联确认面板再执行（避免误点）。
      * ============================================================ */
+
+    async function copyTextValue(value) {
+      const text = String(value || '')
+      if (!text) return false
+      if (typeof navigator !== 'undefined' && navigator.clipboard &&
+          typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text)
+        return true
+      }
+      if (typeof document !== 'undefined' && document.body && typeof document.createElement === 'function') {
+        const area = document.createElement('textarea')
+        area.value = text
+        area.setAttribute('readonly', '')
+        area.style.position = 'fixed'
+        area.style.opacity = '0'
+        document.body.appendChild(area)
+        area.select()
+        const ok = typeof document.execCommand === 'function' && document.execCommand('copy')
+        area.remove()
+        return Boolean(ok)
+      }
+      return false
+    }
+
+    /** 候选的唯一动作是复制并交给用户去平台验证；这里绝不伪造验证状态。 */
+    function CandidateFlagList(props) {
+      const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
+      const [copied, setCopied] = useState('')
+      const [copyFailed, setCopyFailed] = useState(false)
+      const values = (Array.isArray(props.flags) ? props.flags : [])
+        .map((x) => x && isNonEmptyString(x.f) ? String(x.f) : '')
+        .filter(Boolean)
+      return h('div', { className: 'ctfp-candidates' }, [
+        h('div', { className: 'ctfp-candidates__head' }, [
+          h('span', { className: 'ctfp-candidates__title' }, t('solvingFlagsTitle')),
+          h('span', { className: 'ctfp-candidates__hint' }, t('solvingFlagsHint')),
+        ]),
+        values.length === 0
+          ? h('span', { className: 'ctfp-candidates__empty' }, t('solvingNoFlags'))
+          : h('div', { className: 'ctfp-candidate-list', 'aria-live': 'polite' },
+              values.slice().reverse().map((flag) => h('div', { key: `candidate-${flag}`, className: 'ctfp-candidate' }, [
+                h('code', { className: 'ctfp-candidate__value', title: flag }, flag),
+                h('button', {
+                  className: 'ctfp-btn ctfp-toolbtn ctfp-candidate__copy',
+                  type: 'button',
+                  'data-flag': flag,
+                  onClick: (e) => {
+                    e.stopPropagation()
+                    void copyTextValue(flag).then((ok) => {
+                      if (!ok) { setCopyFailed(true); return }
+                      setCopyFailed(false)
+                      setCopied(flag)
+                    }).catch(() => { setCopyFailed(true) })
+                  },
+                }, copied === flag ? t('flagCopied') : t('flagCopy')),
+              ]))),
+        copyFailed ? h('span', { className: 'ctfp-candidates__error', role: 'alert' }, t('flagCopyFail')) : null,
+      ])
+    }
 
     /** 单会话状态卡：flags 只增不减；双按钮流转规则同用户口径。 */
     function SolveCardInner(props) {
@@ -6053,13 +6278,20 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       // 反双击守卫：state 更新是异步的，窗口内第二次点击会读到旧 busy=false；
       // ref 同步生效，保证一次操作只发一条命令。
       const busyRef = useRef(false)
+      const [solvedFlag, setSolvedFlag] = useState('')
 
       async function actSolved() {
+        const correctFlag = String(solvedFlag || '').trim()
+        if (!correctFlag) {
+          setFeedback(t('solvedNeedFlag'))
+          setFeedbackKind('bad')
+          return
+        }
         if (!sid || busyRef.current) return
         busyRef.current = true
         setBusy(true)
         try {
-          const name = String(entry.body || '').slice(0, 60) || String(entry.cat || '')
+          const name = solveEntryTitle(entry).slice(0, 120)
           // 2026-11-25 用户实锤「已解出按钮不好使」：旧实现把「标记解出」与
           // 「writeup 归档注入」捆成一个事务——归档请求失败（会话已关/无活动
           // agent/网关瞬断/401）时 catch 直接吃掉点击，本地状态也不落，用户
@@ -6068,14 +6300,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           let warn = ''
           try {
             const out = await panelDataFetch(
-              '/ctf-writeup' + (name ? ' --name ' + shellArg(name) : ''),
+              '/ctf-writeup' + (name ? ' --name ' + shellArg(name) : '') + ' --flag ' + shellArg(correctFlag),
               { method: 'POST', sid })
             const oc = remoteOutcome(out)
             if (!oc.ok) warn = String(oc.text || '')
           } catch (_err) {
             warn = String((_err && _err.message) || _err || '')
           }
-          upsertSolveEntry(sid, { status: 'solved', running: false })
+          upsertSolveEntry(sid, { status: 'solved', running: false, confirmedFlag: correctFlag })
           if (warn) {
             setFeedback(`${t('solvedMarked')}（writeup 归档未注入：${warn}）`)
             setFeedbackKind('bad')
@@ -6098,7 +6330,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           // 注入必须 await + 检查结果：旧实现 `void panelDataFetch(...)`
           // 发射后不管，网关瞬断/agent 未注册时失败被吞成「点了没反应」。
           const merged = upsertSolveEntry(sid, { status: 'unsolved', running: false })
-          const cmd = buildContinueCommand(merged.cat, merged.attaches, merged.body, merged.target)
+          const cmd = buildContinueCommand(merged.cat, merged.attaches, merged.body, merged.target, merged.name, merged.url)
+          // 工作区记录可能仍在，但实体目录已被外部移除。先幂等 mkdir，再聚焦会话；
+          // 否则 open/followup 会在 DSH 内部报 working-directory unavailable。
+          await restoreContinueWorkspace(t)
           // 先确保该会话在 Host 活动表中：从看板点击「已关闭会话」的卡片续攻时，
           // agent 可能尚未注册（POST 会撞「无活动会话 agent」）。sessions.open
           // 聚焦并触发会话加载；打不开也继续走注入 + 重试兜底。
@@ -6142,8 +6377,41 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
       if (!entry) return null
       const modeLbl = solveLabel(t, entry.mode)
-      const titlePreview = String(entry.body || '').slice(0, 80)
+      const titlePreview = solveEntryTitle(entry)
       const flagsView = Array.isArray(entry.flags) ? entry.flags : []
+      let solvedFlagEditor = null
+      if (confirming === 'solved') {
+        if (flagsView.length > 1) {
+          solvedFlagEditor = h('label', { className: 'ctfp-solved-flag' }, [
+            h('span', null, t('confirmedFlagLabel')),
+            h('select', {
+              className: 'ctfp-filter-sel',
+              value: solvedFlag,
+              onChange: (e) => { setSolvedFlag(String(e.target.value || '')) },
+              onClick: (e) => { e.stopPropagation() },
+            }, [
+              h('option', { value: '' }, t('confirmedFlagPick')),
+              ...flagsView.map((fv) => h('option', { key: `correct-${fv.f}`, value: fv.f }, fv.f)),
+            ]),
+          ])
+        } else if (flagsView.length === 1) {
+          solvedFlagEditor = h('div', { className: 'ctfp-solved-flag' }, [
+            h('span', null, t('confirmedFlagLabel')),
+            h('code', { className: 'ctfp-candidate__value' }, flagsView[0].f),
+          ])
+        } else {
+          solvedFlagEditor = h('label', { className: 'ctfp-solved-flag' }, [
+            h('span', null, t('confirmedFlagLabel')),
+            h('input', {
+              className: 'ctfp-search',
+              value: solvedFlag,
+              placeholder: t('confirmedFlagManual'),
+              onChange: (e) => { setSolvedFlag(String(e.target.value || '')) },
+              onClick: (e) => { e.stopPropagation() },
+            }),
+          ])
+        }
+      }
 
       return h(
         'div',
@@ -6183,13 +6451,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           }, '✕') : null,
         ),
         titlePreview ? h('div', { className: 'ctfp-scard__meta' }, titlePreview) : null,
-        h('div', { className: 'ctfp-flags' }, [
-          h('span', { style: { fontSize: '11.5px', opacity: '.8' } }, t('solvingFlagsTitle')),
-          flagsView.length === 0
-            ? h('span', { style: { fontSize: '11.5px', opacity: '.55' } }, t('solvingNoFlags'))
-            : flagsView.map((fv) =>
-                h('code', { key: `sf-${fv.f}`, className: 'ctfp-sflag', title: String(fv.f) }, `${fv.f}×${fv.n || 1}`)),
-        ]),
+        h(CandidateFlagList, { t, flags: flagsView }),
         h(
           'div',
           { className: 'ctfp-scard__acts' },
@@ -6202,7 +6464,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               // 绑定了 onClick=跳转会话，按钮点击默认冒泡到卡片 → 点「已解出/
               // 未解出」瞬间被导航带走，确认面板根本来不及操作。卡片内所有
               // 交互按钮必须 stopPropagation（删除键早已有，其余键补齐）。
-              onClick: (e) => { e.stopPropagation(); setFeedback(''); setConfirming('solved') },
+              onClick: (e) => {
+                e.stopPropagation()
+                setFeedback('')
+                const candidates = (Array.isArray(entry.flags) ? entry.flags : []).map((x) => x && x.f).filter(Boolean)
+                setSolvedFlag(String(entry.confirmedFlag || (candidates.length === 1 ? candidates[0] : '') || ''))
+                setConfirming('solved')
+              },
               disabled: busy || entry.status === 'solved',
             },
             t('btnSolved'),
@@ -6232,11 +6500,12 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           confirming
             ? h('div', { className: 'ctfp-tooldetail', role: 'alertdialog' }, [
                 h('p', null, confirming === 'solved' ? t('solvedQNote') : t('unsolvedQNote')),
+                solvedFlagEditor,
                 h('div', { style: { marginTop: '8px', display: 'flex', gap: '8px' } }, [
                   h('button', {
                     className: 'ctfp-btn',
                     type: 'button',
-                    disabled: busy,
+                    disabled: busy || (confirming === 'solved' && !String(solvedFlag || '').trim()),
                     onClick: (e) => {
                       e.stopPropagation()
                       void (confirming === 'solved' ? actSolved() : actUnsolved())
@@ -6401,8 +6670,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const sid = isNonEmptyString(props.sid) ? props.sid : currentSessionId
 
       const [body, setBody] = useState('')
+      const [challengeName, setChallengeName] = useState('')
+      const [url, setUrl] = useState('')
       const [cat, setCat] = useState('')
-      const [target, setTarget] = useState('')
       const [mode, setMode] = useState('quick')
       const [newSession, setNewSession] = useState(true)
       const [attaches, setAttaches] = useState([])
@@ -6431,7 +6701,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       async function doStart(forceShort) {
         if (busy) return
         const b = String(body || '').trim()
-        if (!b && attaches.length === 0) {
+        const n = String(challengeName || '').trim()
+        const u = String(url || '').trim()
+        if (!b && attaches.length === 0 && !n && !u) {
           setStartMsg(t('formNeedInput'))
           setStartKind('bad')
           return
@@ -6439,7 +6711,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         // 短题面防呆（2026-11-23 实锤：题面「测试」两字开跑后 agent 在空
         // 工作区把整块磁盘当靶场，20 步全盘搜索白烧 4 分钟）——开跑前拦一道
         // 二次确认；点「就是测试，开跑」后 forceShort 放行。
-        if (!forceShort && b && b.length < 8 && attaches.length === 0) {
+        if (!forceShort && b && b.length < 8 && attaches.length === 0 && !n && !u) {
           setShortConfirm(true)
           setStartMsg('')
           setStartKind('')
@@ -6452,7 +6724,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         // 原实现声明在 try 内，catch 访问会抛 ReferenceError 并吞掉真实异常。
         let targetSid = sid
         try {
-          const cmd = buildStartCommand(mode, cat, attaches, body, target)
+          const cmd = buildStartCommand(mode, cat, attaches, body, u, challengeName, url)
           let wsFallbackNote = ''
           if (newSession) {
             // 「新建工作区 + 对话」：三层链每一层失败都显式提示（绝不静默）：
@@ -6468,6 +6740,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             targetSid = ensured.sid
             wsFallbackNote = ensured.note
             if (isNonEmptyString(targetSid) && targetSid !== sid) {
+              const renamed = await renameCreatedSession(targetSid, n || b.slice(0, 60) || u)
+              if (!renamed.ok) {
+                wsFallbackNote = [wsFallbackNote, t('formRenameFail', { err: renamed.error })].filter(Boolean).join(' ')
+              }
               // 只登记 currentSessionId（状态板路由用）；**跳转推迟到命令成功后**——
               // 2026-11-19 实锤：先跳新会话页会把面板里的错误 banner 冲掉，
               // 失败时用户只看到「跳过去后无事发生」。
@@ -6476,7 +6752,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             }
           }
           upsertSolveEntry(targetSid, {
-            mode, cat, target, attaches, body,
+            mode, name: n, url: u, cat, target: u, attaches, body,
             startedAt: Date.now(), running: true, flags: [], status: 'running',
           })
           const out = await panelDataFetch(cmd, { method: 'POST', sid: targetSid })
@@ -6520,140 +6796,225 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
       }
 
+      const taxonomy = props.blob && props.blob.taxonomy
+      const seenCats = new Set()
+      const catGroups = []
+      for (const [dId, d] of Object.entries((taxonomy && taxonomy.domains) || {})) {
+        const options = []
+        for (const cId of Object.keys((d && d.categories) || {})) {
+          if (!cId || seenCats.has(cId)) continue
+          seenCats.add(cId)
+          options.push(h('option', { key: `solve-cat-${cId}`, value: cId, title: catTitle(cId) }, catDisp(cId)))
+        }
+        if (options.length) {
+          const label = d.label || {}
+          catGroups.push(h('optgroup', {
+            key: `solve-cat-group-${dId}`,
+            label: label[currentPanelLang] || label.zh || label.en || dId,
+          }, options))
+        }
+      }
+      const blob = props.blob || {}
+      const extraCats = [...new Set([
+        ...(Array.isArray(blob.bycat) ? blob.bycat : []).map((r) => r && r.cat),
+        ...(Array.isArray(blob.challs) ? blob.challs : []).map((r) => r && r.cat),
+        cat,
+      ].map((v) => String(v || '').trim()).filter(Boolean))]
+        .filter((cId) => !seenCats.has(cId)).sort()
+      if (extraCats.length) {
+        catGroups.push(h('optgroup', { key: 'solve-cat-group-other', label: t('catUngrouped') },
+          extraCats.map((cId) => h('option', { key: `solve-cat-${cId}`, value: cId, title: catTitle(cId) }, catDisp(cId)))))
+      }
+
       // 表单永远渲染：新建工作区+对话流程本身不依赖已有会话（此前把无会话
       // 用户直接挡在空态外，与「开始解题」的语义自相矛盾）。层3 降级时若路由
       // 池也空，doStart 会显式提示先打开对话。
       return h(
-        'div',
-        { className: 'ctfp-dock-card' },
+        'section',
+        { className: 'ctfp-dock-card', 'aria-labelledby': 'ctfp-solve-title' },
         h(
-          'div',
+          'header',
           { className: 'ctfp-dock-head' },
-          h('span', { className: 'ctfp-dock-title' }, t('formTitle')),
-          h('span', { className: 'ctfp-dock-note' }, t('formSub')),
-        ),
-        h(
-          'label',
-          { className: 'ctfp-formlab' },
-          t('formMode'),
-          h('select', {
-            className: 'ctfp-filter-sel',
-            value: mode,
-            onChange: (e) => { setMode(e.target.value) },
-          }, [
-            h('option', { value: 'quick' }, t('modeQuick')),
-            h('option', { value: 'deep' }, t('modeDeep')),
-          ]),
-        ),
-        h('p', { className: 'ctfp-dock-note', style: { marginBottom: '8px' } }, t('formModeNote')),
-        h('p', { className: 'ctfp-dock-note', style: { marginBottom: '8px' } }, t('formNewSessionNote')),
-        h(
-          'textarea', {
-            className: 'ctfp-input-area',
-            placeholder: t('formBodyPh'),
-            value: body,
-            onChange: (e) => { setBody(e.target.value) },
-            rows: 3,
-          },
-        ),
-        h(
-          'div',
-          { className: 'ctfp-attrow' },
-          h('input', {
-            className: 'ctfp-search',
-            placeholder: t('formAttachPh'),
-            value: attaches.join('; '),
-            onChange: (e) => { commitAttachText(e.target.value) },
-            onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); commitAttachText(e.target.value) } },
-            'aria-label': t('formAttach'),
-          }),
           h(
-            'button',
-            {
-              className: 'ctfp-btn',
-              type: 'button',
-              onClick: async () => {
-                const dir = await pickAttachmentDir()
-                if (dir) {
-                  setAttaches((prev) => mergeAttachUnique(prev, [dir]))
-                  setPickMsg(`${dir} ✓`)
-                } else {
-                  setPickMsg(t('formAttachPh'))
-                }
-              },
-            },
-            t('formAttachPick'),
+            'div',
+            { className: 'ctfp-dock-head__identity' },
+            h('span', { className: 'ctfp-dock-head__icon', 'aria-hidden': 'true' }, h(CtfpilotPanelIcon, { size: 22 })),
+            h('div', null,
+              h('div', { className: 'ctfp-solve-eyebrow' }, t('formEyebrow')),
+              h('h2', { className: 'ctfp-dock-title', id: 'ctfp-solve-title' }, t('formTitle')),
+              h('p', { className: 'ctfp-dock-note' }, t('formSub')),
+            ),
           ),
         ),
-        attaches.length > 0
-          ? h('div', { className: 'ctfp-flags' }, attaches.map((a, i) =>
-              h('code', { key: `att-${i}`, className: 'ctfp-sflag' }, a)))
-          : null,
-        pickMsg ? h('div', { className: 'ctfp-tooldetail' }, pickMsg) : null,
         h(
-          'label',
-          { className: 'ctfp-formlab' },
-          t('formCat'),
-          h('input', {
-            className: 'ctfp-search',
-            placeholder: t('formCatPh'),
-            value: cat,
-            onChange: (e) => { setCat(e.target.value) },
-          }),
-        ),
-        // 靶机地址（2026-11-24）：扫描/连接类题目无靶标时 agent 无法开扫
-        // （session-2193d69d 实锤）。显式填写后随 --target 注入题面。
-        h(
-          'label',
-          { className: 'ctfp-formlab' },
-          t('formTarget'),
-          h('input', {
-            className: 'ctfp-search',
-            placeholder: t('formTargetPh'),
-            value: target,
-            onChange: (e) => { setTarget(e.target.value) },
-          }),
+          'div',
+          { className: 'ctfp-solve-layout' },
+          h(
+            'div',
+            { className: 'ctfp-solve-main' },
+            h(
+              'div',
+              { className: 'ctfp-solve-identity' },
+              h('label', { className: 'ctfp-solve-field', htmlFor: 'ctfp-solve-name' },
+                h('span', { className: 'ctfp-solve-label' },
+                  t('formName'), h('small', null, t('formNameRule'))),
+                h('input', {
+                  id: 'ctfp-solve-name',
+                  className: 'ctfp-search',
+                  placeholder: t('formNamePh'),
+                  value: challengeName,
+                  onChange: (e) => { setChallengeName(e.target.value) },
+                })),
+              h('label', { className: 'ctfp-solve-field', htmlFor: 'ctfp-solve-url' },
+                h('span', { className: 'ctfp-solve-label' },
+                  t('formUrl'), h('small', null, t('formUrlRule'))),
+                h('input', {
+                  id: 'ctfp-solve-url',
+                  className: 'ctfp-search',
+                  type: 'url',
+                  inputMode: 'url',
+                  placeholder: t('formUrlPh'),
+                  value: url,
+                  onChange: (e) => { setUrl(e.target.value) },
+                })),
+            ),
+            h(
+              'div',
+              { className: 'ctfp-solve-field' },
+              h('label', { className: 'ctfp-solve-label', htmlFor: 'ctfp-solve-body' },
+                t('formBody'), h('small', null, t('formBodyRule'))),
+              h('textarea', {
+                id: 'ctfp-solve-body',
+                className: 'ctfp-input-area',
+                placeholder: t('formBodyPh'),
+                value: body,
+                onChange: (e) => { setBody(e.target.value) },
+                rows: 5,
+              }),
+            ),
+            h(
+              'div',
+              { className: 'ctfp-solve-field' },
+              h('label', { className: 'ctfp-solve-label', htmlFor: 'ctfp-solve-attach' },
+                t('formAttach'), h('small', null, t('formAttachHint'))),
+              h(
+                'div',
+                { className: 'ctfp-attrow' },
+                h('input', {
+                  id: 'ctfp-solve-attach',
+                  className: 'ctfp-search',
+                  placeholder: t('formAttachPh'),
+                  value: attaches.join('; '),
+                  onChange: (e) => { commitAttachText(e.target.value) },
+                  onKeyDown: (e) => { if (e.key === 'Enter') { e.preventDefault(); commitAttachText(e.target.value) } },
+                  'aria-label': t('formAttach'),
+                }),
+                h('button', {
+                  className: 'ctfp-btn',
+                  type: 'button',
+                  onClick: async () => {
+                    const dir = await pickAttachmentDir()
+                    if (dir) {
+                      setAttaches((prev) => mergeAttachUnique(prev, [dir]))
+                      setPickMsg(`${dir} ✓`)
+                    } else {
+                      setPickMsg(t('formAttachPh'))
+                    }
+                  },
+                }, t('formAttachPick')),
+              ),
+              attaches.length > 0
+                ? h('div', { className: 'ctfp-flags' }, attaches.map((a, i) =>
+                    h('code', { key: `att-${i}`, className: 'ctfp-sflag' }, a)))
+                : null,
+              pickMsg ? h('div', { className: 'ctfp-tooldetail' }, pickMsg) : null,
+            ),
+          ),
+          h(
+            'aside',
+            { className: 'ctfp-solve-side' },
+            h(
+              'fieldset',
+              { className: 'ctfp-solve-field ctfp-solve-mode' },
+              h('legend', { className: 'ctfp-solve-label' }, t('formMode')),
+              h('div', { className: 'ctfp-mode-options' }, [
+                { value: 'quick', name: t('modeQuick'), hint: t('modeQuickHint') },
+                { value: 'deep', name: t('modeDeep'), hint: t('modeDeepHint') },
+              ].map((item) => h(
+                'label',
+                { key: item.value, className: `ctfp-mode-option${mode === item.value ? ' ctfp-mode-option--on' : ''}` },
+                h('input', {
+                  type: 'radio',
+                  name: 'ctfp-solve-mode',
+                  value: item.value,
+                  checked: mode === item.value,
+                  onChange: () => { setMode(item.value) },
+                }),
+                h('span', { className: 'ctfp-mode-copy' },
+                  h('span', { className: 'ctfp-mode-name' }, item.name),
+                  h('span', { className: 'ctfp-mode-desc' }, item.hint)),
+              ))),
+            ),
+            h(
+              'details',
+              { className: 'ctfp-solve-more' },
+              h('summary', null, t('formMore')),
+              h(
+                'div',
+                { className: 'ctfp-solve-more__body' },
+                h('label', { className: 'ctfp-solve-field', htmlFor: 'ctfp-solve-cat' },
+                  h('span', { className: 'ctfp-solve-label' }, t('formCat')),
+                  h('select', {
+                    id: 'ctfp-solve-cat',
+                    className: 'ctfp-search',
+                    value: cat,
+                    onChange: (e) => { setCat(e.target.value) },
+                  }, [
+                    h('option', { key: 'solve-cat-none', value: '' }, t('formCatNone')),
+                    ...catGroups,
+                  ])),
+              ),
+            ),
+          ),
         ),
         h(
           'div',
-          { className: 'ctfp-actions' }, [
-            h(
-              'button', {
-                className: 'ctfp-btn ctfc-btn--primary',
-                type: 'button',
-                onClick: () => { void doStart() },
-                disabled: busy,
-              }, busy ? t('formStartBusy') : t('formStart'),
-            ),
-            (startMsg || startKind)
-              ? h('span', {
-                  className: startKind === 'ok'
-                    ? 'ctfc-status ctfc-status--ok'
-                    : 'ctfc-status ctfc-status--bad',
-                  role: startKind === 'ok' ? 'status' : 'alert',
-                }, h('span', null, startMsg))
-              : null,
-            // 短题面二次确认：确认才真正注入开跑，取消回到表单。
-            shortConfirm
-              ? h('div', { className: 'ctfp-tooldetail', role: 'alertdialog' }, [
-                  h('p', { style: { margin: '0 0 8px' } }, t('formShortWarn')),
-                  h('div', { style: { display: 'flex', gap: '8px' } }, [
-                    h('button', {
-                      className: 'ctfp-btn ctfc-btn--primary',
-                      type: 'button',
-                      onClick: () => { void doStart(true) },
-                    }, t('formShortGo')),
-                    h('button', {
-                      className: 'ctfp-btn',
-                      type: 'button',
-                      onClick: () => { setShortConfirm(false) },
-                    }, t('formShortCancel')),
-                  ]),
-                ])
-              : null,
-          ],
+          { className: 'ctfp-solve-actions' },
+          h('span', { className: 'ctfp-solve-launch' }, t('formSessionNote')),
+          h('button', {
+            className: 'ctfp-btn ctfc-btn--primary ctfp-solve-submit',
+            type: 'button',
+            onClick: () => { void doStart() },
+            disabled: busy,
+          }, busy ? t('formStartBusy') : t('formStart')),
         ),
-        entry ? h(SolveCardInner, { key: 'dock-live-' + sid, entry, sid, t }) : null,
+        (startMsg || startKind)
+          ? h('div', { className: 'ctfp-solve-feedback' },
+              h('span', {
+                className: startKind === 'ok'
+                  ? 'ctfc-status ctfc-status--ok'
+                  : 'ctfc-status ctfc-status--bad',
+                role: startKind === 'ok' ? 'status' : 'alert',
+              }, h('span', null, startMsg)))
+          : null,
+        shortConfirm
+          ? h('div', { className: 'ctfp-solve-confirm', role: 'alertdialog' }, [
+              h('p', null, t('formShortWarn')),
+              h('div', { className: 'ctfp-solve-confirm__actions' }, [
+                h('button', {
+                  className: 'ctfp-btn ctfc-btn--primary',
+                  type: 'button',
+                  onClick: () => { void doStart(true) },
+                }, t('formShortGo')),
+                h('button', {
+                  className: 'ctfp-btn',
+                  type: 'button',
+                  onClick: () => { setShortConfirm(false) },
+                }, t('formShortCancel')),
+              ]),
+            ])
+          : null,
+        entry ? h('div', { className: 'ctfp-solve-live' }, h(SolveCardInner, { key: 'dock-live-' + sid, entry, sid, t })) : null,
       )
     }
 
@@ -6676,32 +7037,32 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         return () => { if (typeof unsub === 'function') unsub() }
       }, [])
 
-// 4 秒快照轮询：Host /ctf-solving-state 实时回各会话的 running 与
-      // flag 扫出结果——对话回合一结束 running 立刻翻 false（修复「未解出
-      // 不随对话结束可点」），flag 只追加合并（修复提取遗漏）。
-      // 2026-11-25 用户实锤「卡片不能正确读取到会话结束」：旧实现不带参数，
-      // Host 只能回自折叠镜像（该折叠曾因不存在的 event.sessionId 恒空）。
-      // 现把本地看板里的会话 id 全带上，Host 逐会话读官方 turnBoundary
-      // 投影（openTurnStartSeq = 回合进行中），running 的翻转不再依赖
-      // 任何自折叠状态。
-      // 失败静默，下一拍重试；当前会话 id 走模块级持有者（闭包读活值）。
+// 0.8 秒快照轮询：请求防重入，慢响应不会叠加；卸载后忽略迟到结果。
       useEffect(() => {
+        let disposed = false
+        let inFlight = false
+        let requestSeq = 0
+        let appliedSeq = 0
         async function poll() {
+          if (disposed || inFlight) return
+          inFlight = true
+          const seq = ++requestSeq
           try {
             const known = Object.keys(readSolveBoard())
             const out = await panelDataFetch('/ctf-solving-state' + (known.length ? ' ' + known.join(',') : ''), { method: 'GET' })
+            if (disposed || seq < appliedSeq) return
             const oc = remoteOutcome(out)
             if (!oc.ok || !oc.text) return
             const snap = asSolveSnap(JSON.parse(oc.text))
-            if (!snap) return
-            // 一次读写 + 一次广播：running 与 flags 同拍合并（原实现两次遍历、
-            // 每个会话各一次 localStorage 读写）。
+            if (!snap || disposed || seq < appliedSeq) return
+            appliedSeq = seq
             applySolveBoardSnapshot(snap.sessions)
-          } catch (_e) { /* 静默重试 */ }
+          } catch (_e) { /* 下一拍重试 */ }
+          finally { inFlight = false }
         }
-        const timer = setInterval(() => { void poll() }, 4000)
+        const timer = setInterval(() => { void poll() }, 800)
         void poll()
-        return () => clearInterval(timer)
+        return () => { disposed = true; clearInterval(timer) }
       }, [])
 
       const entries = Object.entries(sessions || {})

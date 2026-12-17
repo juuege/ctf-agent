@@ -26,6 +26,35 @@
 
 面向 AI 维护者的状态机、官方接口依据、参数范围和后续候选见 [docs/AGENT-CONTROL.md](docs/AGENT-CONTROL.md)。
 
+## 0.4.15 题型改为领域分组下拉选择（2026-12-16）
+
+- **交互纠偏**：「题型（可选）」表示可以不指定题型；展开后通过下拉框选择，不再提供自由文本输入。默认选项为「不指定题型」。
+- **复用题型体系**：选项直接来自看板下发的 `taxonomy`，按 CTF 夺旗、数据安全等领域分组；界面显示中文题型，提交仍使用对应 category id。旧 Host 缺少 taxonomy 时，以既有题目/统计中的题型兜底。
+- **回归**：新增下拉形态、默认项、领域分组及选择写回两项断言；verify-client 246/0，verify-commands 228/0。完全重启 DSH 后生效。
+
+## 0.4.14 题目网址与授权靶机地址合一（2026-12-16）
+
+- **一次填写**：「题目网址（即授权靶机地址）」是唯一网络目标输入项，原「题型与靶机」折叠区改为「题型」；标题 + 网址仍可轻量启动。
+- **命令不重复**：新启动和续攻只生成 `--url`；`--target` 保留为旧命令、旧记录的兼容别名，仅旧记录中两个值确实不同才继续传递，避免静默改写历史语义。
+- **提示词一致**：Host 对缺失的 `url` / `target` 互补归一化；同值只展示合并字段，两个旧值不同则显式保留「旧记录中的另一授权靶标」。
+- **回归**：verify-client 244/0、verify-commands 228/0，分发、语法与差异检查通过。需完全重启 DSH 后生效。
+
+## 0.4.13 未解出续攻前自愈缺失的固定工作区目录（2026-12-16）
+
+- **根因**：工作区列表中仍保留 `CTF-worker` 记录，但实体目录被外部移除后，旧续攻链直接 `sessions.open` / `followup`；DSH 唤醒会话时校验 working-directory，报 `directory does not exist` / `current working directory unavailable`。
+- **修复**：点击「未解出」并确认后，先从工作区记录读取固定 `CTF-worker` 的真实路径，调用既有 `/ctf-ensure-workspace` 幂等恢复目录，再聚焦原会话并发送 `/ctf-continue`。不新建或切换会话，不扫描其他目录。
+- **失败显形**：目录恢复失败会显示路径与 Host 原始原因，且不发送续攻命令；旧 Host 无工作区列表服务时保留原兼容路径。
+- **回归**：新增目录恢复顺序与恢复失败不续攻两项测试；verify-client 243/0，既有命令桥接与分发检查保持通过。需完全重启 DSH 后生效。
+
+## 0.4.12 候选 flag 先行 + 轻量启动与受限高度滚动修复（2026-12-16）
+
+- **真实候选尽快上屏**：`ctfsolve` 同时读取 assistant/message、tool/result 与 `propose_submit` 的 `tool/call`；候选按原值、大小写精确去重，过滤 `flag{...}` / `flag{your_flag}` / `flag{test}` 等占位值。面板通过 800ms 防重入快照轮询展示实际候选值与复制按钮，不再用 `×N` 代替答案，也不伪称逐 token 流式或平台已验证。
+- **用户确认后才归档**：「已解出」支持多候选选择、单候选默认与无候选手工输入，并把平台确认的正确值传给 `/ctf-writeup --flag`；缺少 flag 时 Host 拒绝启动 writeup，且不会先取消活动轮。`propose_submit` 仍负责人审记账，不再阻塞候选首次展示。
+- **轻量启动与题名卡片**：开始解题新增题目标题、题目网址；题名、网址、题面、附件任有一项即可启动。新会话通过 `sessions.binding(sid).session.rename(title)` 按题名命名，正在解题卡片只保留题名摘要，不展开整段题面。
+- **预设与续攻围绕首个候选提速**：快解、深度解析及 `/ctf-continue` 均取消首轮人审卡、台账、长回顾和提前 writeup 前置步骤；发现候选先报告，再继续分析，保留授权范围与安全边界。
+- **面板滚动与响应式**：根滚动容器改为有界高度并补齐 `min-height:0`、直接子项 `flex:none`；宽屏双栏、窄屏单列表单、深色输入控件和候选复制区已在真实 client.js 预览中验证。
+- **回归**：verify-client 241/0、verify-commands 227/0、分发与语法检查通过；尚未提交或推送 GitHub，修改仍需完全重启 DSH 后进入真实 Host。
+
 ## 0.4.11 消融测试地基 + 题库精炼/系统演进两界面重做（2026-12-01）
 
 用户定性两个面板「根本没法用」必须重构，且一切建立在**消融测试（Ablation Testing）**之上：统一运行环境与评价环境，性能**快优先**（端到端耗时、token 消耗、步数、算法与数据结构时空复杂度）、**准确率一票否决**（不得产出错误答案或 bug 功能）。本版本是插件最大一次机制升级：新增引擎 `engine/ablation.py`（1727 行，12/12 自检）、`cordis.patch.yml` 新增三预设（345→567 行）、新 `ablation` 工具与两面板命令族、两标签页整屏重构。
@@ -144,8 +173,8 @@
 
 | 顺序 | 标签 | 职责 | 边界 |
 |---|---|---|---|
-| 1 | **开始解题** | 选题型/模式、填题面与靶机、建新对话并注入 | 只发起解题 |
-| 2 | **正在解题** | 各会话运行状态、flag 追加、已解出/未解出流转 | 只观察与收尾 |
+| 1 | **开始解题** | 选题型/模式，填题名、网址、题面或附件，建新对话并注入 | 只发起解题 |
+| 2 | **正在解题** | 各会话运行状态、真实候选 flag 复制、平台确认后归档/未解出续攻 | 只观察与收尾 |
 | 3 | **工具管理** | 工具健康快检、单装/更/卸、一键安装 | 只动本机工具链 |
 | 4 | **知识库** | KPI + 分类覆盖；二级分段为 题目 / 经验卡 / 引擎观察（原概览、台账、探测器、经验卡四屏合并） | 只读，不改账本 |
 | 5 | **题库精炼** | 交叉重刷（k-fold 闭卷考核）、批量重刷、演练台账与手工记练 | 只动题库/经验卡/探测器 |
@@ -186,9 +215,10 @@ ctfpilot(command, ...)
 
 ## 人类确认卡与斜杠命令
 
-- `propose_submit`：模型提交 flag 时先出确认卡，用户在卡片上确认后才写入引擎台账（`ctf-record-win`）。
+- `propose_submit`：负责人审确认与引擎台账入账；候选 flag 的首次展示不再等待此确认卡。
 - 斜杠命令（手敲诊断用，面板不占用）：`/ctf-record-win --name N --category C --flag F`、`/ctf-dashboard`、`/ctf-stats`、`/ctf-preset-audit`、`/ctf-logs` 等——全部保留注册，可在对话里手动执行。
 - 会话投影 `ctfpilot`：从 `tool/call`、`tool/result`、`command/run` 事件折叠出 pending 提交与已确认台账，供前端卡片结算。
+- 会话投影 `ctfsolve`：额外读取 `propose_submit` 的 `tool/call`，在工具结果返回前提供真实候选 flag；面板仅展示“未经平台验证”的候选，不自动提交题目平台。
 
 ## HTTP 数据网关（2026-11-20：对话里只允许解题上下文）
 
@@ -266,15 +296,8 @@ workflow、持久 shell、todo 并发、目标跟踪等）。「开始解题」�
 
 ## 三个新界面
 
-1. **开始解题表单**（主面板「开始解题」标签内）：下拉选快解/深度解析，输入题面、附件路径（可拖入、
-   可点选目录选择器）、可选题型；点「开始解题」经 HTTP 网关 POST `ctf-solve-start`：自动切换该
-   对话的 agent 预设到所选模式并注入题面开跑（不落命令卡片，见「HTTP 数据网关」一节）。
-2. **正在解题状态板**（主面板新标签页）：每题一张卡片，**整卡可点**（role/tabIndex/Enter-空格键均可）
-   跳转该对话；完成/失败的历史记录条目右上角可一键删除（清理后的板只余活跃项）；实时从每步 CoT 与输出
-   token 中匹配 `flag{…}`，**只追加不覆盖**；双按钮「已解出 / 未解出」均带二次确认——运行中禁用
-   未解出；确认已解出 → 终止活动轮并在同一会话请求 writeup 归档；结束后未解出 → **在同一会话
-   开新回合继续解题**（上下文与进度全保留，可换策略再攻；不迁移、不 fork——2026-11-25 用户方案：
-   fork 出的会话不能切换预设、也无法正确接续对话）。状态由 Host 侧会话投影 `ctfsolve` 提供。
+1. **开始解题表单**（主面板「开始解题」标签内）：下拉选快解/深度解析，可填题目标题、题目网址、题面与附件路径（可拖入、可点选目录选择器），题型可选；四项内容任填一项即可启动。点「开始解题」经 HTTP 网关 POST `ctf-solve-start`：自动切换该对话的 agent 预设到所选模式并注入题面开跑，有题名时将新会话重命名为该题名（不落命令卡片，见「HTTP 数据网关」一节）。
+2. **正在解题状态板**（主面板新标签页）：每题一张卡片，**整卡可点**（role/tabIndex/Enter-空格键均可）跳转该对话，卡片只显示题名摘要；完成/失败的历史记录条目右上角可一键删除。Host 从 assistant/message、tool/result 与 `propose_submit` tool/call 提供候选，前端每 800ms 拉取权威快照，原样展示实际 flag、精确去重并支持复制；明确标注候选未经平台验证。「已解出」让用户选择或输入平台确认的正确 flag，再终止活动轮并在同一会话请求 `/ctf-writeup --flag`；「未解出」在运行中禁用，结束后在同一会话开新回合继续解题（不迁移、不 fork）。状态由 Host 侧会话投影 `ctfsolve` 提供。
 3. **工具管理**（主面板新标签页）：一键快检 nmap / tshark / scapy / sqlmap / dirsearch / john /
     hashcat / binwalk / exiftool / volatility3 / pwntools / radare2 / protocol-mcp 的可用性；点「安装 / 更新 / 卸载」自动新建对话（固定
     CTF-worker 工作区）并把安装请求注入该对话，由 agent 代跑包管理器——通道实测（choco 优先，
@@ -287,9 +310,9 @@ workflow、持久 shell、todo 并发、目标跟踪等）。「开始解题」�
     源头 ASCII 化并固定 pwsh UTF-8 控制台编码——中文系统的 `where.exe` GBK 错误串（如
     「系统找不到指定的文件。」）不会被按 UTF-8/1252 误解码上屏。
 
-对应斜杠命令：`/ctf-solve-start quick|deep [--category C] [--attach P …] <题目描述>`、
-`/ctf-continue [--category C] [--target T] [--attach P …] <题目描述>`、
-`/ctf-writeup [--name N]`、`/ctf-drill-start [--category C] [--name N …] [--limit N] [--dir 题目根目录]`、
+对应斜杠命令：`/ctf-solve-start quick|deep [--name 题名] [--url 网址] [--category C] [--attach P …] [题目描述]`、
+`/ctf-continue [--name 题名] [--url 网址] [--category C] [--target T] [--attach P …] [题目描述]`、
+`/ctf-writeup --flag 平台确认的正确值 [--name N]`、`/ctf-drill-start [--category C] [--name N …] [--limit N] [--dir 题目根目录]`、
 `/ctf-tools status|install-all|install|update|uninstall <id>`、`/ctf-arena stats|register|record|pull …`、
 `/ctf-rsi cycle|list|approve|reject|adopt …`、`/ctf-research add|evidence|ingest …`
 （drill-start / install-all / install / update / uninstall 走 agent 注入：面板自动开新对话，命令把请求
