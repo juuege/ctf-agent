@@ -1,7 +1,0 @@
-{
-  "name": "2025-jswa crypto2",
-  "category": "crypto",
-  "technique": "RSA modulus/factoring analysis",
-  "when_to_use": "challenge looks like crypto; recall from writeup '2025-jswa crypto2'",
-  "commands": []
-}

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "CTFPilot CTF Solving Workbench",
+    "description": "Local dual-channel CTF engine with human-confirmed submissions. The refinery now has three product-oriented workflows—Knowledge Refinery, Knowledge Utility Report, and Unsolved Outcome Archives—sharing complete-library search, filters, and persistent archives. The common ablation environment freezes knowledge, isolates each run's trajectory DB, hashes inputs, reports paired uncertainty, and serializes production evolution. System Evolution changes only the plugin and harness.",
+    "detail": "docs/DETAIL.md"
+  }
+}

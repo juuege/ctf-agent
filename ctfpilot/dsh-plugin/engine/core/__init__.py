@@ -1,1 +1,0 @@
-"""CTFPilot core package."""

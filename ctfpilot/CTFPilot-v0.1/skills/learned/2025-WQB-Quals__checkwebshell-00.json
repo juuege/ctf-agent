@@ -1,7 +1,0 @@
-{
-  "name": "2025-WQB-Quals__checkwebshell",
-  "category": "forensics",
-  "technique": "steganography extraction",
-  "when_to_use": "challenge looks like forensics; recall from writeup '2025-WQB-Quals__checkwebshell'",
-  "commands": []
-}

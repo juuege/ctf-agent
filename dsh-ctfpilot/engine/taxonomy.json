@@ -1,0 +1,227 @@
+{
+  "version": 1,
+  "note": "领域→题型两级知识体系（唯一源，数据驱动）。引擎与面板从此文件读取全部领域/题型定义；writeup 路由正则(patterns)、别名(aliases)、召回信号(signals) 均在此维护。新增领域/题型 = 在此文件加条目 + 写 writeup 落库，零代码改动。修改后跑 `ctfpilot.py taxonomy audit` 自检。字段说明见 docs/KNOWLEDGE-OPS.md。",
+  "default_domain": "ctf",
+  "domains": {
+    "ctf": {
+      "label": { "zh": "CTF 夺旗", "en": "CTF" },
+      "categories": {
+        "crypto": {
+          "label": { "zh": "密码学", "en": "Crypto" },
+          "aliases": ["密码", "密码学", "cryptography", "cypher"],
+          "signals": ["rsa", "lattice", "格攻击", "modulus", "公钥", "私钥", "离散对数", "ecc", "椭圆曲线", " aes ", "sm4", "国密", "lcg"],
+          "patterns": [
+            { "re": "\\brsa\\b|质数|private key|modulus|公钥|私钥", "tech": "RSA modulus/factoring analysis" },
+            { "re": "sm4|gmssl|国密|商用密码", "tech": "SM4-CBC decryption (GM cipher; extract key/iv schedule from challenge script)" },
+            { "re": "\\blcg\\b|线性同余|高\\s*32\\s*位|截断\\s*lcg|state\\s*>>", "tech": "truncated LCG state recovery (affine-model + native low-32 enumeration)" },
+            { "re": "z3|satisfiability|约束求解|solve\\(", "tech": "constraint solving with z3" },
+            { "re": "aes.{0,4}(cbc|128|192|256)|硬编码.{0,8}(key|密钥|aes)|hardcoded.?key|嵌入式.?key", "tech": "AES CBC decryption with extracted hardcoded key (ECB/CBC0/CBC-IV-prefix triage)" },
+            { "re": "coppersmith|small.?root|lattice|lwe", "tech": "lattice/Coppersmith small-root recovery" },
+            { "re": "reed.?solomon|rs code|coppersmith.?sudan", "tech": "Reed-Solomon over-bound decoding" }
+          ]
+        },
+        "web": {
+          "label": { "zh": "Web 漏洞", "en": "Web" },
+          "aliases": ["网站", "网页", "web安全"],
+          "signals": ["sql", "xss", "ssrf", "rce", "反序列化", "ssti", "jwt", "csrf", "文件上传", "越权"],
+          "patterns": [
+            { "re": "sql\\s*inject|union\\s*select|information_schema", "tech": "SQL injection (union-based)" },
+            { "re": "xss|<script", "tech": "XSS payload crafting" },
+            { "re": "ssrf|gopher://|dict://", "tech": "SSRF scheme abuse" },
+            { "re": "deserial|pickle|unserialize|phar", "tech": "insecure deserialization" }
+          ]
+        },
+        "pwn": {
+          "label": { "zh": "二进制漏洞利用", "en": "Pwn" },
+          "aliases": ["漏洞利用", "pwn题"],
+          "signals": ["栈溢出", "堆", "rop", "ret2", "格式化字符串", "libc", "glibc", "uaf", "one_gadget"],
+          "patterns": [
+            { "re": "\\brop\\b|ret2|stack\\s*overflow|gadget", "tech": "ROP / ret2* chain" },
+            { "re": "format\\s*string|%p|printf", "tech": "format string leak" },
+            { "re": "heap|tcache|fastbin|double\\s*free", "tech": "heap exploitation (glibc bins)" }
+          ]
+        },
+        "reverse": {
+          "label": { "zh": "逆向工程", "en": "Reverse" },
+          "aliases": ["逆向", "反编译", "re题"],
+          "signals": ["ida", "ghidra", "反编译", "壳", "upx", "vm", "混淆", "native"],
+          "patterns": [
+            { "re": "ghidra|\\bida\\b|decompil| pseudocode ", "tech": "static decompilation review" },
+            { "re": "upx|unpack|esp\\b", "tech": "unpacking packed binary" },
+            { "re": "squashfs|unsquash|固件|firmware", "tech": "firmware unpacking (layer peel gzip->squashfs, stdlib superblock walk)" }
+          ]
+        },
+        "forensics": {
+          "label": { "zh": "取证与流量分析", "en": "Forensics" },
+          "aliases": ["取证", "流量", "隐写", "stego", "misc-forensics"],
+          "signals": ["pcap", "wireshark", "内存", "volatility", "隐写", "lsb", "文件头", "magic"],
+          "patterns": [
+            { "re": "steg(hide|solve|solved)?\\b|lsb|隐写", "tech": "steganography extraction" },
+            { "re": "wireshark|pcap|tshark|流量", "tech": "pcap traffic analysis" },
+            { "re": "volatility|mem(map|dump)|内存取证", "tech": "memory forensics" }
+          ]
+        },
+        "misc": {
+          "label": { "zh": "杂项", "en": "Misc" },
+          "aliases": ["杂项", "misc题"],
+          "signals": ["编码", "压缩包", "取证", "信号", "音频", "二维码", "图片"],
+          "patterns": [
+            { "re": "\\biq\\b|complex64|bpsk|qpsk|mfsk|ofdm|sps\\s*=|cfo|载波偏置|解调|调制识别|viterbi|维特比|卷积码|constellation|星座", "tech": "IQ signal demodulation (BPSK/MFSK, self-describing bootstrap, Viterbi)" },
+            { "re": "foremost|binwalk|文件分离|修复", "tech": "file carving / repair" },
+            { "re": "zip(密码|password)|crc(32)?\\s*(碰撞|collid)|known.?plaintext", "tech": "archive password recovery / crc collision" },
+            { "re": "base\\s*(45|58|62|91|92)\\b|编码链|嵌套编码", "tech": "multi-layer base-N encoding chain (distinct-symbol count triage; base92/a85/base62/base58/base45 variants)" },
+            { "re": "mz.{0,3}xor|循环\\s*xor|循环密钥|repeating.?key", "tech": "cyclic-XOR PE key recovery (MZ known-plaintext + zero-run cycle leak)" },
+            { "re": "lzma|format_alone|lzmadecompressor", "tech": "LZMA-alone blob unpacking (BE size field, SDK no-EOS semantics, max_length truncation)" },
+            { "re": "py2exe|pythonscript|pupyimporter", "tech": "py2exe bundle triage (PYTHONSCRIPT second blob, BE namelen/datalen entry table)" },
+            { "re": "pupy\\b|launcher_args|--hosts", "tech": "Pupy RAT C2 extraction (launcher_args --hosts IP:PORT; offline bundle, no live C2)" }
+          ]
+        },
+        "osint": {
+          "label": { "zh": "开源情报", "en": "OSINT" },
+          "aliases": ["情报", "osint题"],
+          "signals": ["社工", "搜索", "地理位置", "元数据", "exif"],
+          "patterns": []
+        },
+        "pentest": {
+          "label": { "zh": "渗透测试", "en": "Pentest" },
+          "aliases": ["渗透", "靶机", "htb"],
+          "signals": ["提权", "横向", "域控", "代理", "隧道", "nmap"],
+          "patterns": []
+        },
+        "mobile": {
+          "label": { "zh": "移动安全", "en": "Mobile" },
+          "aliases": ["安卓", "apk", "ios", "移动"],
+          "signals": ["apk", "jadx", "frida", "安卓", "ios"],
+          "patterns": []
+        },
+        "ics": {
+          "label": { "zh": "工控安全", "en": "ICS" },
+          "aliases": ["工控", "scada", "plc"],
+          "signals": ["plc", "modbus", "s7", "工控协议", "组态"],
+          "patterns": []
+        },
+        "blockchain": {
+          "label": { "zh": "区块链安全", "en": "Blockchain" },
+          "aliases": ["智能合约", "solidity", "区块链"],
+          "signals": ["合约", "solidity", "evm", "reentrancy", "web3"],
+          "patterns": []
+        },
+        "ai-ctf": {
+          "label": { "zh": "AI 安全对抗", "en": "AI Security CTF" },
+          "aliases": ["ai对抗", "模型对抗", "提示注入"],
+          "signals": ["对抗样本", "提示注入", "prompt injection", "越狱", "模型提取", "投毒"],
+          "patterns": []
+        }
+      }
+    },
+    "data-sec": {
+      "label": { "zh": "数据安全", "en": "Data Security" },
+      "categories": {
+        "classification-grading": {
+          "label": { "zh": "数据分类分级", "en": "Data Classification & Grading" },
+          "aliases": ["分类分级", "数据分级", "敏感级", "数据资产梳理"],
+          "signals": ["分类分级", "敏感级", "重要数据", "核心数据", "一般数据", "资产清单", "数据资产"],
+          "patterns": [
+            { "re": "分类分级|敏感(级|度)|数据资产(梳理|清单)|重要数据|核心数据", "tech": "data asset classification & grading" },
+            { "re": "JR?/T\\s*0197|国标分级|行业分级|分级指南", "tech": "industry grading standard mapping (JR/T 0197 financial, telecom sector guides)" }
+          ]
+        },
+        "sensitive-discovery": {
+          "label": { "zh": "敏感数据识别与发现", "en": "Sensitive Data Discovery" },
+          "aliases": ["敏感数据识别", "数据发现", "暗数据", "PII识别"],
+          "signals": ["身份证", "手机号", "银行卡", "个人信息", "PII", "正则识别", "NER", "暗数据", "敏感字段"],
+          "patterns": [
+            { "re": "敏感数据(识别|发现)|PII|个人信息(识别|发现)|暗数据|敏感(字段|列扫描)", "tech": "sensitive data discovery (regex + NER + context corroboration)" },
+            { "re": "身份证|手机号|银行卡|护照|imsi|imei", "tech": "PII pattern detection (ID/phone/bank-card regex families with checksum validation)" },
+            { "re": "named.entity|NER|实体识别|spacy|bert-ner", "tech": "NER-based sensitive entity extraction (context disambiguation over bare regex)" }
+          ]
+        },
+        "desensitization": {
+          "label": { "zh": "数据脱敏与去标识化", "en": "Desensitization & De-identification" },
+          "aliases": ["脱敏", "去标识化", "匿名化", "掩码", "数据脱敏"],
+          "signals": ["脱敏", "掩码", "去标识", "匿名化", "假名化", "k-匿名", "弱脱敏", "脱敏还原"],
+          "patterns": [
+            { "re": "脱敏|去标识|匿名化|假名化|mask(ing)?", "tech": "desensitization scheme selection (masking/replacement/hash/tokenization by scenario)" },
+            { "re": "弱脱敏|脱敏(还原|可逆)|mask.{0,8}(recover|restore)|部分掩码", "tech": "weak-masking recoverability analysis (partial masks leak entropy; brute-force the masked domain)" },
+            { "re": "k.?匿名|l.?多样性|t.?接近|差分隐私|differential privacy", "tech": "formal anonymization guarantees (k-anon/l-diversity/t-closeness/DP)" },
+            { "re": "动态脱敏|静态脱敏|drill.?mask|生产数据(下发|外发)", "tech": "static vs dynamic masking deployment (query-time rewrite vs batch transform)" }
+          ]
+        },
+        "crypto-keymgmt": {
+          "label": { "zh": "数据加密与密钥管理", "en": "Data Encryption & Key Management" },
+          "aliases": ["数据加密", "密钥管理", "国密改造", "加密存储"],
+          "signals": ["加密存储", "密钥轮换", "sm2", "sm3", "sm4", "国密", "kms", "透明加密", "密钥泄露"],
+          "patterns": [
+            { "re": "sm2|sm3|sm4|国密|gmssl|密评", "tech": "SM-series national crypto adoption (SM2/SM3/SM4, commercial-crypto evaluation scope)" },
+            { "re": "密钥(管理|轮换|泄露|硬编码)|kms|key.{0,6}(rotate|leak)", "tech": "key lifecycle management (rotation, separation of duties, KMS custody)" },
+            { "re": "透明加密|存储加密|tde|磁盘加密|落盘加密", "tech": "storage-layer encryption (TDE / volume-level, app-transparent vs column-level)" }
+          ]
+        },
+        "data-leak-dlp": {
+          "label": { "zh": "数据泄露防护（DLP）", "en": "Data Leak Prevention" },
+          "aliases": ["DLP", "防泄露", "外发管控", "泄露检测"],
+          "signals": ["dlp", "数据泄露", "外发", "邮件管控", "u盘", "网盘", "通道检测", "告警研判"],
+          "patterns": [
+            { "re": "dlp|数据泄露|泄露(检测|防护)|信息外发", "tech": "DLP channel coverage (email/IM/USB/cloud-share/web-upload) with content inspection" },
+            { "re": "告警(研判|规则|降噪)|误报(率|治理)|告警风暴", "tech": "DLP alert triage rule design (signal-vs-noise, evidence chains, escalation matrix)" },
+            { "re": "泄露(溯源|取证)|外发(审计|行为)|违规外传", "tech": "exfiltration forensics (channel timeline, artifact extraction, attribution)" }
+          ]
+        },
+        "api-datasec": {
+          "label": { "zh": "接口与 API 数据安全", "en": "API & Interface Data Security" },
+          "aliases": ["接口安全", "API安全", "越权", "过度暴露"],
+          "signals": ["越权", "水平越权", "垂直越权", "接口鉴权", "过度返回", "批量查询", "graphql", "爬虫"],
+          "patterns": [
+            { "re": "越权|水平越权|垂直越权|broken.{0,10}access|idor", "tech": "authorization flaw testing (horizontal/vertical privilege escalation via object-id tampering)" },
+            { "re": "过度(返回|暴露)|返回.{0,8}(全部|多余)字段|data.{0,10}over.?exposure|过载接口", "tech": "over-returning API response minimization (field allowlists, per-role views)" },
+            { "re": "批量(查询|导出|注册)|接口(滥用|限流)|爬取|enumerat(e|ion)", "tech": "bulk-enumeration abuse controls (rate limiting, pagination caps, anomaly quotas)" },
+            { "re": "graphql|内省|introspection|depth.?limit|嵌套查询", "tech": "GraphQL data exposure (introspection closure, depth/complexity limits)" }
+          ]
+        },
+        "db-storage-sec": {
+          "label": { "zh": "数据库与存储安全", "en": "Database & Storage Security" },
+          "aliases": ["数据库安全", "存储安全", "拖库", "对象存储"],
+          "signals": ["拖库", "注入", "备份文件", "公开桶", "oss", "数据库审计", "sql注入"],
+          "patterns": [
+            { "re": "拖库|数据库(泄露|导出|脱裤)|load_file|into.?outfile", "tech": "database exfiltration paths (injection to data, backup leaks, replication abuse)" },
+            { "re": "备份(文件|包).{0,8}(泄露|下载)|可预测(备份|文件名)|\\.?(bak|sql|dump)\\b.{0,10}(下载|泄露)", "tech": "backup artifact exposure (predictable names, web-root dumps, unauth download)" },
+            { "re": "公开桶|对象存储|oss|s3|minio|bucket|私有读写", "tech": "object-storage misconfiguration (public-read buckets, listing enabled, presign abuse)" },
+            { "re": "数据库审计|db audit|高风险(操作|sql)", "tech": "database activity auditing (high-risk operation baselines, real-time blocking)" }
+          ]
+        },
+        "log-audit-trace": {
+          "label": { "zh": "日志审计与溯源", "en": "Log Audit & Tracing" },
+          "aliases": ["审计日志", "溯源", "行为审计", "日志分析"],
+          "signals": ["审计日志", "操作日志", "时间线", "溯源取证", "异常行为", "基线"],
+          "patterns": [
+            { "re": "审计(日志|留痕)|操作(日志|记录)|日志(审计|留存)", "tech": "audit log design (who/what/when/where/result completeness, retention windows)" },
+            { "re": "时间线(还原|分析)|timeline|攻击链(还原|梳理)", "tech": "timeline reconstruction (multi-source log correlation into attack chains)" },
+            { "re": "数字水印|数据水印|盲水印|溯源标记|rmark|水印溯源", "tech": "data watermarking for leak tracing (invisible marks, per-recipient variants)" },
+            { "re": "异常行为|基线(模型|偏离)|ueba|行为基线", "tech": "behavioral baselining for anomaly detection (UEBA over raw logs)" }
+          ]
+        },
+        "compliance-privacy": {
+          "label": { "zh": "数据合规与隐私保护", "en": "Compliance & Privacy" },
+          "aliases": ["合规", "隐私保护", "个保法", "数安法"],
+          "signals": ["个保法", "数安法", "网安法", "告知同意", "最小必要", "跨境", "评估报告"],
+          "patterns": [
+            { "re": "个保法|个人信息保护法|PIPL|数安法|数据安全法|网络安全法", "tech": "PIPL/DSL/CSL obligation mapping (legal duties to control items)" },
+            { "re": "告知同意|单独同意|最小必要|目的限制", "tech": "consent & minimization compliance (separate-consent cases, purpose binding)" },
+            { "re": "跨境(传输|评估)|数据出境|本地化", "tech": "cross-border transfer compliance (security assessment, standard contracts, localization)" },
+            { "re": "影响评估|PIA|DPIA|合规(差距|审计)", "tech": "privacy impact assessment (scoping, risk register, remediation tracking)" }
+          ]
+        },
+        "data-flow-sharing": {
+          "label": { "zh": "数据流转与共享安全", "en": "Data Flow & Sharing Security" },
+          "aliases": ["数据共享", "数据流转", "隐私计算", "多方安全计算"],
+          "signals": ["数据共享", "对外提供", "第三方合作", "联邦学习", "隐私计算", "多方安全计算", "可信执行环境"],
+          "patterns": [
+            { "re": "数据(共享|流转|交换)|对外(提供|合作)|第三方(共享|委托)", "tech": "data-sharing governance (approval workflow, purpose contracts, minimum fields)" },
+            { "re": "隐私计算|联邦学习|多方安全计算|mpc|可信执行环境|tee", "tech": "privacy-preserving computation (FL/MPC/TEE, original-data-never-leaves patterns)" },
+            { "re": "共享(水印|标记)|分发指纹|per.?recipient", "tech": "recipient-attributable distribution (per-share fingerprints for leak attribution)" }
+          ]
+        }
+      }
+    }
+  }
+}

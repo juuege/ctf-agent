@@ -1,0 +1,12 @@
+{
+  "cases": 211,
+  "solved": 103,
+  "with_signals": 69,
+  "with_pitfalls": 36,
+  "with_transferable": 67,
+  "with_failure": 152,
+  "generated": "2026-12-17 09:08:07",
+  "writeups_dir": "C:\\Users\\Dell\\.local\\share\\TeleAgent\\TeleAgent的工作空间\\ctf-agent\\ctfpilot\\dsh-plugin\\engine",
+  "mode": "production",
+  "excluded": 0
+}

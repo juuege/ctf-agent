@@ -1,0 +1,67 @@
+{
+  "name": "dsh-ctfpilot",
+  "description": "CTFPilot dual-channel CTF solving engine as a model-facing DSH tool: fast-path deterministic detectors, experience recall, writeup learning, a human-confirmed submit gate (propose -> card -> record), and a six-tab workbench panel (start / solving / tools / knowledge / library-refinery / system-evolution) with structured ops logging over the local Python engine",
+  "version": "0.7.0",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/juuege/ctf-agent.git",
+    "directory": "ctfpilot/dsh-plugin"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "README.md",
+    "lib/index.js",
+    "lib/solve-context.js",
+    "client.js",
+    "locale/*.json",
+    "cordis.patch.yml",
+    "docs",
+    "icon.svg",
+    "engine",
+    "runtime"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-api-workspace-controller",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "~4.0.5"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.18.5"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
+  }
+}
