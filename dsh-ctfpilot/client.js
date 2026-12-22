@@ -5705,7 +5705,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const board = readSolveBoard()
       let runningCount = 0
       for (const entry of Object.values(board)) {
-        if (entry && typeof entry === 'object' && entry.running) runningCount++
+        if (entry && typeof entry === 'object' && !entry._deleted && entry.running) runningCount++
       }
       const toolsCache = panelCacheGet('tools-status')
       const toolsRows = toolsCache && Array.isArray(toolsCache.data) ? toolsCache.data : []
@@ -5889,8 +5889,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     let sessionsHolder = null
     /** 状态板持久化键（localStorage：跨会话、跨重载存活）。 */
     const SOLVEBOARD_KEY = 'ctfpilot.solveboard.v1'
-    /** 用户手动删除的 sid 集合（防轮询自愈复活——删除后 800ms 轮询会重新加回）。 */
-    const deletedSids = new Set()
 
     function readSolveBoard() {
       try {
@@ -5925,7 +5923,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
     /** upsert 合并写入并广播（合并保留既有字段，绝不整条覆盖）。 */
     function upsertSolveEntry(sid, patch) {
+      // 用户已删除该 sid（_deleted 标记）：跳过写入（防轮询自愈复活）。
+      // 但用户显式发起新挑战（patch 带 status:'starting'）时清除标记——重新开始。
       const all = readSolveBoard()
+      const existing = all[sid]
+      if (existing && existing._deleted) {
+        if (!(patch && patch.status === 'starting')) return
+        patch = { ...patch, _deleted: false }
+      }
       const base = Object.assign(
         {},
         defaultSolveEntry((patch && patch.mode) || (all[sid] && all[sid].mode) || 'quick'),
@@ -5948,8 +5953,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       for (const sid of Object.keys(snapSessions)) {
         const ss = snapSessions[sid]
         if (!ss || typeof ss !== 'object') continue
-        // 用户手动删除的条目：轮询不复活（否则删除后 800ms 又加回）。
-        if (deletedSids.has(sid)) continue
+        // 用户手动删除的条目（_deleted 标记）：轮询不复活。
+        const cur0 = all[sid]
+        if (cur0 && cur0._deleted) continue
         // 权威快照自愈：localStorage 缺该 sid（重启/缓存丢失）时用默认条目新建，
         // 不跳过——否则面板永久空白，无法靠轮询恢复。
         let cur = all[sid]
@@ -5999,13 +6005,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       notifySolveBoardChanged()
     }
 
-    /** 历史记录删除（板清理）：已完成/失败的解题条目可清，板只余活跃项。 */
+    /** 历史记录删除（板清理）：标记 _deleted 留在 solveboard（不物理删除），
+     * 轮询 applySolveBoardSnapshot 跳过 _deleted 条目——数据自带删除标记，
+     * 不依赖内存 Set（HMR/重启后 Set 会丢，标记不会）。 */
     function removeSolveEntry(sid) {
       if (!sid) return false
-      deletedSids.add(sid)
       const all = readSolveBoard()
       if (!Object.prototype.hasOwnProperty.call(all, sid)) return false
-      delete all[sid]
+      all[sid]._deleted = true
       writeSolveBoard(all)
       notifySolveBoardChanged()
       return true
@@ -7734,7 +7741,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
       const entries = Object.entries(sessions || {})
         .map(([sid, entry]) => ({ sid, entry }))
-        .filter((r) => r.entry && typeof r.entry === 'object')
+        .filter((r) => r.entry && typeof r.entry === 'object' && !r.entry._deleted)
         .sort((a, b) => (b.entry.startedAt || 0) - (a.entry.startedAt || 0))
 
       return h(
