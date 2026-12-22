@@ -2165,10 +2165,24 @@ async function registerCtfpilot(ctx, config = {}) {
       value.output = truncate(value.output, cfg.maxOutputChars)
       // [ctf2] 直接 practice-submit/competition-submit 成功且正解 → 自动销毁环境
       // （agent 不走 propose_submit 时也触发；propose_submit 路径已在 helper 内销毁）。
-      if (args.command === 'ctf2' && /practice-submit|competition-submit/.test(String(args.command + ' ' + (args.ctf2_action || ''))) && /is_solved":\s*true|"accepted":\s*true/.test(String(stdout || ''))) {
-        const gid = String(args.ctf2_ground_id || '')
-        const cid = String(args.ctf2_challenge_id || '')
-        if (gid && cid) void runEngine(['ctf2', 'practice-delete-env', '--ground-id', gid, '--challenge-id', cid, '--as-json'], { python, engineDir, timeoutMs: 15000, maxOutputChars: 2000 }).catch(() => {})
+      if (args.command === 'ctf2' && /practice-submit|competition-submit/.test(String(args.command + ' ' + (args.ctf2_action || '')))) {
+        const stdoutStr = String(stdout || '')
+        const solvedMatch = /is_solved":\s*true|"accepted":\s*true/.test(stdoutStr)
+        try {
+          writeOpsLog(engineRoot(), {
+            level: solvedMatch ? 'info' : 'warn',
+            event: 'ctf2-direct-submit-check',
+            groundId: String(args.ctf2_ground_id || ''),
+            challengeId: String(args.ctf2_challenge_id || ''),
+            solvedMatch,
+            stdoutHead: stdoutStr.slice(0, 300),
+          })
+        } catch { /* */ }
+        if (solvedMatch) {
+          const gid = String(args.ctf2_ground_id || '')
+          const cid = String(args.ctf2_challenge_id || '')
+          if (gid && cid) void runEngine(['ctf2', 'practice-delete-env', '--ground-id', gid, '--challenge-id', cid, '--as-json'], { python, engineDir, timeoutMs: 15000, maxOutputChars: 2000 }).catch(() => {})
+        }
       }
       if (args.command === 'solve') {
         // 0=solved / 1=not-solved are domain outcomes, but the verdict is
@@ -2543,6 +2557,17 @@ async function registerCtfpilot(ctx, config = {}) {
       const isCompetition = c2 && c2.source === 'competition' && c2.competitionId && c2.stageId && c2.challengeId
       if (isPractice || isCompetition) {
         try {
+          // [ctf2 log] propose_submit ctf2 分支入口
+          try {
+            writeOpsLog(engineRoot(), {
+              level: 'info',
+              event: 'propose-submit-ctf2-branch',
+              source: c2.source,
+              groundId: c2.groundId || '',
+              challengeId: c2.challengeId || '',
+              flag: String(args.flag || '').slice(0, 60),
+            })
+          } catch { /* */ }
           const verdict = isPractice
             ? await ctf2PracticeSubmit(c2.groundId, c2.challengeId, String(args.flag || ''))
             : await ctf2CompetitionSubmit(c2.competitionId, c2.stageId, c2.challengeId, String(args.flag || ''))
@@ -5416,6 +5441,18 @@ async function registerCtfpilot(ctx, config = {}) {
     })
     let parsed = null
     try { parsed = JSON.parse(stdout) } catch { /* 非 JSON */ }
+    // [ctf2 log] 全流程日志：记录 argv / code / stdout(截断) / stderr / parsed
+    try {
+      writeOpsLog(engineDir, {
+        level: code === 0 ? 'info' : 'warn',
+        event: 'ctf2-engine-call',
+        argv: argv.slice(0, 8),
+        code,
+        stdout: String(stdout || '').slice(0, 800),
+        stderr: String(stderr || '').slice(0, 300),
+        parsed: parsed ? JSON.stringify(parsed).slice(0, 800) : null,
+      })
+    } catch { /* 日志失败不阻塞 */ }
     return { code, stdout, stderr, parsed }
   }
 
@@ -5433,13 +5470,39 @@ async function registerCtfpilot(ctx, config = {}) {
         message: inner && typeof inner.message === 'string' ? inner.message : '',
         error: r.parsed.error || '',
       }
+      // [ctf2 log] 记录 verdict + 是否触发销毁
+      try {
+        writeOpsLog(resolveEngine(cfg.engineDir), {
+          level: 'info',
+          event: 'ctf2-practice-submit-verdict',
+          groundId, challengeId,
+          verdictOk: verdict.ok,
+          verdictCorrect: verdict.correct,
+          willDeleteEnv: verdict.ok && verdict.correct,
+          innerSuccess: inner && inner.success,
+          innerKeys: inner ? Object.keys(inner).slice(0, 10) : [],
+        })
+      } catch { /* 日志失败不阻塞 */ }
       // 正解后自动销毁环境（释放配额给下一题）——agent 直接 practice-submit 也触发。
       if (verdict.ok && verdict.correct) {
+        try {
+          writeOpsLog(resolveEngine(cfg.engineDir), { level: 'info', event: 'ctf2-delete-env-start', groundId, challengeId })
+        } catch { /* */ }
         void ctf2EngineCall(['ctf2', 'practice-delete-env',
           '--ground-id', groundId, '--challenge-id', challengeId, '--as-json'], null).catch(() => {})
       }
     } else {
       verdict = { ok: false, correct: false, message: '', error: String(r.stdout || r.stderr || 'submit failed').slice(0, 200) }
+      try {
+        writeOpsLog(resolveEngine(cfg.engineDir), {
+          level: 'warn',
+          event: 'ctf2-practice-submit-no-json',
+          groundId, challengeId,
+          code: r.code,
+          stdout: String(r.stdout || '').slice(0, 300),
+          stderr: String(r.stderr || '').slice(0, 200),
+        })
+      } catch { /* */ }
     }
     return verdict
   }
@@ -5643,6 +5706,7 @@ async function registerCtfpilot(ctx, config = {}) {
       }
       let ctx2 = null
       try {
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'resolve-begin', source, auto, nameQ })
         // 解析题目 + 起环境 + 读题（按 source 分流）
         let env = null
         let chal = null
@@ -5663,7 +5727,9 @@ async function registerCtfpilot(ctx, config = {}) {
             return { kind: 'error', text: '无法解析练习题：请给 --ground-id+--challenge-id，或 --source practice --auto' }
           }
           env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
+          redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-started', groundId: ctx2.groundId, challengeId: ctx2.challengeId, accessUrl: String(env && env.accessUrl || '').slice(0, 80) })
           chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
+          redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'challenge-read', name: String(chal && chal.name || '').slice(0, 60), category: String(chal && chal.category || '') })
         }
         const submitHint = ctx2.source === 'competition'
           ? `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
@@ -5678,16 +5744,19 @@ async function registerCtfpilot(ctx, config = {}) {
         }
         const candidate = flagCandidateRuleFromArgs(solveArgs)
         if (candidate.error) return { kind: 'error', text: `候选 Flag 格式无效：${candidate.error}` }
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'prompt-composed', name: String(solveArgs.name || '').slice(0, 60), url: String(solveArgs.url || '').slice(0, 80) })
         const inputExternalized = false
         const composed = solvePromptText(solveArgs, { body: solveArgs.text.join(' ').trim(), inputExternalized })
         if (!agent || typeof agent.followup !== 'function') {
           return { kind: 'error', text: `无活动会话 agent，题面未能注入。请手动发送：\n${composed.text}` }
         }
         const sw = await switchSolvePresetEx(ctx, agent, PRESETS_BY_MODE[modeOk])
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'preset-switched', ok: !!sw.ok, reason: String(sw.reason || '').slice(0, 120) })
         if (!sw.ok) {
           return { kind: 'error', text: `✗ 预设未切到「${modeLabel(modeOk)}」，CTF2 自动解题已终止（不降级注入）。\n原因：${sw.reason || ''}\n详情：${sw.detail || ''}` }
         }
         const injected = injectAgentMessage(agent, composed.text)
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'injected', injected: !!injected.injected, error: String(injected.error || '').slice(0, 120) })
         if (!injected.injected) {
           return { kind: 'error', text: `题面注入失败：${injected.error}\n请手动发送：\n${composed.text}` }
         }
@@ -5702,6 +5771,11 @@ async function registerCtfpilot(ctx, config = {}) {
             accessUrl: env.accessUrl, challengeName: chal.name || ctx2.name || '',
             environmentId: env.environmentId || '',
           },
+        })
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', {
+          step: 'run-armed',
+          sessionId: String(solveAgentSessionId(agent) || ''),
+          mode: modeOk, name: String(chal.name || '').slice(0, 60),
         })
         return {
           kind: 'success',
@@ -6201,7 +6275,7 @@ async function registerCtfpilot(ctx, config = {}) {
               // 回合，如实回 running=false（mode/flags 沿用镜像兜底）——
               // 否则看板上被关掉的旧会话会永远停在「运行中」幽灵态。
               const mir = (solvingState.sessions || {})[sid] || {}
-              fresh[sid] = publicSolveView(mergeSolveCheckpoint(mir, readSolveCheckpoint(sid)), false)
+              fresh[sid] = Object.assign(publicSolveView(mergeSolveCheckpoint(mir, readSolveCheckpoint(sid)), false), { live: false })
               continue
             }
             let proj = null
@@ -6224,14 +6298,17 @@ async function registerCtfpilot(ctx, config = {}) {
                 running = tb.openTurnStartSeq !== null && tb.openTurnStartSeq !== undefined
               }
             } catch { running = false }
-            fresh[sid] = publicSolveView(mergeSolveCheckpoint(st, readSolveCheckpoint(sid)), running)
+            fresh[sid] = Object.assign(publicSolveView(mergeSolveCheckpoint(st, readSolveCheckpoint(sid)), running), { live: true })
           } catch { /* 单会话读失败不拖垮整板 */ }
         }
         const merged = { sessions: { ...(solvingState.sessions || {}), ...fresh } }
         // The no-arg legacy channel also receives durable progress. Do not expose
         // checkpoint internals such as action digests or evidence pointers here.
+        // live 标记只认 fresh（本轮真实读到会话=活跃）；镜像旧条目一律
+        // live=false——否则会话关闭后旧条目的 live=true 残留，客户端不清
+        // 理死卡片，点击跳转 sessions.retain: unknown session（2026-12-22 实锤）。
         for (const [sid, value] of Object.entries(merged.sessions)) {
-          merged.sessions[sid] = publicSolveView(mergeSolveCheckpoint(value, readSolveCheckpoint(sid)), value && value.running === true)
+          merged.sessions[sid] = Object.assign(publicSolveView(mergeSolveCheckpoint(value, readSolveCheckpoint(sid)), value && value.running === true), { live: Object.prototype.hasOwnProperty.call(fresh, sid) })
         }
         if (Object.keys(merged.sessions).length > 0) solvingState = merged
         return { kind: 'success', text: JSON.stringify(merged) }
