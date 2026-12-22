@@ -5966,7 +5966,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         if (typeof ss.label === 'string' && ss.label && cur.name !== ss.label.slice(0, 120)) {
           cur.name = ss.label.slice(0, 120); touched = true
         }
-        for (const key of ['callCount', 'lastProgressSeq']) {
+        for (const key of ['callCount', 'lastProgressSeq', 'startedAt']) {
           if (!Number.isSafeInteger(ss[key]) || ss[key] < 0) continue
           if (cur[key] !== ss[key]) { cur[key] = ss[key]; touched = true }
         }
