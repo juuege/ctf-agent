@@ -1142,7 +1142,7 @@ function normaliseSolveProjectionState(state, modeHint = '') {
   return {
     mode,
     sessionId: typeof prev.sessionId === 'string' ? prev.sessionId : '',
-    label: typeof prev.label === 'string' && prev.label ? prev.label : (mode ? modeLabel(mode) : ''),
+    label: typeof prev.label === 'string' ? prev.label : '',
     flags: Array.isArray(prev.flags) ? prev.flags : [],
     flagsCount: Array.isArray(prev.flagsCount) ? prev.flagsCount : [],
     runId: typeof prev.runId === 'string' ? prev.runId : '',
@@ -1156,6 +1156,7 @@ function normaliseSolveProjectionState(state, modeHint = '') {
     candidateRuleError: typeof prev.candidateRuleError === 'string' ? prev.candidateRuleError.slice(0, 300) : '',
     // Intent IDs only; the separate ctfpilot projection remains the ledger view.
     pendingRecordWin: prev.pendingRecordWin && typeof prev.pendingRecordWin === 'object' && !Array.isArray(prev.pendingRecordWin) ? prev.pendingRecordWin : {},
+    startedAt: Number.isSafeInteger(prev.startedAt) && prev.startedAt >= 0 ? prev.startedAt : 0,
   }
 }
 
@@ -2761,7 +2762,7 @@ async function registerCtfpilot(ctx, config = {}) {
               const m = MODES[a.mode] ? a.mode : (base.mode || 'deep')
               const route = classifySolveRoute(a)
               next.mode = m
-              next.label = modeLabel(m)
+              next.label = a.name || modeLabel(m)
               next.route = d.name === 'ctf-continue' && route === 'unresolved' ? base.route : route
               next.phase = 'exploring'
               next.runId = ''
@@ -2797,7 +2798,7 @@ async function registerCtfpilot(ctx, config = {}) {
           if (event.type === 'agent-preset/selected') {
             const preset = String((event.data && event.data.agentPreset) || '')
             const m = preset === 'ctf-quick' ? 'quick' : preset === 'ctf-deep' ? 'deep' : ''
-            if (m && base.mode !== m) { next.mode = m; next.label = modeLabel(m); changed = true }
+            if (m && base.mode !== m) { next.mode = m; changed = true }
           }
 
           let flagText = ''
@@ -4463,6 +4464,8 @@ async function registerCtfpilot(ctx, config = {}) {
       repeatCount: run.repeats + (run.softStops || 0),
       lastProgressSeq: run.lastProgressSeq,
       stopReason: run.stopReason,
+      name: String(run.name || ''),
+      startedAt: run.startedAt || Date.now(),
       updatedAt: new Date().toISOString(),
       lastAction: run.lastAction,
       observationCount: run.observationCount,
@@ -4550,6 +4553,8 @@ async function registerCtfpilot(ctx, config = {}) {
       ...base,
       runId: String(cp.runId || base.runId || ''),
       route: ['local', 'remote', 'hybrid'].includes(cp.route) ? cp.route : base.route,
+      label: String(cp.name || base.label || ''),
+      startedAt: Number(cp.startedAt) || 0,
       candidateRule: Object.prototype.hasOwnProperty.call(cp, 'candidateRule') ? normaliseFlagCandidateRule(cp.candidateRule) : base.candidateRule,
       phase: solvePhaseAtLeast(base.phase, cpPhase) ? base.phase : cpPhase,
       callCount: Math.max(base.callCount, Number(cp.callCount) || 0),
@@ -4577,6 +4582,7 @@ async function registerCtfpilot(ctx, config = {}) {
       checkpointStatus: st.checkpointStatus,
       candidateRule: st.candidateRule,
       candidateRuleError: st.candidateRuleError,
+      startedAt: st.startedAt || 0,
     }
   }
 
@@ -4618,6 +4624,8 @@ async function registerCtfpilot(ctx, config = {}) {
     const run = {
       id: randomUUID(), origin, calls: 0, repeats: 0, softStops: 0, lastFingerprint: '', lastCallFingerprint: '',
       mode: ['quick', 'deep'].includes(options.mode) ? options.mode : '',
+      name: String(options.name || ''),
+      startedAt: Date.now(),
       route: ['local', 'remote', 'hybrid', 'unresolved'].includes(options.route) ? options.route : 'unresolved',
       candidateRule: normaliseFlagCandidateRule(options.candidateRule),
       // [ctf2] CTF2 平台自动解题上下文：armed 时 propose_submit 自动走
