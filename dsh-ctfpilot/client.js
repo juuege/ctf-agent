@@ -5705,7 +5705,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const board = readSolveBoard()
       let runningCount = 0
       for (const entry of Object.values(board)) {
-        if (entry && typeof entry === 'object' && !entry._deleted && entry.running) runningCount++
+        if (entry && typeof entry === 'object' && entry.running) runningCount++
       }
       const toolsCache = panelCacheGet('tools-status')
       const toolsRows = toolsCache && Array.isArray(toolsCache.data) ? toolsCache.data : []
@@ -5889,6 +5889,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     let sessionsHolder = null
     /** 状态板持久化键（localStorage：跨会话、跨重载存活）。 */
     const SOLVEBOARD_KEY = 'ctfpilot.solveboard.v1'
+    /** 墓碑键：已删除的 sid 列表（防轮询自愈复活——物理删除后 applySolveBoardSnapshot
+     *  新建条目前检查此列表，命中则跳过）。localStorage 持久化，跨重启存活。 */
+    const TOMBSTONE_KEY = 'ctfpilot.tombstones.v1'
+
+    function readTombstones() {
+      try { return new Set(JSON.parse(localStorage.getItem(TOMBSTONE_KEY) || '[]')) }
+      catch { return new Set() }
+    }
+    function writeTombstones(tomb) {
+      try { localStorage.setItem(TOMBSTONE_KEY, JSON.stringify([...tomb])) } catch { /* 隐私模式 */ }
+    }
 
     function readSolveBoard() {
       try {
@@ -5923,14 +5934,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
     /** upsert 合并写入并广播（合并保留既有字段，绝不整条覆盖）。 */
     function upsertSolveEntry(sid, patch) {
-      // 用户已删除该 sid（_deleted 标记）：跳过写入（防轮询自愈复活）。
-      // 但用户显式发起新挑战（patch 带 status:'starting'）时清除标记——重新开始。
-      const all = readSolveBoard()
-      const existing = all[sid]
-      if (existing && existing._deleted) {
+      // 用户已删除该 sid（墓碑）：跳过写入——但用户显式发起新挑战
+      // （patch 带 status:'starting'）时从墓碑移除——重新开始。
+      const tomb = readTombstones()
+      if (tomb.has(sid)) {
         if (!(patch && patch.status === 'starting')) return
-        patch = { ...patch, _deleted: false }
+        tomb.delete(sid); writeTombstones(tomb)
       }
+      const all = readSolveBoard()
       const base = Object.assign(
         {},
         defaultSolveEntry((patch && patch.mode) || (all[sid] && all[sid].mode) || 'quick'),
@@ -5953,9 +5964,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       for (const sid of Object.keys(snapSessions)) {
         const ss = snapSessions[sid]
         if (!ss || typeof ss !== 'object') continue
-        // 用户手动删除的条目（_deleted 标记）：轮询不复活。
-        const cur0 = all[sid]
-        if (cur0 && cur0._deleted) continue
+        // 已删除的 sid（墓碑）：轮询不复活（物理删除后 applySolveBoardSnapshot
+        // 新建条目前检查墓碑，命中则跳过）。
+        if (readTombstones().has(sid)) continue
         // 权威快照自愈：localStorage 缺该 sid（重启/缓存丢失）时用默认条目新建，
         // 不跳过——否则面板永久空白，无法靠轮询恢复。
         let cur = all[sid]
@@ -6000,20 +6011,30 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           })
         }
       }
+      // 幽灵启动中清理：localStorage 里有 status='starting' 但 running=false
+      // 且 callCount=null 的条目（startCtf2 写入后启动失败/页面关了），引擎不再
+      // 返回它 → 直接删除，不留脏数据。
+      for (const sid of Object.keys(all)) {
+        const e = all[sid]
+        if (e && typeof e === 'object' && e.status === 'starting' && !e.running && e.callCount == null) {
+          delete all[sid]; touched = true
+        }
+      }
       if (!touched) return
       writeSolveBoard(all)
       notifySolveBoardChanged()
     }
 
-    /** 历史记录删除（板清理）：标记 _deleted 留在 solveboard（不物理删除），
-     * 轮询 applySolveBoardSnapshot 跳过 _deleted 条目——数据自带删除标记，
-     * 不依赖内存 Set（HMR/重启后 Set 会丢，标记不会）。 */
+    /** 历史记录删除（板清理）：物理删除条目 + 加入墓碑（防轮询自愈复活）。 */
     function removeSolveEntry(sid) {
       if (!sid) return false
       const all = readSolveBoard()
       if (!Object.prototype.hasOwnProperty.call(all, sid)) return false
-      all[sid]._deleted = true
+      delete all[sid]
       writeSolveBoard(all)
+      const tomb = readTombstones()
+      tomb.add(sid)
+      writeTombstones(tomb)
       notifySolveBoardChanged()
       return true
     }
@@ -7741,7 +7762,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
       const entries = Object.entries(sessions || {})
         .map(([sid, entry]) => ({ sid, entry }))
-        .filter((r) => r.entry && typeof r.entry === 'object' && !r.entry._deleted)
+        .filter((r) => {
+          if (!r.entry || typeof r.entry !== 'object') return false
+          // 幽灵启动中：status='starting' 但 running=false 且 callCount=null
+          // （startCtf2 写入后启动失败/页面关了，条目永远停在 starting）——不渲染。
+          if (r.entry.status === 'starting' && !r.entry.running && r.entry.callCount == null) return false
+          return true
+        })
         .sort((a, b) => (b.entry.startedAt || 0) - (a.entry.startedAt || 0))
 
       return h(
