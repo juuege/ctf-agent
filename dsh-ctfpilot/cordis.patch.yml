@@ -34,8 +34,8 @@
         ablationCallBudget: 8
         ablationWallSeconds: 600
         ablationMaxTokens: 16384
-        solveCallBudget: 64
-        solveWallSeconds: 1800
+        solveCallBudget: 9999
+        solveWallSeconds: 5400
         solveRepeatLimit: 3
         solveInlineChars: 2048
         solvePreviewChars: 192
