@@ -6171,12 +6171,21 @@ async function registerCtfpilot(ctx, config = {}) {
   registerCommand({
     name: 'ctf-solving-state',
     description: 'Return the live solving-board snapshot (per-session mode / running / append-only flags) as JSON. Optional comma-separated session ids as args are resolved against the authoritative turn-boundary projection.',
-    input: { hint: '[sid1,sid2,…]（客户端看板已知的会话 id；省略返回镜像）' },
+    input: { hint: '[sid1,sid2,…]（客户端看板已知的会话 id；省略返回全部 live sessions）' },
     handler: async ({ rawInput }) => {
       try {
         const ids = String(rawInput || '').split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
+        // 不传 sid 时：遍历所有 live sessions（而非只返回空镜像），
+        // 否则 DSH 重启后 solvingState.sessions 为空 → 面板永久空白。
+        let liveIds = ids
+        if (ids.length === 0 && liveSessions && typeof liveSessions.list === 'function') {
+          try {
+            const all = await liveSessions.list()
+            liveIds = (Array.isArray(all) ? all : []).map((s) => String((s && (s.id || s.sessionId)) || s || '')).filter(Boolean)
+          } catch { /* list 失败：退回镜像 */ }
+        }
         const fresh = {}
-        for (const sid of ids) {
+        for (const sid of liveIds) {
           try {
             const session = liveSessions && typeof liveSessions.get === 'function' ? liveSessions.get(sid) : undefined
             if (!session) {
