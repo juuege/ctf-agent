@@ -122,7 +122,7 @@ const Config = z.object({
   ablationCallBudget: z.number().step(1).min(1).max(64).default(8),
   ablationWallSeconds: z.number().step(1).min(1).max(3600).default(600),
   ablationMaxTokens: z.number().step(1).min(1024).max(131072).default(16384),
-  solveCallBudget: z.number().step(1).min(1).max(256).default(64),
+  solveCallBudget: z.number().step(1).min(1).max(99999).default(64),
   solveWallSeconds: z.number().step(1).min(30).max(7200).default(1800),
   solveRepeatLimit: z.number().step(1).min(2).max(12).default(3),
   solveInlineChars: z.number().step(1).min(512).max(16000).default(2048),
@@ -2162,6 +2162,13 @@ async function registerCtfpilot(ctx, config = {}) {
       const value = parseEngineResult(stdout)
       value.command = args.command
       value.output = truncate(value.output, cfg.maxOutputChars)
+      // [ctf2] 直接 practice-submit/competition-submit 成功且正解 → 自动销毁环境
+      // （agent 不走 propose_submit 时也触发；propose_submit 路径已在 helper 内销毁）。
+      if (args.command === 'ctf2' && /practice-submit|competition-submit/.test(String(args.command + ' ' + (args.ctf2_action || ''))) && /is_solved":\s*true|"accepted":\s*true/.test(String(stdout || ''))) {
+        const gid = String(args.ctf2_ground_id || '')
+        const cid = String(args.ctf2_challenge_id || '')
+        if (gid && cid) void runEngine(['ctf2', 'practice-delete-env', '--ground-id', gid, '--challenge-id', cid, '--as-json'], { python, engineDir, timeoutMs: 15000, maxOutputChars: 2000 }).catch(() => {})
+      }
       if (args.command === 'solve') {
         // 0=solved / 1=not-solved are domain outcomes, but the verdict is
         // accepted only from a fresh sidecar matching this run and directory.
@@ -5526,7 +5533,7 @@ async function registerCtfpilot(ctx, config = {}) {
       throw new Error('next-challenges 失败：' + JSON.stringify(r.parsed || r.stderr || r.stdout).slice(0, 200))
     }
     const items = (r.parsed.data && r.parsed.data.data && r.parsed.data.data.items) || r.parsed.data?.items || []
-    const pick = (items || []).find((it) => !it.is_solved)
+    const pick = (items || []).find((it) => !it.is_solved && it.has_container) || (items || []).find((it) => !it.is_solved)
     if (!pick) throw new Error('next-challenges 无未解练习题')
     return {
       source: 'practice',
@@ -5651,8 +5658,8 @@ async function registerCtfpilot(ctx, config = {}) {
           chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
         }
         const submitHint = ctx2.source === 'competition'
-          ? `Submit (CTF2 platform): after you find the flag, run ctfpilot ctf2 competition-submit --competition-id ${ctx2.competitionId} --stage-id ${ctx2.stageId} --challenge-id ${ctx2.challengeId} --flag <your-flag> to verify on the platform.`
-          : `Submit (CTF2 platform): after you find the flag, run ctfpilot ctf2 practice-submit --ground-id ${ctx2.groundId} --challenge-id ${ctx2.challengeId} --flag <your-flag> to verify on the platform.`
+          ? `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
+          : `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
         const solveArgs = {
           mode: modeOk,
           name: chal.name || ctx2.name || '',
