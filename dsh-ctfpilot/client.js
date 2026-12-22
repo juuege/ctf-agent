@@ -5961,6 +5961,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       if (!snapSessions || typeof snapSessions !== 'object') return
       const all = readSolveBoard()
       let touched = false
+      // 清理死会话条目（2026-12-22：sessions.retain: unknown session）：引擎
+      // 标 live=false 的会话已关闭，条目从状态板移除——否则点击跳转必失败。
+      for (const sid of Object.keys(snapSessions)) {
+        const ss = snapSessions[sid]
+        if (ss && ss.live === false && Object.prototype.hasOwnProperty.call(all, sid)) {
+          delete all[sid]; touched = true
+        }
+      }
       for (const sid of Object.keys(snapSessions)) {
         const ss = snapSessions[sid]
         if (!ss || typeof ss !== 'object') continue
@@ -6011,11 +6019,11 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           })
         }
       }
-      // 幽灵启动中清理：status='starting' 但 running=false（startCtf2 写入后
-      // 启动失败/页面关了，条目永远停在 starting）——引擎不再返回它 → 删除。
+      // 幽灵启动中清理：status='starting' 是瞬态（几秒内应变成 running/failed），
+      // 长期停留就是幽灵（startCtf2 写入后启动失败/页面关了）——直接删除。
       for (const sid of Object.keys(all)) {
         const e = all[sid]
-        if (e && typeof e === 'object' && e.status === 'starting' && !e.running) {
+        if (e && typeof e === 'object' && e.status === 'starting') {
           delete all[sid]; touched = true
         }
       }
@@ -7720,11 +7728,12 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
       const [sessions, setSessions] = useState(() => {
         // mount 时清理幽灵启动中条目（不等轮询——轮询可能失败/引擎不返回）。
+        // status='starting' 是瞬态（几秒内应变成 running/failed），长期停留就是幽灵。
         const all = readSolveBoard()
         let cleaned = false
         for (const sid of Object.keys(all)) {
           const e = all[sid]
-          if (e && typeof e === 'object' && e.status === 'starting' && !e.running) {
+          if (e && typeof e === 'object' && e.status === 'starting') {
             delete all[sid]; cleaned = true
           }
         }
@@ -7775,9 +7784,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         .map(([sid, entry]) => ({ sid, entry }))
         .filter((r) => {
           if (!r.entry || typeof r.entry !== 'object') return false
-          // 幽灵启动中：status='starting' 但 running=false（startCtf2 写入后
-          // 启动失败/页面关了，条目永远停在 starting）——不渲染。
-          if (r.entry.status === 'starting' && !r.entry.running) return false
+          // 幽灵启动中：status='starting' 是瞬态（几秒内应变成 running/failed），
+          // 长期停留就是幽灵——不渲染（正常启动的条目几秒内就变 running 显示了）。
+          if (r.entry.status === 'starting') return false
           return true
         })
         .sort((a, b) => (b.entry.startedAt || 0) - (a.entry.startedAt || 0))
