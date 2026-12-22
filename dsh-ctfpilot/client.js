@@ -1698,6 +1698,10 @@ details.ctfp-fold[open] summary{margin-bottom:4px}
 /* 诊断输出：等宽、可横向滚动、有界高度（AI 运维可直接整段复制） */
 .ctfp-pre{font-family:var(--ctfp-mono);font-size:11.5px;line-height:1.55;background:var(--dsw-alias-bg-base,#fff);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.28));border-radius:var(--ctfp-radius-sm);padding:9px 11px;margin:8px 0 0;max-height:320px;overflow:auto;white-space:pre-wrap;word-break:break-word}
 [data-ds-dark-theme] .ctfp-pre{background:var(--dsw-alias-bg-base,#18181b);color:var(--dsw-alias-label-primary,#e5e7eb)}
+/* 知识库卡片深色兜底（2026-12-22：DSW 变量注入失效时卡片 fallback 浅色，
+   补 [data-ds-dark-theme] + prefers-color-scheme 双保险，fallback 深色值） */
+[data-ds-dark-theme] .ctfp-kpi,[data-ds-dark-theme] .ctfp-row,[data-ds-dark-theme] .ctfp-lesson,[data-ds-dark-theme] .ctfp-ledger,[data-ds-dark-theme] .ctfp-lessons{background:var(--dsw-alias-bg-layer-1,#18181b)}
+@media (prefers-color-scheme:dark){.ctfp-kpi,.ctfp-row,.ctfp-lesson,.ctfp-ledger,.ctfp-lessons{background:var(--dsw-alias-bg-layer-1,#1a1a1a)}}
 /* 题目详情页 */
 .ctfp-detail{display:flex;flex-direction:column;gap:14px;padding:4px 2px 8px}
 .ctfp-back{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:500;color:var(--dsw-alias-state-business-primary,#3b82f6);background:none;border:none;padding:4px 0;font-family:inherit;text-align:left}
@@ -5945,7 +5949,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         // 权威快照自愈：localStorage 缺该 sid（重启/缓存丢失）时用默认条目新建，
         // 不跳过——否则面板永久空白，无法靠轮询恢复。
         let cur = all[sid]
-        if (!cur) { cur = defaultSolveEntry('quick'); touched = true }
+        if (!cur) { cur = defaultSolveEntry('quick'); cur.startedAt = Date.now(); touched = true }
         all[sid] = cur
         if (typeof ss.running === 'boolean' && !!cur.running !== ss.running) {
           cur.running = ss.running
