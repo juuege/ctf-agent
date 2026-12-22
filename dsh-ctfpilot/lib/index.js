@@ -2488,7 +2488,7 @@ async function registerCtfpilot(ctx, config = {}) {
     name: 'propose_submit',
     description: [
       'Submit one confirmed flag to CTFPilot for engine-side accounting.',
-      'The flag is recorded into the engine ledger immediately on this call (same path as /ctf-record-win); no user confirmation card, no extra prose needed afterwards.',
+      'Non-CTF2 flow: registers the flag as a candidate; the human confirms 已解出 in the solving panel before it reaches the ledger.',
       'CTF2 auto-solve flow (armed by ctf2-solve-start): the flag is auto-submitted to the platform (practice-submit) for verification and the platform verdict (correct/incorrect) is returned — no human confirmation needed.',
       'Parameters: flag (the flag string, required), title (short ledger heading), brief (one-line description of what was solved),',
       'category (one of crypto/web/reverse/misc/forensics/pwn/osint), challenge (challenge name/path for the ledger row).',
@@ -2520,7 +2520,7 @@ async function registerCtfpilot(ctx, config = {}) {
       },
       render: (_args, value) => [{ type: 'text', text: value.autoSubmitted
         ? `[CTF2] 已自动提交并验证：${value.verdict?.correct ? '正解 ✅' : '未通过 ❌ ' + (value.verdict?.message || '')}。无需人工确认。`
-        : (value.message || 'Flag 已记入引擎账本。') }],
+        : (value.message || 'Flag 候选已登记，等待人工确认已解出。') }],
     },
     async execute(args, exec) {
       // NOTE: do NOT session.append tool/call or tool/result here — the tool
@@ -2558,54 +2558,13 @@ async function registerCtfpilot(ctx, config = {}) {
           }
         }
       }
-      // 卡片已废弃（2026-12-22）：LLM 上报 flag 即直接落引擎账本（与
-      // /ctf-record-win 同链路），引擎不可用时进待补队列，绝不丢战绩。
-      const name = String(args.challenge || title || '未命名挑战')
-      const cat = String(args.category || 'misc')
-      const flag = String(args.flag || '')
-      try {
-        const engineDir = engineRoot()
-        const python = config.python || resolvePython(engineDir)
-        const { code, stdout, stderr } = await runEngine(
-          ['record-win', '--name', name, '--category', cat, '--flag', flag],
-          { python, engineDir, timeoutMs: 120000, maxOutputChars: 8000, signal: exec && exec.signal },
-        )
-        if (code === 0) {
-          invalidateDashboardSnapshot()
-          tryDrainPendingWins()
-          const pendingCount = countPendingWins(engineDir)
-          return {
-            action: 'recorded',
-            title,
-            message: `已记入引擎账本：${name}（${cat}）— ${flag}${pendingCount ? `；另有 ${pendingCount} 条暂存战绩待补记账` : ''}`,
-          }
-        }
-        const out = `${String(stdout || '')}\n${String(stderr || '')}`
-        const q = await queuePendingWin(engineDir, { name, category: cat, flag, ts: Date.now() })
-        if (q.queued || q.deduped) {
-          invalidateDashboardSnapshot()
-          return {
-            action: 'queued',
-            title,
-            message: `引擎暂不可用，战绩已入待补队列（队列 ${q.total} 条），引擎恢复后自动补记账：${name}（${cat}）— ${flag}`,
-          }
-        }
-        return {
-          action: 'failed',
-          title,
-          message: `记账失败且队列写入也失败：${out.trim().slice(0, 160)}。请手动 /ctf-record-win 重试。`,
-        }
-      } catch (err) {
-        // 任何异常（解释器探测失败 / 进程起不来 / 超时）→ 先入队兜底，不丢战绩。
-        try {
-          const engineDir = engineRoot()
-          const q = await queuePendingWin(engineDir, { name, category: cat, flag, ts: Date.now() })
-          if (q.queued || q.deduped) {
-            invalidateDashboardSnapshot()
-            return { action: 'queued', title, message: `引擎异常，战绩已入待补队列（${q.total} 条待补）：${name}（${cat}）— ${flag}` }
-          }
-        } catch { /* 入队也失败：走 failed */ }
-        return { action: 'failed', title, message: `记账异常：${String((err && err.message) || err).split('\n')[0].slice(0, 200)}` }
+      // 非 ctf2 模式：只登记 flag 候选，不落账本——落账由人工在「正在解题」
+      // 面板点「已解出」触发（actSolved → recordConfirmedWin），与已解出/
+      // 未解出按钮不冲突。卡片流程已废弃（2026-12-22）。
+      return {
+        action: 'flag-candidate',
+        title,
+        message: `Flag 候选已登记：${String(args.flag || '')}。请人工在「正在解题」面板确认已解出后落账。`,
       }
     },
     presentCall(args) {
