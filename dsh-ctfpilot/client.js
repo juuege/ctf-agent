@@ -6011,12 +6011,11 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           })
         }
       }
-      // 幽灵启动中清理：localStorage 里有 status='starting' 但 running=false
-      // 且 callCount=null 的条目（startCtf2 写入后启动失败/页面关了），引擎不再
-      // 返回它 → 直接删除，不留脏数据。
+      // 幽灵启动中清理：status='starting' 但 running=false（startCtf2 写入后
+      // 启动失败/页面关了，条目永远停在 starting）——引擎不再返回它 → 删除。
       for (const sid of Object.keys(all)) {
         const e = all[sid]
-        if (e && typeof e === 'object' && e.status === 'starting' && !e.running && e.callCount == null) {
+        if (e && typeof e === 'object' && e.status === 'starting' && !e.running) {
           delete all[sid]; touched = true
         }
       }
@@ -7719,7 +7718,19 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 
     function SolvingBoard(props) {
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
-      const [sessions, setSessions] = useState(() => readSolveBoard())
+      const [sessions, setSessions] = useState(() => {
+        // mount 时清理幽灵启动中条目（不等轮询——轮询可能失败/引擎不返回）。
+        const all = readSolveBoard()
+        let cleaned = false
+        for (const sid of Object.keys(all)) {
+          const e = all[sid]
+          if (e && typeof e === 'object' && e.status === 'starting' && !e.running) {
+            delete all[sid]; cleaned = true
+          }
+        }
+        if (cleaned) writeSolveBoard(all)
+        return all
+      })
       // 待补战绩卡（0.4.3）：write-ahead 队列在面板里的常驻投影——引擎不可用
       // 期间确认的战绩在顶部件全量可见，不再需要命令或读文件才能知道。
       const pendingWins = props && props.pendingWins && typeof props.pendingWins === 'object' ? props.pendingWins : null
@@ -7764,9 +7775,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         .map(([sid, entry]) => ({ sid, entry }))
         .filter((r) => {
           if (!r.entry || typeof r.entry !== 'object') return false
-          // 幽灵启动中：status='starting' 但 running=false 且 callCount=null
-          // （startCtf2 写入后启动失败/页面关了，条目永远停在 starting）——不渲染。
-          if (r.entry.status === 'starting' && !r.entry.running && r.entry.callCount == null) return false
+          // 幽灵启动中：status='starting' 但 running=false（startCtf2 写入后
+          // 启动失败/页面关了，条目永远停在 starting）——不渲染。
+          if (r.entry.status === 'starting' && !r.entry.running) return false
           return true
         })
         .sort((a, b) => (b.entry.startedAt || 0) - (a.entry.startedAt || 0))
