@@ -82,7 +82,7 @@ function nextRid(prefix = 'req') {
 }
 
 /** 高频轮询命令：成功不写 ops 日志（防刷盘），失败/慢调用照记。 */
-  const OPS_QUIET = new Set(['ctf-solving-state', 'ctf-redrill-status', 'ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-learning-status'])
+  const OPS_QUIET = new Set(['ctf-solving-state', 'ctf-redrill-status', 'ctf-dashboard', 'ctf2-dashboard', 'ctf2-destroy-all', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-learning-status'])
 //#endregion
 
 //#region redrill ops log（2026-11-26 用户令：交付可运维，关键事件留痕）
@@ -330,12 +330,23 @@ function buildArgs(args, runId = '') {
     case 'ctf2': {
       // CTF2 开放平台 REST 直连（Bearer 鉴权，token 只从 env/config 读）。
       const argv = ['ctf2', args.action || 'me']
-      if (args.action === 'request') {
-        if (args.method && args.method !== 'GET') argv.push('--method', args.method)
+      if (args.action === 'request' || args.action === 'competition-detail') {
+        if (args.action === 'request' && args.method && args.method !== 'GET') argv.push('--method', args.method)
         if (args.path) argv.push('--path', args.path)
-        if (args.body) argv.push('--body', args.body)
-        for (const kv of (args.param || [])) argv.push('--param', kv)
+        if (args.action === 'request') {
+          if (args.body) argv.push('--body', args.body)
+          for (const kv of (args.param || [])) argv.push('--param', kv)
+        }
       }
+      // practice-* / competition-* / agent-note 的资源 id 与提交参数
+      if (args.ground_id) argv.push('--ground-id', args.ground_id)
+      if (args.challenge_id) argv.push('--challenge-id', args.challenge_id)
+      if (args.file_id) argv.push('--file-id', args.file_id)
+      if (args.competition_id) argv.push('--competition-id', args.competition_id)
+      if (args.stage_id) argv.push('--stage-id', args.stage_id)
+      if (args.flag) argv.push('--flag', args.flag)
+      if (args.kind) argv.push('--kind', args.kind)
+      if (args.note_body) argv.push('--note-body', args.note_body)
       if (args.base_url) argv.push('--base-url', args.base_url)
       if (args.timeout_seconds) argv.push('--timeout', String(args.timeout_seconds))
       if (args.max_chars) argv.push('--max-chars', String(args.max_chars))
@@ -1796,7 +1807,7 @@ function toolDescription() {
     'rsi [action cycle|list|approve|reject|adopt + --pid] (self-improvement ring: engine PROPOSES, human + eval-suite ADMIT — proposals never auto-mutate detectors/cards/prompts; adopting a proposal forces a follow-up eval-suite)',
     'arena [action register|pull|record|stats] (practice arena: data-driven difficulty tiers easy/normal/hard + win-rate board; attempts live in a SEPARATE ledger — training data never pollutes production recall/lessons)',
     'research [action add|evidence|ingest|list] (offline-honest study queue: add writes a writeup-aligned draft; ingest requires >=2 evidence pointers AND the draft parsing against the learner grammar; the engine never invents knowledge)',
-    'ctf2 [action me|ping|request] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user. me = GET /agent/me/ (agent identity); ping = slim identity check; request = generic call with ctf2_method/ctf2_path/ctf2_body/ctf2_param. The engine validates HTTP method + path whitelist and never logs the token; responses are capped to ctf2_max_chars). Use this to pull challenge metadata or submit flags through the platform open API when a competition exposes it.',
+    'ctf2 [action] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user). Call via ctf2_action parameter (NOT command): {"command":"ctf2","ctf2_action":"me","ctf2_as_json":true} or {"command":"ctf2","ctf2_action":"practice-submit","ctf2_ground_id":"G","ctf2_challenge_id":"C","ctf2_flag":"flag{...}"}. Actions: me, ping, next-challenges, competitions, competition-detail, practice-read/attachment/start-env/get-env/delete-env/submit, agent-note, competition-read/start-env/get-env/delete-env/submit. Full auto-solve loop is /ctf2-solve-start (auto start-env + read challenge + inject prompt; agent submits via ctf2 practice-submit directly; engine auto-destroys env after correct). request = generic call.',
     'Typical loop: recall --category <cat> --query <signals> -> solve --mode auto --write-trace -> if NOT SOLVED, analyze the engine output/steps attached to the tool result and continue yourself -> learn-writeup when a path works -> rebuild-knowledge after adding writeups; after any detector/card change run eval-suite. Prefer recall before deep diving; solve before re-implementing base64/caesar/xor/zip logic by hand.',
   ].join(' ')
 }
@@ -1979,7 +1990,15 @@ async function registerCtfpilot(ctx, config = {}) {
         fast: { type: 'boolean', description: 'arena record: solved via fast path only (feeds difficulty recompute).' },
         limit: { type: 'number', description: 'rsi/research list: max rows. Default 50.' },
         // —— ctf2: CTF2 (dasctf.com) 开放平台 REST 直连（Bearer 鉴权）——
-        ctf2_action: { type: 'string', description: 'ctf2 subaction: me (GET /agent/me/), ping (light identity check), or request (generic call). Default me.' },
+        ctf2_action: { type: 'string', description: 'ctf2 subaction: me (GET /agent/me/), ping, next-challenges (auto-start entry), competitions, competition-detail (--path id), practice-read/attachment/start-env/get-env/submit (--ground-id/--challenge-id[/--file-id/--flag]), agent-note (--kind/--note-body), competition-read/start-env/submit (--competition-id/--stage-id[/--challenge-id/--flag]), or request (generic). Default me.' },
+        ctf2_ground_id: { type: 'string', description: 'ctf2 practice-*: practice ground id (from next-challenges item practice_ground_id).' },
+        ctf2_challenge_id: { type: 'string', description: 'ctf2 practice-*/competition-*: challenge id (from next-challenges item id).' },
+        ctf2_file_id: { type: 'string', description: 'ctf2 practice-attachment: attachment file id (from practice-read files[]).' },
+        ctf2_competition_id: { type: 'string', description: 'ctf2 competition-*: competition id.' },
+        ctf2_stage_id: { type: 'string', description: 'ctf2 competition-*: stage id.' },
+        ctf2_flag: { type: 'string', description: 'ctf2 practice-submit/competition-submit: the confirmed flag to submit (confirmation is forced true server-side; only submit a flag you actually found).' },
+        ctf2_kind: { type: 'string', description: 'ctf2 agent-note: plan | finding | result.' },
+        ctf2_note_body: { type: 'string', description: 'ctf2 agent-note: note text (<=2000 chars).' },
         ctf2_method: { type: 'string', description: 'ctf2 request: HTTP verb (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS). Default GET.' },
         ctf2_path: { type: 'string', description: 'ctf2 request: relative path appended to the base URL, e.g. /agent/me/. No absolute URLs.' },
         ctf2_body: { type: 'string', description: 'ctf2 request: JSON string or raw text request body.' },
@@ -2112,11 +2131,20 @@ async function registerCtfpilot(ctx, config = {}) {
       // buildArgs 走短名，这里做一次映射。
       const ctf2Args = args.command === 'ctf2'
         ? {
+            command: 'ctf2',
             action: args.ctf2_action || 'me',
             method: args.ctf2_method || 'GET',
             path: args.ctf2_path || '',
             body: args.ctf2_body || '',
             param: args.ctf2_param || [],
+            ground_id: args.ctf2_ground_id || '',
+            challenge_id: args.ctf2_challenge_id || '',
+            file_id: args.ctf2_file_id || '',
+            competition_id: args.ctf2_competition_id || '',
+            stage_id: args.ctf2_stage_id || '',
+            flag: args.ctf2_flag || '',
+            kind: args.ctf2_kind || '',
+            note_body: args.ctf2_note_body || '',
             base_url: args.ctf2_base_url || '',
             timeout_seconds: args.ctf2_timeout_seconds || 0,
             max_chars: args.ctf2_max_chars || 0,
@@ -2431,8 +2459,9 @@ async function registerCtfpilot(ctx, config = {}) {
   })
 
   // ------------------------------------------------------------------
-  // submit-confirmation gate: model proposes a submit; a human card
-  // under the answer confirms before anything reaches the ledger.
+  // submit gate: model proposes a submit; the flag is recorded into the
+  // engine ledger immediately (card flow retired 2026-12-22 — no human
+  // confirmation card anymore; engine-down goes to the pending queue).
   // ------------------------------------------------------------------
 
   // The plugin cannot import zod (not installed next to it); the registry
@@ -2458,18 +2487,17 @@ async function registerCtfpilot(ctx, config = {}) {
   ctx.tools.register({
     name: 'propose_submit',
     description: [
-      'Submit one confirmed flag to CTFPilot for human-verified accounting.',
-      'Call this when you hold a flag the user should confirm before it is recorded into the engine ledger.',
-      'After the call, a confirmation card appears below your answer; the user confirms there before anything is recorded.',
-      'Do NOT print the flag again in prose afterwards — the card carries it.',
-      'Parameters: flag (the flag string, required), title (short card heading), brief (one-line description of what was solved),',
+      'Submit one confirmed flag to CTFPilot for engine-side accounting.',
+      'The flag is recorded into the engine ledger immediately on this call (same path as /ctf-record-win); no user confirmation card, no extra prose needed afterwards.',
+      'CTF2 auto-solve flow (armed by ctf2-solve-start): the flag is auto-submitted to the platform (practice-submit) for verification and the platform verdict (correct/incorrect) is returned — no human confirmation needed.',
+      'Parameters: flag (the flag string, required), title (short ledger heading), brief (one-line description of what was solved),',
       'category (one of crypto/web/reverse/misc/forensics/pwn/osint), challenge (challenge name/path for the ledger row).',
     ].join(' '),
     parameters: {
       type: 'object',
       properties: {
         flag: { type: 'string', description: 'The flag string to submit.' },
-        title: { type: 'string', description: 'Short card heading (e.g. "Crypto Easy").' },
+        title: { type: 'string', description: 'Short ledger heading (e.g. "Crypto Easy").' },
         brief: { type: 'string', description: 'One-line description of what was solved.' },
         category: { type: 'string', description: 'Category: crypto|web|reverse|misc|forensics|pwn|osint.' },
         challenge: { type: 'string', description: 'Challenge name or path, used for the ledger row.' },
@@ -2484,33 +2512,112 @@ async function registerCtfpilot(ctx, config = {}) {
         properties: {
           action: { type: 'string' },
           title: { type: 'string' },
-          invitation: { type: 'string' },
+          message: { type: 'string' },
+          // CTF2 auto-submit fields (armed by ctf2-solve-start)
+          autoSubmitted: { type: 'boolean' },
+          verdict: { type: 'object', additionalProperties: true },
         },
       },
-      render: (_args, value) => [{ type: 'text', text: 'Card shown below your answer. Do not restate it. ' + value.invitation }],
+      render: (_args, value) => [{ type: 'text', text: value.autoSubmitted
+        ? `[CTF2] 已自动提交并验证：${value.verdict?.correct ? '正解 ✅' : '未通过 ❌ ' + (value.verdict?.message || '')}。无需人工确认。`
+        : (value.message || 'Flag 已记入引擎账本。') }],
     },
-    async execute(args) {
+    async execute(args, exec) {
       // NOTE: do NOT session.append tool/call or tool/result here — the tool
       // executor batch logs both around this body (batch.ts start/commit);
-      // duplicate entries would corrupt the log. The fold below reads the
-      // framework-logged events; nothing else is needed for admission.
+      // duplicate entries would corrupt the log.
       const title = String(args.title || '提交确认')
-      return {
-        action: 'submit',
-        title,
-        invitation: 'The user confirms the flag via the card below before it is recorded.',
+      // [ctf2] CTF2 自动解题闭环：armed 时直接 practice-submit 验证 flag，
+      // 平台返回正解/错误即结果（替代用户试验 flag + 用户点已解出/未解出）。
+      const run = exec && solveRuns.get(exec.agent)
+      const c2 = run && run.ctf2
+      const isPractice = c2 && c2.source !== 'competition' && c2.groundId && c2.challengeId
+      const isCompetition = c2 && c2.source === 'competition' && c2.competitionId && c2.stageId && c2.challengeId
+      if (isPractice || isCompetition) {
+        try {
+          const verdict = isPractice
+            ? await ctf2PracticeSubmit(c2.groundId, c2.challengeId, String(args.flag || ''))
+            : await ctf2CompetitionSubmit(c2.competitionId, c2.stageId, c2.challengeId, String(args.flag || ''))
+          return {
+            action: 'ctf2-auto-submit',
+            title,
+            autoSubmitted: true,
+            verdict,
+            message: verdict.ok
+              ? '[ctf2] 已自动提交并验证：' + (verdict.correct ? '正解 ✅ 平台已记为解出，环境已自动销毁' : '未通过 ❌ ' + (verdict.message || '')) +
+                '。无需人工确认；继续解下一题或收尾。'
+              : '[ctf2] 自动提交失败：' + (verdict.message || verdict.error || '未知') + '。可重试或人工核对后手动 ctf2 practice-submit。',
+          }
+        } catch (err) {
+          return {
+            action: 'ctf2-auto-submit',
+            title,
+            autoSubmitted: false,
+            message: '[ctf2] 自动提交异常：' + String((err && err.message) || err).slice(0, 200) +
+              '。可手动 ctf2 practice-submit 重试。',
+          }
+        }
+      }
+      // 卡片已废弃（2026-12-22）：LLM 上报 flag 即直接落引擎账本（与
+      // /ctf-record-win 同链路），引擎不可用时进待补队列，绝不丢战绩。
+      const name = String(args.challenge || title || '未命名挑战')
+      const cat = String(args.category || 'misc')
+      const flag = String(args.flag || '')
+      try {
+        const engineDir = engineRoot()
+        const python = config.python || resolvePython(engineDir)
+        const { code, stdout, stderr } = await runEngine(
+          ['record-win', '--name', name, '--category', cat, '--flag', flag],
+          { python, engineDir, timeoutMs: 120000, maxOutputChars: 8000, signal: exec && exec.signal },
+        )
+        if (code === 0) {
+          invalidateDashboardSnapshot()
+          tryDrainPendingWins()
+          const pendingCount = countPendingWins(engineDir)
+          return {
+            action: 'recorded',
+            title,
+            message: `已记入引擎账本：${name}（${cat}）— ${flag}${pendingCount ? `；另有 ${pendingCount} 条暂存战绩待补记账` : ''}`,
+          }
+        }
+        const out = `${String(stdout || '')}\n${String(stderr || '')}`
+        const q = await queuePendingWin(engineDir, { name, category: cat, flag, ts: Date.now() })
+        if (q.queued || q.deduped) {
+          invalidateDashboardSnapshot()
+          return {
+            action: 'queued',
+            title,
+            message: `引擎暂不可用，战绩已入待补队列（队列 ${q.total} 条），引擎恢复后自动补记账：${name}（${cat}）— ${flag}`,
+          }
+        }
+        return {
+          action: 'failed',
+          title,
+          message: `记账失败且队列写入也失败：${out.trim().slice(0, 160)}。请手动 /ctf-record-win 重试。`,
+        }
+      } catch (err) {
+        // 任何异常（解释器探测失败 / 进程起不来 / 超时）→ 先入队兜底，不丢战绩。
+        try {
+          const engineDir = engineRoot()
+          const q = await queuePendingWin(engineDir, { name, category: cat, flag, ts: Date.now() })
+          if (q.queued || q.deduped) {
+            invalidateDashboardSnapshot()
+            return { action: 'queued', title, message: `引擎异常，战绩已入待补队列（${q.total} 条待补）：${name}（${cat}）— ${flag}` }
+          }
+        } catch { /* 入队也失败：走 failed */ }
+        return { action: 'failed', title, message: `记账异常：${String((err && err.message) || err).split('\n')[0].slice(0, 200)}` }
       }
     },
     presentCall(args) {
       const flagPart = args.flag ? ` ${String(args.flag).slice(0, 60)}` : ''
-      return { card: 'terminal', title: 'propose_submit · ' + (args.title || ''), description: 'propose a submit ' + flagPart }
+      return { card: 'terminal', title: 'propose_submit · ' + (args.title || ''), description: 'record a submit ' + flagPart }
     },
     presentResult(args, { isError, content }) {
       const value = typeof content === 'object' ? content : {}
       return {
         card: 'terminal',
         title: 'propose_submit · ' + (args.title || ''),
-        rawOutput: `${value.invitation || ''}`,
+        rawOutput: `${value.message || (value.invitation || '')}`,
         exit: { code: isError ? 1 : 0 },
       }
     },
@@ -3105,6 +3212,87 @@ async function registerCtfpilot(ctx, config = {}) {
         return { kind: 'success', text: JSON.stringify(blob) }
       } catch (err) {
         return { kind: 'error', text: `CTFPilot 数据读取失败：${err.message || err}` }
+      }
+    },
+  })
+
+  // [ctf2 2026-12-21] CTF2 平台看板：聚合 agent 身份/配额/统计 + 未解练习题 + 开放比赛。
+  // 沿用原插件 dashboard 设计：/ctf2-dashboard 命令返回 JSON 数据，client.js
+  // 侧栏 React 面板渲染（与 /ctf-dashboard 同款数据通道）。
+  registerCommand({
+    name: 'ctf2-dashboard',
+    description: 'Load the CTF2 platform dashboard data (agent identity, quotas, stats, unsolved challenges, open competitions) as JSON.',
+    handler: async ({ signal }) => {
+      try {
+        const engineDir = resolveEngine(cfg.engineDir)
+        const python = cfg.python || resolvePython(engineDir)
+        const { stdout, stderr, code } = await runEngine(['ctf2', 'dashboard', '--as-json'], {
+          python, engineDir, timeoutMs: 60000, maxOutputChars: 200000, signal,
+        })
+        // 鲁棒提取：stdout 可能混有日志行，逐行试 JSON.parse，取第一个成功者。
+        let data = null
+        for (const line of String(stdout || '').split('\n')) {
+          const t = line.trim()
+          if (!t.startsWith('{')) continue
+          try { data = JSON.parse(t); break } catch { /* 下一行 */ }
+        }
+        if (!data) {
+          // 显形真实失败：引擎 exit code + stdout 摘要 + stderr（traceback 在这）。
+          throw new Error(`引擎未产出 JSON（exit=${code}）stdout=[${String(stdout || '').slice(0, 120)}] stderr=[${String(stderr || '').slice(0, 500)}]`)
+        }
+        if (data.ok === false) {
+          return { kind: 'error', text: 'CTF2 看板错误：' + (data.message || data.error || '未知') + (data.status ? `（HTTP ${data.status}）` : '') }
+        }
+        const payload = data.data ? data.data : data
+        return { kind: 'success', text: JSON.stringify(payload) }
+      } catch (err) {
+        return { kind: 'error', text: `CTF2 看板数据读取失败：${err.message || err}` }
+      }
+    },
+  })
+
+  // [ctf2] 一键销毁所有环境（人工兜底）：whoami 拿 active_environment_items，
+  // 逐个 destroy（practice / competition），返回销毁结果。
+  registerCommand({
+    name: 'ctf2-destroy-all',
+    description: 'Destroy ALL running CTF2 environments (practice + competition) — human fallback for stuck quota.',
+    handler: async ({ signal }) => {
+      try {
+        const engineDir = resolveEngine(cfg.engineDir)
+        const python = cfg.python || resolvePython(engineDir)
+        // whoami 拿 active_environment_items
+        const { stdout: ws } = await runEngine(['ctf2', 'me', '--as-json'], {
+          python, engineDir, timeoutMs: 30000, maxOutputChars: 50000, signal,
+        })
+        let me = null
+        for (const line of String(ws || '').split('\n')) {
+          const t = line.trim()
+          if (!t.startsWith('{')) continue
+          try { me = JSON.parse(t); break } catch { /* next */ }
+        }
+        const items = me && me.data && me.data.data ? (me.data.data.quotas?.active_environment_items || []) : []
+          || (me && me.data && me.data.quotas?.active_environment_items || [])
+        if (!items.length) return { kind: 'success', text: '无运行中的环境，无需销毁。' }
+        const results = []
+        for (const item of items) {
+          try {
+            if (item.source === 'practice' && item.practice_id && item.challenge_id) {
+              await runEngine(['ctf2', 'practice-delete-env', '--ground-id', item.practice_id,
+                '--challenge-id', item.challenge_id, '--as-json'], {
+                python, engineDir, timeoutMs: 15000, maxOutputChars: 2000, signal })
+            } else if (item.source === 'competition' && item.competition_id && item.challenge_id) {
+              await runEngine(['ctf2', 'competition-delete-env', '--competition-id', item.competition_id,
+                '--stage-id', item.stage_id || '', '--challenge-id', item.challenge_id, '--as-json'], {
+                python, engineDir, timeoutMs: 15000, maxOutputChars: 2000, signal })
+            }
+            results.push(`${item.source}:${item.challenge_name || item.challenge_id} ✓`)
+          } catch (e) {
+            results.push(`${item.source}:${item.challenge_name || item.challenge_id} ✗ ${String(e.message || e).slice(0, 80)}`)
+          }
+        }
+        return { kind: 'success', text: `已销毁 ${results.length} 个环境：\n${results.join('\n')}` }
+      } catch (err) {
+        return { kind: 'error', text: `一键销毁失败：${err.message || err}` }
       }
     },
   })
@@ -4466,6 +4654,9 @@ async function registerCtfpilot(ctx, config = {}) {
       mode: ['quick', 'deep'].includes(options.mode) ? options.mode : '',
       route: ['local', 'remote', 'hybrid', 'unresolved'].includes(options.route) ? options.route : 'unresolved',
       candidateRule: normaliseFlagCandidateRule(options.candidateRule),
+      // [ctf2] CTF2 平台自动解题上下文：armed 时 propose_submit 自动走
+      // practice-submit 验证（替代用户试验 flag + 用户点已解出/未解出）。
+      ctf2: options.ctf2 && typeof options.ctf2 === 'object' ? options.ctf2 : null,
       phase: 'exploring', stopReason: '', lastProgressSeq: Number.isSafeInteger(options.lastProgressSeq) ? options.lastProgressSeq : 0,
       lastAction: null, evidence: options.evidence || null, checkpointStatus: 'none',
       observations: Array.isArray(options.observations) ? options.observations.map(publicObservation).slice(-12) : [],
@@ -5230,6 +5421,323 @@ async function registerCtfpilot(ctx, config = {}) {
         return { kind: 'error', text: `未知子动作 ${sub}` }
       } catch (err) {
         return { kind: 'error', text: `evolve ${sub} 失败：${err.message || err}` }
+      }
+    },
+  })
+
+  // ------------------------------------------------------------------
+  // [ctf2 2026-12-21] CTF2 平台自动解题入口（复用插件解题闭环）：
+  //   用户原流程 = 平台起环境 → 手动「开始解题」输入题面+环境 → 用户试验
+  //   flag_candidate → 用户点已解出/未解出。
+  //   新流程 = ctf2-solve-start 自动起环境+读题 → 注入题面（同 ctf-solve-start）
+  //   → agent 解题上报 FLAG_CANDIDATE → propose_submit 自动 practice-submit
+  //   验证 → 平台返回正解/错误给 agent（替代用户试验与用户点已解出/未解出）。
+  // ------------------------------------------------------------------
+  async function ctf2EngineCall(argv, signal) {
+    const engineDir = resolveEngine(cfg.engineDir)
+    const python = cfg.python || resolvePython(engineDir)
+    const { code, stdout, stderr } = await runEngine(argv, {
+      python, engineDir, timeoutMs: cfg.timeoutSeconds * 1000,
+      maxOutputChars: cfg.maxOutputChars, signal,
+    })
+    let parsed = null
+    try { parsed = JSON.parse(stdout) } catch { /* 非 JSON */ }
+    return { code, stdout, stderr, parsed }
+  }
+
+  async function ctf2PracticeSubmit(groundId, challengeId, flag) {
+    const r = await ctf2EngineCall(
+      ['ctf2', 'practice-submit', '--ground-id', groundId,
+       '--challenge-id', challengeId, '--flag', flag, '--as-json'], null)
+    let verdict = null
+    if (r.parsed && typeof r.parsed === 'object') {
+      const d = r.parsed.data || r.parsed
+      const inner = d && typeof d === 'object' && d.data ? d.data : d
+      verdict = {
+        ok: r.parsed.ok !== false,
+        correct: inner && inner.success === true,
+        message: inner && typeof inner.message === 'string' ? inner.message : '',
+        error: r.parsed.error || '',
+      }
+      // 正解后自动销毁环境（释放配额给下一题）——agent 直接 practice-submit 也触发。
+      if (verdict.ok && verdict.correct) {
+        void ctf2EngineCall(['ctf2', 'practice-delete-env',
+          '--ground-id', groundId, '--challenge-id', challengeId, '--as-json'], null).catch(() => {})
+      }
+    } else {
+      verdict = { ok: false, correct: false, message: '', error: String(r.stdout || r.stderr || 'submit failed').slice(0, 200) }
+    }
+    return verdict
+  }
+
+  async function ctf2CompetitionSubmit(competitionId, stageId, challengeId, flag) {
+    const r = await ctf2EngineCall(
+      ['ctf2', 'competition-submit', '--competition-id', competitionId,
+       '--stage-id', stageId, '--challenge-id', challengeId, '--flag', flag, '--as-json'], null)
+    let verdict = null
+    if (r.parsed && typeof r.parsed === 'object') {
+      const d = r.parsed.data || r.parsed
+      const inner = d && typeof d === 'object' && d.data ? d.data : d
+      verdict = {
+        ok: r.parsed.ok !== false,
+        correct: inner && inner.success === true,
+        message: inner && typeof inner.message === 'string' ? inner.message : '',
+        error: r.parsed.error || '',
+      }
+      if (verdict.ok && verdict.correct) {
+        void ctf2EngineCall(['ctf2', 'competition-delete-env',
+          '--competition-id', competitionId, '--stage-id', stageId,
+          '--challenge-id', challengeId, '--as-json'], null).catch(() => {})
+      }
+    } else {
+      verdict = { ok: false, correct: false, message: '', error: String(r.stdout || r.stderr || 'submit failed').slice(0, 200) }
+    }
+    return verdict
+  }
+
+  async function ctf2StartEnvironment(groundId, challengeId, signal) {
+    const start = await ctf2EngineCall(
+      ['ctf2', 'practice-start-env', '--ground-id', groundId,
+       '--challenge-id', challengeId, '--as-json'], signal)
+    // 环境配额满（409 agent_environment_limit）：销毁旧环境后重试一次。
+    if (start.parsed && start.parsed.ok === false && start.parsed.status === 409) {
+      const items = (start.parsed.body && JSON.parse(start.parsed.body)) || {}
+      const active = (items.data && items.data.active_environment_items) || items.active_environment_items || []
+      for (const item of active) {
+        if (item.source === 'practice' && item.practice_id && item.challenge_id) {
+          try {
+            await ctf2EngineCall(['ctf2', 'practice-delete-env',
+              '--ground-id', item.practice_id, '--challenge-id', item.challenge_id, '--as-json'], signal)
+          } catch { /* 销毁失败：继续 */ }
+        }
+      }
+      const retry = await ctf2EngineCall(
+        ['ctf2', 'practice-start-env', '--ground-id', groundId,
+         '--challenge-id', challengeId, '--as-json'], signal)
+      if (!retry.parsed || retry.parsed.ok === false) {
+        throw new Error('practice-start-env 失败（配额满重试后仍失败）：' + JSON.stringify(retry.parsed || retry.stderr || retry.stdout).slice(0, 200))
+      }
+      return _pollEnv(groundId, challengeId, signal)
+    }
+    if (!start.parsed || start.parsed.ok === false) {
+      throw new Error('practice-start-env 失败：' + JSON.stringify(start.parsed || start.stderr || start.stdout).slice(0, 200))
+    }
+    return _pollEnv(groundId, challengeId, signal)
+  }
+  async function _pollEnv(groundId, challengeId, signal) {
+    for (let i = 0; i < 40; i++) {
+      const st = await ctf2EngineCall(
+        ['ctf2', 'practice-get-env', '--ground-id', groundId,
+         '--challenge-id', challengeId, '--as-json'], signal)
+      const data = st.parsed && st.parsed.data ? (st.parsed.data.data || st.parsed.data) : null
+      if (data && data.access_ready) {
+        return {
+          accessUrl: data.access_url || (Array.isArray(data.access_urls) ? data.access_urls[0] : '') || '',
+          remainingSeconds: data.remaining_seconds || 0,
+          environmentId: data.environment_id || '',
+        }
+      }
+      await new Promise((res) => setTimeout(res, 5000))
+    }
+    throw new Error('环境启动超时（access_ready 未就绪）')
+  }
+
+  async function ctf2ReadChallenge(groundId, challengeId, signal) {
+    const r = await ctf2EngineCall(
+      ['ctf2', 'practice-read', '--ground-id', groundId,
+       '--challenge-id', challengeId, '--as-json'], signal)
+    if (!r.parsed || r.parsed.ok === false) {
+      throw new Error('practice-read 失败：' + JSON.stringify(r.parsed || r.stderr || r.stdout).slice(0, 200))
+    }
+    const d = r.parsed.data || {}
+    const inner = d.data || d
+    return {
+      name: inner.name || '',
+      description: inner.description || '',
+      category: inner.category || '',
+      hasContainer: inner.has_container === true,
+      files: Array.isArray(inner.files) ? inner.files : [],
+    }
+  }
+
+  async function ctf2ResolveChallenge(signal) {
+    // 从 next-challenges 取第一道未解练习题（ground_id + challenge_id）
+    const r = await ctf2EngineCall(['ctf2', 'next-challenges', '--as-json'], signal)
+    if (!r.parsed || r.parsed.ok === false) {
+      throw new Error('next-challenges 失败：' + JSON.stringify(r.parsed || r.stderr || r.stdout).slice(0, 200))
+    }
+    const items = (r.parsed.data && r.parsed.data.data && r.parsed.data.data.items) || r.parsed.data?.items || []
+    const pick = (items || []).find((it) => !it.is_solved)
+    if (!pick) throw new Error('next-challenges 无未解练习题')
+    return {
+      source: 'practice',
+      groundId: pick.practice_ground_id || '',
+      challengeId: pick.id || '',
+      name: pick.name || '',
+      category: pick.category || '',
+    }
+  }
+
+  async function ctf2ResolveCompetition(signal) {
+    // 自动取比赛题：competitions → 第一场 → 第一个 stage → competition-read 取未解题
+    const comps = await ctf2EngineCall(['ctf2', 'competitions', '--as-json'], signal)
+    if (!comps.parsed || comps.parsed.ok === false) {
+      throw new Error('competitions 失败：' + JSON.stringify(comps.parsed || comps.stderr || comps.stdout).slice(0, 200))
+    }
+    const list = (comps.parsed.data && comps.parsed.data.data && comps.parsed.data.data.items) || comps.parsed.data?.items || []
+    const entered = list.find((c) => c.entered) || list[0]
+    if (!entered) throw new Error('无对 Agent 开放的比赛')
+    const detail = await ctf2EngineCall(
+      ['ctf2', 'competition-detail', '--path', entered.id, '--as-json'], signal)
+    const stages = detail.parsed?.data?.data?.stages || []
+    const stage = stages[0]
+    if (!stage) throw new Error('比赛无可用 stage')
+    const chs = await ctf2EngineCall(
+      ['ctf2', 'competition-read', '--competition-id', entered.id,
+       '--stage-id', stage.id, '--as-json'], signal)
+    const items = chs.parsed?.data?.data?.items || chs.parsed?.data?.items || []
+    const pick = (items || []).find((c) => !c.is_solved) || items[0]
+    if (!pick) throw new Error('比赛赛道无未解题')
+    return {
+      source: 'competition',
+      competitionId: entered.id,
+      stageId: stage.id,
+      challengeId: pick.id || '',
+      name: pick.name || '',
+      category: pick.category || '',
+    }
+  }
+
+  async function ctf2StartCompetitionEnvironment(competitionId, stageId, challengeId, signal) {
+    const start = await ctf2EngineCall(
+      ['ctf2', 'competition-start-env', '--competition-id', competitionId,
+       '--stage-id', stageId, '--challenge-id', challengeId, '--as-json'], signal)
+    if (!start.parsed || start.parsed.ok === false) {
+      throw new Error('competition-start-env 失败：' + JSON.stringify(start.parsed || start.stderr || start.stdout).slice(0, 200))
+    }
+    for (let i = 0; i < 40; i++) {
+      const st = await ctf2EngineCall(
+        ['ctf2', 'competition-get-env', '--competition-id', competitionId,
+         '--stage-id', stageId, '--challenge-id', challengeId, '--as-json'], signal)
+      const data = st.parsed && st.parsed.data ? (st.parsed.data.data || st.parsed.data) : null
+      if (data && data.access_ready) {
+        return {
+          accessUrl: data.access_url || (Array.isArray(data.access_urls) ? data.access_urls[0] : '') || '',
+          remainingSeconds: data.remaining_seconds || 0,
+          environmentId: data.environment_id || '',
+        }
+      }
+      await new Promise((res) => setTimeout(res, 5000))
+    }
+    throw new Error('比赛环境启动超时（access_ready 未就绪）')
+  }
+
+  async function ctf2ReadCompetitionChallenge(competitionId, stageId, challengeId, signal) {
+    const r = await ctf2EngineCall(
+      ['ctf2', 'competition-read', '--competition-id', competitionId,
+       '--stage-id', stageId, '--challenge-id', challengeId, '--as-json'], signal)
+    if (!r.parsed || r.parsed.ok === false) {
+      throw new Error('competition-read 失败：' + JSON.stringify(r.parsed || r.stderr || r.stdout).slice(0, 200))
+    }
+    const d = r.parsed.data || {}
+    const inner = d.data || d
+    return {
+      name: inner.name || '',
+      description: inner.description || '',
+      category: inner.category || '',
+      hasContainer: inner.has_container === true,
+      files: Array.isArray(inner.files) ? inner.files : [],
+    }
+  }
+
+  registerCommand({
+    name: 'ctf2-solve-start',
+    description: 'CTF2 自动开始解题：自动起环境 + 读题，注入题面（同 ctf-solve-start），解题上报 FLAG_CANDIDATE 后 propose_submit 自动提交验证（practice-submit / competition-submit），平台返回正解/错误。',
+    input: { hint: '[quick|deep] [--source practice|competition|auto] [--auto | --ground-id G --challenge-id C | --competition-id Cp --stage-id S --challenge-id C] [--flag-*] 题目描述（可留空，题面自动读）' },
+    handler: async ({ agent, rawInput, signal }) => {
+      const modeOk = MODES[rawInput.split(/\s+/)[0]] ? rawInput.split(/\s+/)[0] : 'deep'
+      const rest = String(rawInput || '').replace(/^(quick|deep)\s*/i, '').trim()
+      const source = /--source\s+(\S+)/.exec(rest)?.[1] || 'auto'
+      const groundId = /--ground-id\s+(\S+)/.exec(rest)?.[1] || ''
+      const challengeId = /--challenge-id\s+(\S+)/.exec(rest)?.[1] || ''
+      const competitionId = /--competition-id\s+(\S+)/.exec(rest)?.[1] || ''
+      const stageId = /--stage-id\s+(\S+)/.exec(rest)?.[1] || ''
+      const auto = /--auto/.test(rest) || source === 'auto'
+      const nameQ = /--name\s+(.+)/.exec(rest)?.[1]?.trim() || ''
+      if (!auto && !groundId && !competitionId) {
+        return { kind: 'error', text: 'ctf2-solve-start 需要 --auto（或 --source practice/competition），或 --ground-id+--challenge-id / --competition-id+--stage-id+--challenge-id' }
+      }
+      let ctx2 = null
+      try {
+        // 解析题目 + 起环境 + 读题（按 source 分流）
+        let env = null
+        let chal = null
+        if (source === 'competition' || (source === 'auto' && competitionId)) {
+          ctx2 = competitionId && stageId && challengeId
+            ? { source: 'competition', competitionId, stageId, challengeId, name: '', category: '' }
+            : await ctf2ResolveCompetition(signal)
+          if (!ctx2.competitionId || !ctx2.stageId || !ctx2.challengeId) {
+            return { kind: 'error', text: '无法解析比赛题：请给 --competition-id+--stage-id+--challenge-id，或 --source competition --auto' }
+          }
+          env = await ctf2StartCompetitionEnvironment(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+          chal = await ctf2ReadCompetitionChallenge(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+        } else {
+          ctx2 = (groundId && challengeId)
+            ? { source: 'practice', groundId, challengeId, name: '', category: '' }
+            : await ctf2ResolveChallenge(signal)
+          if (!ctx2.groundId || !ctx2.challengeId) {
+            return { kind: 'error', text: '无法解析练习题：请给 --ground-id+--challenge-id，或 --source practice --auto' }
+          }
+          env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
+          chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
+        }
+        const submitHint = ctx2.source === 'competition'
+          ? `Submit (CTF2 platform): after you find the flag, run ctfpilot ctf2 competition-submit --competition-id ${ctx2.competitionId} --stage-id ${ctx2.stageId} --challenge-id ${ctx2.challengeId} --flag <your-flag> to verify on the platform.`
+          : `Submit (CTF2 platform): after you find the flag, run ctfpilot ctf2 practice-submit --ground-id ${ctx2.groundId} --challenge-id ${ctx2.challengeId} --flag <your-flag> to verify on the platform.`
+        const solveArgs = {
+          mode: modeOk,
+          name: chal.name || ctx2.name || '',
+          url: env.accessUrl || '',
+          text: [chal.description || '', `（CTF2 [${ctx2.source}] 自动起环境，access_url 见上；附件/靶机以此为准）`, submitHint].filter(Boolean),
+          attaches: chal.files.map((f) => String(f.id || f.name || '')).filter(Boolean),
+          category: chal.category || ctx2.category || '',
+        }
+        const candidate = flagCandidateRuleFromArgs(solveArgs)
+        if (candidate.error) return { kind: 'error', text: `候选 Flag 格式无效：${candidate.error}` }
+        const inputExternalized = false
+        const composed = solvePromptText(solveArgs, { body: solveArgs.text.join(' ').trim(), inputExternalized })
+        if (!agent || typeof agent.followup !== 'function') {
+          return { kind: 'error', text: `无活动会话 agent，题面未能注入。请手动发送：\n${composed.text}` }
+        }
+        const sw = await switchSolvePresetEx(ctx, agent, PRESETS_BY_MODE[modeOk])
+        if (!sw.ok) {
+          return { kind: 'error', text: `✗ 预设未切到「${modeLabel(modeOk)}」，CTF2 自动解题已终止（不降级注入）。\n原因：${sw.reason || ''}\n详情：${sw.detail || ''}` }
+        }
+        const injected = injectAgentMessage(agent, composed.text)
+        if (!injected.injected) {
+          return { kind: 'error', text: `题面注入失败：${injected.error}\n请手动发送：\n${composed.text}` }
+        }
+        armSolveRun(agent, 'ctf2-start', {
+          mode: modeOk, route: composed.route, candidateRule: candidate.rule,
+          ctf2: {
+            source: ctx2.source,
+            groundId: ctx2.groundId || '',
+            challengeId: ctx2.challengeId || '',
+            competitionId: ctx2.competitionId || '',
+            stageId: ctx2.stageId || '',
+            accessUrl: env.accessUrl, challengeName: chal.name || ctx2.name || '',
+            environmentId: env.environmentId || '',
+          },
+        })
+        return {
+          kind: 'success',
+          text: `✓ CTF2 自动开始解题「${chal.name || ctx2.name || challengeId}」[${ctx2.source}]\n` +
+            `环境：${env.accessUrl || '(无 access_url)'}（剩 ${env.remainingSeconds || '?'}s）\n` +
+            `题面已注入并开始执行（路由=${composed.route}）。解题后上报 FLAG_CANDIDATE，propose_submit 会自动 ${ctx2.source === 'competition' ? 'competition-submit' : 'practice-submit'} 验证，平台返回正解/错误。\n` +
+            `原始题面：\n${composed.text}`,
+        }
+      } catch (err) {
+        return { kind: 'error', text: `CTF2 自动开始解题失败：${String((err && err.message) || err).slice(0, 300)}` }
       }
     },
   })
@@ -6104,7 +6612,7 @@ async function registerCtfpilot(ctx, config = {}) {
   // 命令卡片从此只来自用户手敲。
   // GET 白名单 = 纯读命令；其余（写账本/装工具/解题动作）一律 POST。
   // ------------------------------------------------------------------
-  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-learning-status', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor', 'ctf-taxonomy'])
+  const GATEWAY_GET = new Set(['ctf-dashboard', 'ctf2-dashboard', 'ctf2-destroy-all', 'ctf-challenge-detail', 'ctf-lesson-detail', 'ctf-stats', 'ctf-solving-state', 'ctf-learning-status', 'ctf-logs', 'ctf-preset-audit', 'ctf-doctor', 'ctf-taxonomy'])
   const GATEWAY_BODY_LIMIT = 1024 * 1024
   if (typeof ctx.inject === 'function') {
     // connection.admit() 经 Cordis 关联服务读取 connection.authentication；
