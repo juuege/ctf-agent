@@ -1340,6 +1340,9 @@ window.__ModuleLoader__.load({
     let dashboardInFlight = false
     /** CTF2 看板模块级快照：切 tab 回来不丢（懒加载但保留上次好数据）。 */
     let ctf2Snapshot = null
+    /** CTF2 自动模式模块级持久：SolveFormPanel 重挂载（开新会话）不丢。 */
+    let ctf2AutoModePersist = null
+    let ctf2LastSolvedPersist = -1
     /** 后台再校验节流窗口：窗口内缓存命中不再发请求（防 sessions.list 快照
      *  订阅风暴）；手动刷新与记账作废不受节流。窗口过期后的一次 revalidate
      *  在 Host 签名命中时 <50ms 往返，用户无感。 */
@@ -5815,7 +5818,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                       onDoctor: () => { selectTab('evolution') },
                     })
                   : null,
-                tab === 'solve' ? h(SolveFormPanel, { t, blob }) : null,
+                tab === 'solve' ? h(SolveFormPanel, { t, blob, onStarted: () => selectTab('solving') }) : null,
                 tab === 'tools' ? h(ToolsPanel, { t }) : null,
               ),
             ),
@@ -6954,10 +6957,23 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [ctf2CompOpen, setCtf2CompOpen] = useState({})
       const [ctf2DestroyAll, setCtf2DestroyAll] = useState(false) // 一键销毁确认弹窗
       const [ctf2DestroyBusy, setCtf2DestroyBusy] = useState(false) // 销毁 loading（独立于 ctf2Busy）
+      // 自动模式：启动后自动循环解题（提交1题→自动切下一题），停止按钮取消。
+      const [ctf2AutoMode, setCtf2AutoMode] = useState(ctf2AutoModePersist) // 模块级持久：重挂载不丢
+      const [ctf2AutoModal, setCtf2AutoModal] = useState(false) // 启动自动模式弹窗
+      const [ctf2LastSolved, setCtf2LastSolved] = useState(ctf2LastSolvedPersist) // 上次 solved_count（检测增长自动下一题）
+      const autoNextRef = useRef(null) // 自动切题函数（refreshCtf2 末尾调，避免前向引用）
+      const ctf2RefreshRef = useRef(null) // refreshCtf2 稳定引用（solveBoard 回调内调用，避免 TDZ）
+      const ctf2AutoModeRef = useRef(ctf2AutoMode) // 自动模式状态 ref（refreshCtf2 空 deps 闭包读它，避免过期值）
 
       // 看板广播 → 本表单下方的实时条目卡刷新。
+      ctf2AutoModeRef.current = ctf2AutoMode // 每渲染同步 ref（refreshCtf2 空 deps 闭包读它）
       useEffect(() => {
-        const unsub = subscribeSolveBoard(() => { setEntry(readSolveBoard()[sid] || null) })
+        const unsub = subscribeSolveBoard(() => {
+          setEntry(readSolveBoard()[sid] || null)
+          // 自动模式：解题状态变化（flag 登记/已解出）→ 立即刷平台看板，
+          // solved_count 增长检测不等轮询周期。
+          if (ctf2AutoModeRef.current && ctf2RefreshRef.current) void ctf2RefreshRef.current()
+        })
         return () => { if (typeof unsub === 'function') unsub() }
       }, [sid])
 
@@ -6982,7 +6998,19 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             setCtf2(data); setCtf2Err('')
           } catch (e) { setCtf2Err(String((e && e.message) || e)) }
           finally { setCtf2Loading(false) }
+          // 自动模式：解题后 solved_count 增长 → 自动切下一题（ref 避免前向引用）。
+          // 注意：不用闭包 ctf2AutoMode（空 deps 下是过期值），用 ref 同步当前状态。
+          if (ctf2AutoModeRef.current && autoNextRef.current) void autoNextRef.current()
       }, []) // 空 deps：refreshCtf2 自身稳定，不引用自己（避免 TDZ）
+      ctf2RefreshRef.current = refreshCtf2
+
+      // 自动模式轮询：正解后平台 solved_count 增长 → 下一题；环境销毁后看板
+      // 环境数归零也靠它展示（引擎侧销毁前端无感知）。15s 周期，模式关闭即停。
+      useEffect(() => {
+        if (!ctf2AutoModeRef.current) return
+        const timer = setInterval(() => { void refreshCtf2() }, 15000)
+        return () => clearInterval(timer)
+      }, [refreshCtf2])
 
       // 一键销毁所有环境（人工兜底）：调 /ctf2-destroy-all 命令逐个销毁。
       const destroyAllEnvs = useCallback(async () => {
@@ -7017,7 +7045,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           currentSessionId = targetSid
           notifySessionChanged()
           // 对话标题 = agent：题目名（题目名在看板已可见，进标题与上下文）。
-          void renameCreatedSession(targetSid, `agent:${args.name || 'CTF2自动开始'}`)
+          // 对话标题在引擎返回后用题目名重命名（见下方 oc.ok 分支），不用"自动模式/CTF2"字眼。
           upsertSolveEntry(targetSid, {
             mode: 'quick', name: args.name || '', url: '', cat: '', target: '', attaches: [], body: '',
             route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
@@ -7033,12 +7061,42 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           const oc = remoteOutcome(out)
           if (oc.ok) {
             if (isNonEmptyString(targetSid) && targetSid !== sid) void openTargetSession(targetSid)
+            // 会话标题用题目名（从引擎返回提取），不用"自动模式/CTF2"字眼（避免案例入库标题错）。
+            const m = /「(.+?)」/.exec(String(oc.text || ''))
+            if (m && targetSid) void renameCreatedSession(targetSid, m[1])
             refreshCtf2() // 解题成功后刷新看板：解出 KPI + 题目 solved 状态更新
           } else {
             upsertSolveEntry(targetSid, { status: 'failed', running: false })
           }
         } finally { setCtf2Busy(false) }
       }
+
+      // 启动自动模式：选档案 → startCtf2 第一题 → 记录 solved_count 基线。
+      const startAutoMode = useCallback(async (source) => {
+        if (ctf2Busy) return
+        ctf2AutoModePersist = { source }; setCtf2AutoMode({ source }) // 模块级持久
+        setCtf2LastSolved(ctf2?.stats?.solved_count ?? 0); ctf2LastSolvedPersist = ctf2?.stats?.solved_count ?? 0
+        try { await startCtf2({ source, auto: true, name: `CTF2 自动模式 [${source}]` }) }
+        catch (e) { setCtf2Err(String((e && e.message) || e)) }
+      }, [ctf2, ctf2Busy, startCtf2])
+
+      // 停止自动模式：取消循环 + 销毁环境。
+      const stopAutoMode = useCallback(async () => {
+        ctf2AutoModePersist = null; setCtf2AutoMode(null) // 模块级清除
+        try { await destroyAllEnvs() } catch (e) { /* 销毁失败不阻塞停止 */ }
+      }, [destroyAllEnvs])
+
+      // 自动循环：refreshCtf2 后检测 solved_count 增长 → 自动 startCtf2 下一道。
+      const autoNextIfSolved = useCallback(async () => {
+        if (!ctf2AutoMode || ctf2Busy) return
+        const cur = ctf2?.stats?.solved_count ?? 0
+        if (cur > ctf2LastSolved) {
+          setCtf2LastSolved(cur); ctf2LastSolvedPersist = cur // 模块级持久
+          try { await startCtf2({ source: ctf2AutoMode.source, auto: true, name: `CTF2 自动模式 [${ctf2AutoMode.source}]` }) }
+          catch (e) { setCtf2Err(String((e && e.message) || e)) }
+        }
+      }, [ctf2, ctf2AutoMode, ctf2Busy, ctf2LastSolved, startCtf2])
+      useEffect(() => { autoNextRef.current = autoNextIfSolved }, [autoNextIfSolved])
 
       async function doStart(forceShort) {
         if (busy) return
@@ -7226,11 +7284,16 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           h('div', { className: 'ctfp-arena-kpi__num' }, String(val)),
         ]))) : null,
         h('div', { className: 'ctfp-arena-actions' }, [
-          h('button', {
+          // 自动模式：启动（弹窗选档案）↔ 停止
+          ctf2AutoMode ? h('button', {
+            className: 'ctfp-btn ctfp-btn--danger ctfp-arena-start',
+            type: 'button', disabled: ctf2Busy,
+            onClick: () => { void stopAutoMode() },
+          }, '停止自动模式') : h('button', {
             className: 'ctfp-btn ctfc-btn--primary ctfp-arena-start',
             type: 'button', disabled: ctf2Busy || !ctf2,
-            onClick: () => { void startCtf2({ auto: true, name: 'CTF2 自动开始' }) },
-          }, !ctf2 ? '加载后自动开始' : ctf2Busy ? '启动中…' : '自动开始下一道未解题'),
+            onClick: () => setCtf2AutoModal(true),
+          }, !ctf2 ? '加载后启动自动模式' : '启动自动模式'),
           h('button', { className: 'ctfp-btn', type: 'button', disabled: ctf2Loading, onClick: () => { void refreshCtf2() } }, '刷新'),
           ctf2 && (ctf2.quotas?.active_environments || 0) > 0 ? h('button', {
             className: 'ctfp-btn ctfp-btn--danger',
@@ -7238,6 +7301,21 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             onClick: () => setCtf2DestroyAll(true),
           }, ctf2DestroyBusy ? '销毁中…' : `销毁所有环境 (${ctf2.quotas?.active_environments || 0})`) : null,
         ]),
+        // 启动自动模式弹窗：选档案（练习/比赛）。
+        ctf2AutoModal ? h('div', { className: 'ctfp-arena-modal' }, [
+          h('div', { className: 'ctfp-arena-modal__card' }, [
+            h('div', { className: 'ctfp-arena-modal__title' }, '启动自动模式'),
+            h('p', { className: 'ctfp-arena-modal__body' },
+              '选择档案：自动起环境解题，提交1题后自动切下一题（循环直到停止或题解完）。'),
+            h('div', { className: 'ctfp-arena-modal__actions' }, [
+              h('button', { className: 'ctfp-btn', type: 'button', onClick: () => setCtf2AutoModal(false) }, '取消'),
+              h('button', { className: 'ctfp-btn ctfc-btn--primary', type: 'button',
+                onClick: () => { setCtf2AutoModal(false); void startAutoMode('practice') } }, '练习题库'),
+              h('button', { className: 'ctfp-btn ctfc-btn--primary', type: 'button',
+                onClick: () => { setCtf2AutoModal(false); void startAutoMode('competition') } }, '比赛赛道'),
+            ]),
+          ]),
+        ]) : null,
         // 一键销毁确认弹窗（防误点）。
         ctf2DestroyAll ? h('div', { className: 'ctfp-arena-modal' }, [
           h('div', { className: 'ctfp-arena-modal__card' }, [
