@@ -1338,6 +1338,8 @@ window.__ModuleLoader__.load({
     let dashboardCache = null
     /** 看板请求防重入：同一时刻只保留一个进行中的请求。 */
     let dashboardInFlight = false
+    /** CTF2 看板模块级快照：切 tab 回来不丢（懒加载但保留上次好数据）。 */
+    let ctf2Snapshot = null
     /** 后台再校验节流窗口：窗口内缓存命中不再发请求（防 sessions.list 快照
      *  订阅风暴）；手动刷新与记账作废不受节流。窗口过期后的一次 revalidate
      *  在 Host 签名命中时 <50ms 往返，用户无感。 */
@@ -1923,6 +1925,56 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 @media(max-width:900px){.ctfp-solve-layout{grid-template-columns:1fr}.ctfp-solve-side{border-left:0;border-top:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22))}.ctfp-mode-options{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:560px){.ctfp-dock-head{padding:16px}.ctfp-dock-head__icon{width:36px;height:36px}.ctfp-dock-title{font-size:18px}.ctfp-solve-main,.ctfp-solve-side{padding:16px}.ctfp-solve-identity{grid-template-columns:1fr}.ctfp-mode-options{grid-template-columns:1fr}.ctfp-attrow{grid-template-columns:1fr}.ctfp-attrow .ctfp-btn{width:100%}.ctfp-solve-actions{align-items:stretch;flex-direction:column;gap:10px;padding:14px 16px}.ctfp-solve-submit{width:100%}.ctfp-solve-feedback,.ctfp-solve-confirm,.ctfp-solve-live{margin-left:16px;margin-right:16px}}
 @media(prefers-reduced-motion:reduce){.ctfp-mode-option{transition:none}}
+/* —— CTF2 平台看板（侧栏面板，复用 DSW 主题变量）—— */
+.ctfp-ctf2panel{padding:14px;display:flex;flex-direction:column;gap:12px}
+.ctfp-kpi-row{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.ctfp-kpi{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:10px;padding:9px 11px;background:var(--dsw-alias-bg-elevated,#fff)}
+.ctfp-kpi-label{font-size:11px;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-kpi-num{font-size:20px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+.ctfp-tabbar{display:flex;gap:4px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));overflow-x:auto}
+.ctfp-tabbar .ctfp-tab{padding:7px 11px;font-size:12.5px;border-bottom:2px solid transparent}
+.ctfp-tbl-wrap{overflow:auto;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:10px}
+.ctfp-tbl{width:100%;border-collapse:collapse;font-size:12px;min-width:420px}
+.ctfp-tbl th{position:sticky;top:0;background:var(--dsw-alias-bg-elevated,#f7f7f8);color:var(--dsw-alias-label-secondary,#667085);font-weight:600;text-align:left;padding:7px 10px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));font-size:11px}
+.ctfp-tbl td{padding:6px 10px;border-bottom:1px solid var(--dsw-alias-border-divider,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,#1a1a1a);vertical-align:middle}
+.ctfp-tbl tr:last-child td{border-bottom:none}
+.ctfp-num{text-align:right;font-variant-numeric:tabular-nums}
+.ctfp-mono{font-family:var(--dsw-alias-font-mono,'Cascadia Code',Consolas,monospace);font-size:11.3px;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.ctfp-comp-list{display:flex;flex-direction:column;gap:8px}
+.ctfp-comp-card{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:10px;padding:11px 13px;background:var(--dsw-alias-bg-elevated,#fff)}
+.ctfp-comp-name{font-size:13px;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-comp-meta{font-size:11px;color:var(--dsw-alias-label-secondary,#667085);margin-top:4px}
+/* —— Agent 竞技场（CTF2 平台，复用 dock-card 范式）—— */
+.ctfp-arena-card{margin-bottom:14px}
+.ctfp-arena-kpi{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:0 16px 12px}
+.ctfp-arena-kpi__cell{border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.22));border-radius:9px;padding:8px 10px;background:var(--dsw-alias-bg-layer-1,#f7f8fa)}
+[data-ds-dark-theme] .ctfp-arena-kpi__cell{background:var(--dsw-alias-bg-base,#18181b)}
+.ctfp-arena-kpi__label{font-size:10.5px;color:var(--dsw-alias-label-tertiary,#98a2b3)}
+.ctfp-arena-kpi__num{font-size:17px;font-weight:700;margin-top:1px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,#1a1a1a)}
+.ctfp-arena-start{margin:0 16px 10px}
+.ctfp-arena-list{display:flex;flex-direction:column;gap:5px;padding:0 16px 12px;max-height:240px;overflow:auto}
+.ctfp-arena-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border:1px solid var(--dsw-alias-border-divider,rgba(128,128,128,.14));border-radius:8px}
+.ctfp-arena-row__name{font-size:12px;color:var(--dsw-alias-label-primary,#1a1a1a);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.ctfp-arena-row__cat{font-size:10.5px;color:var(--dsw-alias-label-tertiary,#98a2b3);white-space:nowrap}
+.ctfp-arena-comps{display:flex;flex-direction:column;gap:5px;padding:0 16px 14px;border-top:1px solid var(--dsw-alias-border-divider,rgba(128,128,128,.14))}
+.ctfp-arena-comp{font-size:11.5px;color:var(--dsw-alias-label-secondary,#667085)}
+.ctfp-arena-empty{padding:0 16px 14px;color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
+.ctfp-arena-actions{display:flex;gap:8px;padding:0 16px 12px}
+.ctfp-arena-fold{border-top:1px solid var(--dsw-alias-border-divider,rgba(128,128,128,.14));padding:4px 0 0}
+.ctfp-arena-fold__head{width:100%;display:flex;justify-content:space-between;align-items:center;gap:8px;background:none;border:none;padding:9px 16px;font:inherit;font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary,#1a1a1a);cursor:pointer;text-align:left}
+.ctfp-arena-fold__head:hover{background:var(--dsw-alias-bg-layer-1,#f7f8fa)}
+.ctfp-arena-fold__arrow{font-size:11px;color:var(--dsw-alias-label-tertiary,#98a2b3)}
+.ctfp-arena-compfold{border-top:1px solid var(--dsw-alias-border-divider,rgba(128,128,128,.14))}
+.ctfp-arena-comp__body{padding:4px 16px 10px;font-size:11.5px;color:var(--dsw-alias-label-secondary,#667085);display:flex;flex-direction:column;gap:8px}
+.ctfp-arena-row__name--solved{color:var(--dsw-alias-state-success,#12996b);text-decoration:line-through;opacity:.7}
+.ctfp-btn--danger{color:var(--dsw-alias-state-error,#d34a4a);border-color:var(--dsw-alias-state-error,#d34a4a)}
+.ctfp-btn--danger:hover:not(:disabled){background:var(--dsw-alias-state-error,#d34a4a);color:#fff}
+.ctfp-arena-modal{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;background:rgba(16,35,60,.45);padding:16px}
+.ctfp-arena-modal__card{width:min(420px,100%);background:var(--dsw-alias-bg-layer-1,#f7f8fa);border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));border-radius:14px;padding:18px 20px;box-shadow:0 20px 60px rgba(10,30,60,.25)}
+[data-ds-dark-theme] .ctfp-arena-modal__card{background:var(--dsw-alias-bg-base,#18181b)}
+.ctfp-arena-modal__title{font-size:15px;font-weight:700;color:var(--dsw-alias-label-primary,#1a1a1a);margin-bottom:8px}
+.ctfp-arena-modal__body{font-size:12.5px;color:var(--dsw-alias-label-secondary,#667085);line-height:1.6;margin-bottom:16px}
+.ctfp-arena-modal__actions{display:flex;gap:8px;justify-content:flex-end}
 `
 
     /* <style> 描述同一元素在各树间复用：内容幂等，多份渲染无副作用。 */
@@ -1957,6 +2009,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       )
     }
 
+    /** Agent 竞技场图标：奖杯（纯填充图形，currentColor 跟随主题）。 */
+    function ArenaIcon(props) {
+      const size = props && props.size ? num(props.size, 24) : 24
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', xmlns: 'http://www.w3.org/2000/svg', 'aria-hidden': 'true', style: { color: 'inherit' } },
+        h('path', { d: 'M7 4h10v2h3v3a4 4 0 0 1-4 4h-.5a6 6 0 0 1-3 3.46V18h3v2H8v-2h3v-1.54a6 6 0 0 1-3-3.46H5a4 4 0 0 1-4-4V6h3V4Z', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linejoin': 'round' }),
+        h('path', { d: 'M5 6h14v1a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3V6Z', fill: 'currentColor', opacity: 0.22 }),
+        h('path', { d: 'M10 20h4', stroke: 'currentColor', 'stroke-width': 1.8, 'stroke-linecap': 'round' }),
+      )
+    }
     /* ============================================================
      * 看板数据归一（Host /ctf-dashboard 结果的防御性解析）
      * ============================================================ */
@@ -5781,30 +5844,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     }
 
     /**
-     * 挑出 THE proposal：本回合（p.turn === turn.turn）、已准入、
-     * 多个时取 callId 最大者（字符串比较，最新胜出）。
-     */
-    function pickProposal(proposals, turnIndex) {
-      if (typeof turnIndex !== 'number' || !Number.isFinite(turnIndex)) return null
-      let best = null
-      for (const p of Object.values(proposals)) {
-        if (!p || typeof p !== 'object') continue
-        // Admission is structural: the Host fold keeps only genuinely-logged
-        // propose_submit tool/call events with a flag argument. No admitted
-        // marker field is needed anymore.
-        if (num(p.turn, NaN) !== turnIndex) continue
-        const callId = isNonEmptyString(p.callId) ? p.callId : null
-        if (
-          best === null ||
-          (callId !== null && callId > (isNonEmptyString(best.callId) ? best.callId : ''))
-        ) {
-          best = p
-        }
-      }
-      return best
-    }
-
-    /**
      * 经验卡 tags 安全解析：引擎 lessons.tags 存 JSON 字符串（对象四键）；
      * 历史/异常文本（非 JSON 或解析失败）回退按逗号切。
      */
@@ -5820,192 +5859,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         } catch (_e) { /* fallthrough */ }
       }
       return text.split(',').map((s) => s.trim()).filter(Boolean)
-    }
-
-    /** 提交确认卡：读会话投影 'ctfpilot'，仅在存在本回合准入 proposal 时渲染。
-     * phase ∈ '' | 'pending' | 'done' | 'failed' | 'dismissed'（本地状态）；
-     * confirmedMatch 到达（他端已确认）时直接显示完成行，无需点击。
-     */
-    function SubmitConfirmCard(props) {
-      const t = props && typeof props.t === 'function' ? props.t : boundTranslator || identityT
-      const turn = props && props.turn ? props.turn : null
-      const sessionId = isNonEmptyString(props.sessionId) ? props.sessionId : ''
-      const useProjection = props && typeof props.useProjection === 'function' ? props.useProjection : null
-
-      // 投影快照：首事件前为 undefined，按空快照处理（防御性解包两种形态）。
-      const snap = asSnap(useProjection ? useProjection(PROJECTION_KEY) : null)
-      const snapshotValid = Boolean(snap && turn && typeof turn.turn === 'number')
-
-      const proposal = useMemo(
-        () => (snapshotValid && snap ? pickProposal(snap.proposals, turn.turn) : null),
-        [snap, turn, snapshotValid],
-      )
-
-      const confirmedMatch = useMemo(
-        () =>
-          snapshotValid && snap && proposal
-            ? snap.confirmed.find(
-                (c) => c && c.flag === proposal.flag && c.category === proposal.category,
-              ) || null
-            : null,
-        [snap, proposal, snapshotValid],
-      )
-
-      const [phase, setPhaseRaw] = useState('')
-      const [errorText, setErrorText] = useState('')
-      // 相位双写（state + ref）：保证「一次性触发」守卫不随闭包过期。
-      const phaseRef = useRef('')
-      const setPhase = (next) => {
-        phaseRef.current = next
-        setPhaseRaw(next)
-      }
-
-      const p = proposal
-      if (!snapshotValid || !p) return null
-      if (phase === 'dismissed') return null
-
-      const flag = isNonEmptyString(p.flag) ? p.flag : ''
-      const category = isNonEmptyString(p.category) ? p.category : ''
-      const title = isNonEmptyString(p.title) ? p.title : t('cardTitleFallback')
-      const started = phase !== ''
-
-      async function doSubmit() {
-        // 一次性守卫：已有相位（含 pending）时不重复触发。
-        if (phaseRef.current !== '') return
-        setErrorText('')
-        setPhase('pending')
-          try {
-            const out = await panelDataFetch(
-              buildRecordWinCmd(p.challenge || title, category, flag),
-              { method: 'POST', sid: sessionId },
-            )
-          const value = out && out.ok === true && out.value && typeof out.value === 'object' ? out.value : null
-          const result = value && value.result && typeof value.result === 'object' ? value.result : null
-          if (result && result.kind === 'success') {
-            setPhase('done')
-            invalidateDashboard()
-            return
-          }
-          const detail = result && isNonEmptyString(result.text) ? result.text : undefined
-          setPhase('failed')
-          setErrorText(detail || t('submitFailed'))
-        } catch (_err) {
-          setPhase('failed')
-          setErrorText(t('submitFailed'))
-        }
-      }
-
-      // 首次触发 + 失败后的重试：先清相位再发起，保证守卫放行。
-      function submitOrRetry() {
-        if (phaseRef.current !== '' && phaseRef.current !== 'failed') return
-        setPhase('')
-        void doSubmit()
-      }
-
-      const challengeChip = isNonEmptyString(p.challenge)
-        ? p.challenge
-        : isNonEmptyString(p.brief)
-          ? p.brief
-          : null
-
-      const settled = phase === 'done' || Boolean(confirmedMatch)
-
-      let footer = null
-      if (settled) {
-        const recordedByEngine = Boolean(confirmedMatch)
-        footer = h(
-          'div',
-          { className: 'ctfc-status ctfc-status--ok', role: 'status', 'aria-live': 'polite' },
-          h('span', null, '✓'),
-          h('span', null, recordedByEngine ? t('recordedByOther') : t('recordedStatus')),
-          h('span', { className: 'ctfc-status__detail' }, t('recordedDetail', { flag, category })),
-        )
-      } else if (phase === 'pending') {
-        footer = h(
-          'p',
-          { className: 'ctfc-status ctfc-status--wait', role: 'status', 'aria-live': 'polite' },
-          h('span', { className: 'ctfp-spin' }, '⟳'),
-          h('span', null, t('submittingStatus')),
-        )
-      } else if (phase === 'failed') {
-        footer = h(
-          'div',
-          { className: 'ctfc-status ctfc-status--bad', role: 'alert', 'aria-live': 'assertive' },
-          h('span', null, errorText || t('submitFailed')),
-          h(
-            'button',
-            {
-              className: 'ctfc-btn ctfc-btn--ghost',
-              type: 'button',
-              onClick: () => {
-                void submitOrRetry()
-              },
-            },
-            t('retryAfterFail'),
-          ),
-        )
-      } else {
-        footer = h(
-          'div',
-          { className: 'ctfc-footer' },
-          h(
-            'button',
-            {
-              className: 'ctfc-btn ctfc-btn--primary',
-              type: 'button',
-              onClick: () => {
-                void submitOrRetry()
-              },
-              disabled: started || !sessionId,
-            },
-            t('submitConfirm'),
-          ),
-          h(
-            'button',
-            {
-              className: 'ctfc-btn ctfc-btn--ghost',
-              type: 'button',
-              onClick: () => { setPhase('dismissed') },
-              disabled: !sessionId,
-            },
-            t('skip'),
-          ),
-          !sessionId ? h('span', { className: 'ctfc-status__detail', style: { color: 'var(--dsw-alias-label-secondary, #667085)' } }, t('cardNoSession')) : null,
-        )
-      }
-
-      return h(
-        'div',
-        { className: 'ctfc-wrap' },
-        Styles(),
-        h(
-          'div',
-          { className: 'ctfc-card' },
-          h(
-            'div',
-            { className: 'ctfc-top' },
-            h('span', { className: 'ctfc-title' }, title),
-            category ? h('span', { className: 'ctfp-badge', title: t('colCat') }, category) : null,
-            challengeChip ? h('span', { className: 'ctfc-chip', title: challengeChip }, challengeChip) : null,
-          ),
-          h(
-            'p',
-            { className: 'ctfc-hint' },
-            t('cardHint'),
-            ' ',
-            h('code', { className: 'ctfc-flag' }, flag || '—'),
-          ),
-          h(
-            'p',
-            { className: 'ctfc-meta' },
-            category ? h('span', null, `${t('colCat')}：`, h('b', null, category)) : null,
-            p.challenge || title
-              ? h('span', null, `${t('formBody')}：`, h('b', { title: p.challenge || title }, String(p.challenge || title).slice(0, 60)))
-              : null,
-          ),
-          footer,
-        ),
-      )
     }
 
     /** 作废看板缓存新鲜度：提交确认卡记账成功后调用。数据已确定陈旧，但保留
@@ -7091,6 +6944,16 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const [entry, setEntry] = useState(null)
       /** 短题面二次确认（时钟纪律：占位文本开跑前拦一道，防无界全盘搜索） */
       const [shortConfirm, setShortConfirm] = useState(false)
+      /** CTF2 平台看板（嵌入本表单：未解题列表 + 自动开始入口，复用现有界面不单独面板） */
+      const [ctf2, setCtf2] = useState(ctf2Snapshot) // 模块级快照：切 tab 回来不丢
+      const [ctf2Err, setCtf2Err] = useState('')
+      const [ctf2Loading, setCtf2Loading] = useState(false) // 懒加载：初始不加载（点折叠头/刷新才拉），故初始非 loading
+      const [ctf2Busy, setCtf2Busy] = useState(false)
+      // 档案式折叠：练习题列表 + 各比赛各自展开。
+      const [ctf2PracticeOpen, setCtf2PracticeOpen] = useState(false)
+      const [ctf2CompOpen, setCtf2CompOpen] = useState({})
+      const [ctf2DestroyAll, setCtf2DestroyAll] = useState(false) // 一键销毁确认弹窗
+      const [ctf2DestroyBusy, setCtf2DestroyBusy] = useState(false) // 销毁 loading（独立于 ctf2Busy）
 
       // 看板广播 → 本表单下方的实时条目卡刷新。
       useEffect(() => {
@@ -7098,12 +6961,83 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         return () => { if (typeof unsub === 'function') unsub() }
       }, [sid])
 
+      // CTF2 平台看板数据（嵌入本表单）。懒加载：不进 DSH 就自动拉（避免抖动），
+      // 只在点「练习题」展开或「刷新」按钮时才拉；解题成功后也刷新一次。
+      // 模块级快照：切 tab 回来不丢（ctf2Snapshot）。
+      const refreshCtf2 = useCallback(async () => {
+          setCtf2Loading(true)
+          try {
+            // 超时兜底：网关/网络挂起时不让 loading 永久卡（12s）。
+            const out = await Promise.race([
+              panelDataFetch('/ctf2-dashboard', { method: 'GET' }),
+              new Promise((_, rej) => setTimeout(() => rej(new Error('加载超时（12s）——引擎未响应，请点刷新重试')), 12000)),
+            ])
+            const res = out && out.value && out.value.result
+            if (res && res.kind === 'error') { setCtf2Err(String(res.text || 'CTF2 看板命令失败')); return }
+            const text = resultTextOf(out)
+            if (text === undefined) { setCtf2Err(out && out.error && out.error.message ? String(out.error.message) : '网关返回非成功'); return }
+            const parsed = JSON.parse(text)
+            const data = parsed && parsed.data ? parsed.data : parsed
+            ctf2Snapshot = data // 模块级快照：切 tab 回来不丢
+            setCtf2(data); setCtf2Err('')
+          } catch (e) { setCtf2Err(String((e && e.message) || e)) }
+          finally { setCtf2Loading(false) }
+      }, []) // 空 deps：refreshCtf2 自身稳定，不引用自己（避免 TDZ）
+
+      // 一键销毁所有环境（人工兜底）：调 /ctf2-destroy-all 命令逐个销毁。
+      const destroyAllEnvs = useCallback(async () => {
+        setCtf2DestroyBusy(true)
+        try {
+          const out = await panelDataFetch('/ctf2-destroy-all', { method: 'GET' })
+          const res = out && out.value && out.value.result
+          if (res && res.kind === 'error') { setCtf2Err(String(res.text || '销毁失败')); return }
+          const text = resultTextOf(out)
+          if (text !== undefined) setCtf2Err(text) // 销毁结果显形在 UI
+          void refreshCtf2() // 刷新看板（环境数归零）
+        } catch (e) { setCtf2Err(String((e && e.message) || e)) }
+        finally { setCtf2DestroyBusy(false) }
+      }, [refreshCtf2])
+
       // 快捷入口：整段粘贴到附件框时也按 ; /换行拆分入库。
       function commitAttachText(v) {
         const parts = String(v == null ? '' : v)
           .split(/[;\n]/).map((x) => x.trim()).filter(Boolean)
         if (parts.length === 0) return
         setAttaches((prev) => mergeAttachUnique(prev, parts))
+      }
+
+      // CTF2 自动开始：复用「开始解题」现成机制（ensureSolveSession 建会话 →
+      // upsertSolveEntry 登记 → panelDataFetch 注入 → 成功跳转会话），不再裸调缺 agent。
+      async function startCtf2(args) {
+        if (ctf2Busy) return
+        setCtf2Busy(true)
+        try {
+          const ensured = await ensureSolveSession(sid, t)
+          const targetSid = ensured.sid || sid
+          currentSessionId = targetSid
+          notifySessionChanged()
+          // 对话标题 = agent：题目名（题目名在看板已可见，进标题与上下文）。
+          void renameCreatedSession(targetSid, `agent:${args.name || 'CTF2自动开始'}`)
+          upsertSolveEntry(targetSid, {
+            mode: 'quick', name: args.name || '', url: '', cat: '', target: '', attaches: [], body: '',
+            route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
+            stopReason: '', checkpointStatus: '', candidateRule: null, candidateRuleError: '',
+            startedAt: Date.now(), running: true, flags: [], status: 'running',
+          })
+          const cmd = args.source === 'competition'
+            ? '/ctf2-solve-start --source competition --auto'
+            : args.auto
+              ? '/ctf2-solve-start --source practice --auto'
+              : `/ctf2-solve-start --source practice --ground-id ${args.groundId} --challenge-id ${args.challengeId}`
+          const out = await panelDataFetch(cmd, { method: 'POST', sid: targetSid })
+          const oc = remoteOutcome(out)
+          if (oc.ok) {
+            if (isNonEmptyString(targetSid) && targetSid !== sid) void openTargetSession(targetSid)
+            refreshCtf2() // 解题成功后刷新看板：解出 KPI + 题目 solved 状态更新
+          } else {
+            upsertSolveEntry(targetSid, { status: 'failed', running: false })
+          }
+        } finally { setCtf2Busy(false) }
       }
 
       async function doStart(forceShort) {
@@ -7259,7 +7193,124 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       // 表单永远渲染：新建工作区+对话流程本身不依赖已有会话（此前把无会话
       // 用户直接挡在空态外，与「开始解题」的语义自相矛盾）。层3 降级时若路由
       // 池也空，doStart 会显式提示先打开对话。
-      return h(
+      let arenaCard = null
+      let arenaCardErr = ''
+      try {
+      arenaCard = h(
+        'section',
+        { className: 'ctfp-dock-card ctfp-arena-card', 'aria-labelledby': 'ctfp-arena-title' },
+        h(
+          'header',
+          { className: 'ctfp-dock-head' },
+          h(
+            'div',
+            { className: 'ctfp-dock-head__identity' },
+            h('span', { className: 'ctfp-dock-head__icon', 'aria-hidden': 'true' }, h(ArenaIcon, { size: 22 })),
+            h('div', null,
+              h('div', { className: 'ctfp-solve-eyebrow' }, 'AGENT ARENA'),
+              h('h2', { className: 'ctfp-dock-title', id: 'ctfp-arena-title' }, 'Agent 竞技场'),
+              h('p', { className: 'ctfp-dock-note' },
+                ctf2 ? `CTF2 平台 · ${(ctf2.next_challenges || []).length} 道未解 · ${(ctf2.competitions || []).length} 场开放`
+                  : ctf2Loading ? 'CTF2 平台 · 加载中…'
+                  : ctf2Err ? `CTF2 平台数据不可用：${ctf2Err}`
+                  : 'CTF2 平台 · 点击「练习题」加载'),
+            ),
+          ),
+        ),
+        ctf2 ? h('div', { className: 'ctfp-arena-kpi' }, [
+          ['解出', ctf2.stats?.solved_count || 0], ['尝试', ctf2.stats?.attempt_count || 0],
+          ['环境', `${(ctf2.quotas?.active_environments || 0)}/${(ctf2.quotas?.max_environments || 0)}`],
+          ['Agent', String(ctf2.agent?.name || ctf2.agent?.slug || '?')],
+        ].map(([label, val]) => h('div', { className: 'ctfp-arena-kpi__cell', key: label }, [
+          h('div', { className: 'ctfp-arena-kpi__label' }, label),
+          h('div', { className: 'ctfp-arena-kpi__num' }, String(val)),
+        ]))) : null,
+        h('div', { className: 'ctfp-arena-actions' }, [
+          h('button', {
+            className: 'ctfp-btn ctfc-btn--primary ctfp-arena-start',
+            type: 'button', disabled: ctf2Busy || !ctf2,
+            onClick: () => { void startCtf2({ auto: true, name: 'CTF2 自动开始' }) },
+          }, !ctf2 ? '加载后自动开始' : ctf2Busy ? '启动中…' : '自动开始下一道未解题'),
+          h('button', { className: 'ctfp-btn', type: 'button', disabled: ctf2Loading, onClick: () => { void refreshCtf2() } }, '刷新'),
+          ctf2 && (ctf2.quotas?.active_environments || 0) > 0 ? h('button', {
+            className: 'ctfp-btn ctfp-btn--danger',
+            type: 'button', disabled: ctf2DestroyBusy,
+            onClick: () => setCtf2DestroyAll(true),
+          }, ctf2DestroyBusy ? '销毁中…' : `销毁所有环境 (${ctf2.quotas?.active_environments || 0})`) : null,
+        ]),
+        // 一键销毁确认弹窗（防误点）。
+        ctf2DestroyAll ? h('div', { className: 'ctfp-arena-modal' }, [
+          h('div', { className: 'ctfp-arena-modal__card' }, [
+            h('div', { className: 'ctfp-arena-modal__title' }, '确认销毁所有环境？'),
+            h('p', { className: 'ctfp-arena-modal__body' },
+              `将销毁当前 ${ctf2?.quotas?.active_environments || 0} 个运行中的环境（练习+比赛）。正在解题的会话会失去靶机访问。确认继续？`),
+            h('div', { className: 'ctfp-arena-modal__actions' }, [
+              h('button', {
+                className: 'ctfp-btn', type: 'button',
+                onClick: () => setCtf2DestroyAll(false),
+              }, '取消'),
+              h('button', {
+                className: 'ctfp-btn ctfp-btn--danger', type: 'button',
+                onClick: () => { setCtf2DestroyAll(false); void destroyAllEnvs() },
+              }, '确认销毁'),
+            ]),
+          ]),
+        ]) : null,
+        // 档案式折叠：懒加载——点「练习题」首展才拉数据（不进 DSH 就自动拉，避免抖动）。
+        h('div', { className: 'ctfp-arena-fold' }, [
+          h('button', {
+            className: 'ctfp-arena-fold__head',
+            type: 'button',
+            onClick: () => {
+              if (!ctf2 && !ctf2Loading) void refreshCtf2() // 首展才加载
+              setCtf2PracticeOpen((v) => !v)
+            },
+          }, [
+            h('span', null,
+              ctf2 ? `练习题（${(ctf2.next_challenges || []).length}）`
+                : ctf2Loading ? 'CTF2 平台 · 加载中…'
+                : 'CTF2 平台 · 点击加载'),
+            h('span', { className: 'ctfp-arena-fold__arrow' }, ctf2PracticeOpen ? '▾' : '▸'),
+          ]),
+          ctf2PracticeOpen && ctf2 ? h('div', { className: 'ctfp-arena-list' },
+            (ctf2.next_challenges || []).map((it) => h('div', { className: 'ctfp-arena-row', key: it.id || it.friendly_id }, [
+              h('span', { className: 'ctfp-arena-row__name' + (it.is_solved ? ' ctfp-arena-row__name--solved' : '') }, String(it.name || '')),
+              h('span', { className: 'ctfp-arena-row__cat' }, String(it.category || '')),
+              it.is_solved ? h('span', { className: 'ctfp-pill ctfp-pill--ok' }, '已解')
+                : h('button', {
+                    className: 'ctfp-btn ctfp-btn--sm', type: 'button', disabled: ctf2Busy,
+                    title: '自动起环境 + 读题 + 注入',
+                    onClick: () => { void startCtf2({ groundId: it.practice_ground_id, challengeId: it.id, name: it.name }) },
+                  }, '开始'),
+            ]))) : null,
+        ]),
+        // 各比赛各自折叠：点「xx比赛」展开该比赛详情（比赛数据随首次加载一起拉）。
+        ctf2 && (ctf2.competitions || []).length ? h('div', { className: 'ctfp-arena-fold' },
+          (ctf2.competitions || []).map((c) => {
+            const open = !!ctf2CompOpen[c.id]
+            return h('div', { className: 'ctfp-arena-compfold', key: c.id }, [
+              h('button', {
+                className: 'ctfp-arena-fold__head',
+                type: 'button',
+                onClick: () => setCtf2CompOpen((s) => ({ ...s, [c.id]: !s[c.id] })),
+              }, [
+                h('span', null, `${c.name}`),
+                h('span', { className: 'ctfp-arena-fold__arrow' }, open ? '▾' : '▸'),
+              ]),
+              open ? h('div', { className: 'ctfp-arena-comp__body' }, [
+                `截止 ${(c.end_time || '').slice(0, 16)} · ${c.entered ? '已加入' : '未加入'} · 阶段 ${c.agent_stage_count || 0} 个 · ${c.is_paused ? '已暂停' : '进行中'}`,
+                c.entered ? h('button', {
+                  className: 'ctfp-btn ctfp-btn--sm', type: 'button', disabled: ctf2Busy,
+                  onClick: () => { void startCtf2({ source: 'competition' }) },
+                }, '比赛自动开始') : h('span', { className: 'ctfp-note' }, '未加入，开赛后自动加入'),
+              ]) : null,
+            ])
+          })) : null,
+        (ctf2Err && !ctf2) ? h('div', { className: 'ctfp-arena-empty' },
+          `Agent 竞技场数据不可用：${ctf2Err}（若提示命令未注册，请完全重启 DSH 使新 Host 生效）`) : null,
+      )
+      } catch (e) { arenaCardErr = String((e && e.message) || e); arenaCard = h('div', { className: 'ctfp-note' }, 'Arena 渲染错误：' + arenaCardErr) }
+      return h(React.Fragment, null, [arenaCard, h(
         'section',
         { className: 'ctfp-dock-card', 'aria-labelledby': 'ctfp-solve-title' },
         h(
@@ -7492,6 +7543,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           : null,
         entry ? h('div', { className: 'ctfp-solve-live' }, h(SolveCardInner, { key: 'dock-live-' + sid, entry, sid, t })) : null,
       )
+      ]);
     }
 
     /* ============================================================
@@ -7863,24 +7915,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               }, CtfpilotPanel),
           )
 
-          // —— Feature 2：回合尾部提交确认卡 ——
-          const stopTurnTail = ctx.slots.inject(
-            'conversation.chat.turnTail',
-            () =>
-              ctx.slots.register({
-                name: 'conversation.chat.turnTail',
-                id: TURN_TAIL_ID,
-                locale: NS,
-                inject: (sessionId) => {
-                  // 顺带把当前会话 id 记到模块级持有者，供主面板调用引擎命令。
-                  const sid = String(sessionId == null ? '' : sessionId)
-                  currentSessionId = sid
-                  notifySessionChanged()
-                  return { sessionId: sid }
-                },
-              }, SubmitConfirmCard),
-          )
-
           // 捕获 uiWorkspace / workspaces 服务（跳转会话 / 目录选择 /
           // 新建工作区注册）；缺失时「开始解题」表单降级为当前会话并显式提示。
           try {
@@ -7895,7 +7929,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           return () => {
             stopPanelIcon()
             stopMainPanel()
-            stopTurnTail()
             currentSessionId = ''
             uiWorkspaceHolder = null
             workspacesHolder = null
