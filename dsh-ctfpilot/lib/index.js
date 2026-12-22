@@ -5717,8 +5717,10 @@ async function registerCtfpilot(ctx, config = {}) {
           if (!ctx2.competitionId || !ctx2.stageId || !ctx2.challengeId) {
             return { kind: 'error', text: '无法解析比赛题：请给 --competition-id+--stage-id+--challenge-id，或 --source competition --auto' }
           }
-          env = await ctf2StartCompetitionEnvironment(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
           chal = await ctf2ReadCompetitionChallenge(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+          if (chal.hasContainer) {
+            env = await ctf2StartCompetitionEnvironment(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+          }
         } else {
           ctx2 = (groundId && challengeId)
             ? { source: 'practice', groundId, challengeId, name: '', category: '' }
@@ -5726,19 +5728,26 @@ async function registerCtfpilot(ctx, config = {}) {
           if (!ctx2.groundId || !ctx2.challengeId) {
             return { kind: 'error', text: '无法解析练习题：请给 --ground-id+--challenge-id，或 --source practice --auto' }
           }
-          env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
-          redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-started', groundId: ctx2.groundId, challengeId: ctx2.challengeId, accessUrl: String(env && env.accessUrl || '').slice(0, 80) })
           chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
+          if (chal.hasContainer) {
+            env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
+            redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-started', groundId: ctx2.groundId, challengeId: ctx2.challengeId, accessUrl: String(env && env.accessUrl || '').slice(0, 80) })
+          } else {
+            redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'skip-env-no-container', groundId: ctx2.groundId, challengeId: ctx2.challengeId })
+          }
           redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'challenge-read', name: String(chal && chal.name || '').slice(0, 60), category: String(chal && chal.category || '') })
         }
+        const envNote = env
+          ? `（CTF2 [${ctx2.source}] 自动起环境，access_url 见上；附件/靶机以此为准）`
+          : `（CTF2 [${ctx2.source}] 本题无容器环境，直接用附件解题）`
         const submitHint = ctx2.source === 'competition'
           ? `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
           : `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
         const solveArgs = {
           mode: modeOk,
           name: chal.name || ctx2.name || '',
-          url: env.accessUrl || '',
-          text: [chal.description || '', `（CTF2 [${ctx2.source}] 自动起环境，access_url 见上；附件/靶机以此为准）`, submitHint].filter(Boolean),
+          url: env ? env.accessUrl || '' : '',
+          text: [chal.description || '', envNote, submitHint].filter(Boolean),
           attaches: chal.files.map((f) => String(f.id || f.name || '')).filter(Boolean),
           category: chal.category || ctx2.category || '',
         }
