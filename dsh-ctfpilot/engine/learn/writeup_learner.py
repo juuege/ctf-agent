@@ -235,7 +235,8 @@ FIELD_RE = re.compile(
     "|".join(a for a, _ in FIELD_ALIASES),
     re.MULTILINE)
 SECTION_RE = re.compile(
-    r"^#{1,4}\s*(一得|失败原因(?:\s*/\s*边界)?|题解学习(?:要点)?|样本特征|尝试路径)[^\n]*$\n(.+?)(?=\n#{1,4}\s|\Z)",
+    r"^#{1,4}\s*(一得|失败原因(?:\s*/\s*边界)?|题解学习(?:要点)?|样本特征|尝试路径"
+    r"|核心技术链|技术链|有效技术|可迁移(?:模式)?|识别信号|信号|陷阱(?:类型)?)[^\n]*$\n(.+?)(?=\n#{1,4}\s|\Z)",
     re.MULTILINE | re.DOTALL)
 TAG_KV_RE = re.compile(r"(识别信号|陷阱类型|可迁移模式|变体预测)\s*[=＝]\s*([^；;]+)")
 
@@ -334,10 +335,28 @@ def parse_writeup(text):
     # --- section blocks without labels (一得 / 失败原因 / 样本特征 / 尝试路径) ---
     for m in SECTION_RE.finditer(text):
         head = m.group(1)
-        key = ("失败原因" if head.startswith("失败") else
-               "识别信号" if head.startswith("样本") else
-               "尝试路径" if head.startswith("尝试") else
-               "一得" if head == "一得" else "题解要点")
+        # 段落标题 → 字段映射（含 ## 核心技术链/有效技术/可迁移模式/识别信号/陷阱，
+        # 让 ## Section 格式的 writeup 也能抽出 technique/card，而不只认行内 label: value）。
+        if head.startswith("核心技术链") or head.startswith("技术链"):
+            key = "核心技术链"
+        elif head.startswith("有效技术"):
+            key = "有效技术"
+        elif head.startswith("可迁移"):
+            key = "可迁移模式"
+        elif head.startswith("识别信号") or head.startswith("信号"):
+            key = "识别信号"
+        elif head.startswith("陷阱"):
+            key = "陷阱类型"
+        elif head.startswith("失败"):
+            key = "失败原因"
+        elif head.startswith("样本"):
+            key = "识别信号"
+        elif head.startswith("尝试"):
+            key = "尝试路径"
+        elif head == "一得":
+            key = "一得"
+        else:
+            key = "题解要点"
         if key not in fields:
             lines = []
             for l in m.group(2).splitlines():
