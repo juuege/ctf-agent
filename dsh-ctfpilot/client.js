@@ -555,6 +555,7 @@ window.__ModuleLoader__.load({
       'solvingEmpty': '暂无在解题的会话：用主面板的「开始解题」标签发起一题即可。',
       'solvingRunning': '运行中',
       'solvingStarting': '启动中',
+      'solvingStartingStep': '起环境中…',
       'solvingIdle': '本轮已结束',
       'solvingTelemetry': '解题运行状态',
       'solvingRoute': '路由：{value}',
@@ -1144,6 +1145,7 @@ window.__ModuleLoader__.load({
       'solvingEmpty': 'No snapshot yet: launch a challenge via the Start-Solving tab above',
       'solvingRunning': 'running',
       'solvingStarting': 'starting',
+      'solvingStartingStep': 'starting env…',
       'solvingIdle': 'round ended',
       'solvingTelemetry': 'Solve runtime',
       'solvingRoute': 'Route: {value}',
@@ -1813,6 +1815,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 .ctfp-scard{border:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.25));border-radius:var(--ctfp-radius-lg);padding:10px 12px;display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:background-color .15s ease,border-color .15s ease}
 .ctfp-scard:hover{border-color:var(--dsw-alias-state-brand-primary,var(--dsw-alias-brand-primary,#3b82f6));background:var(--dsw-alias-card-fill-hover,var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.06)))}
 .ctfp-scard__top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+/* 启动中 spinner：旋转圆环 + 步骤提示，观感 100 倍 */
+.ctfp-spinner{width:14px;height:14px;border:2px solid var(--dsw-alias-border-l4,rgba(128,128,128,.3));border-top-color:var(--dsw-alias-state-warning-primary,#f59e0b);border-radius:50%;animation:ctfp-spin .8s linear infinite;flex:none}
+@keyframes ctfp-spin{to{transform:rotate(360deg)}}
+.ctfp-scard__step{font-size:11px;color:var(--dsw-alias-label-secondary,#667085);font-style:italic}
 .ctfp-scard__meta{font-size:12.5px;color:var(--dsw-alias-label-secondary,#667085);overflow-wrap:anywhere}
 .ctfp-scard__telemetry{display:flex;flex-direction:column;gap:5px;padding:7px 0;border-top:1px solid var(--dsw-alias-border-l3,rgba(128,128,128,.18));font-size:11.5px;line-height:1.55;color:var(--dsw-alias-label-secondary,#667085)}
 .ctfp-scard__facts{display:flex;flex-wrap:wrap;gap:4px 12px}
@@ -5518,7 +5524,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
                   : (num(p.attempts, 0) > 0 ? h('span', { className: 'ctfp-pending__meta' }, t('pwItemAttempts', { n: p.attempts })) : null),
                 p.ts ? h('span', { className: 'ctfp-pending__meta' }, String(p.ts).replace('T', ' ').slice(0, 19)) : null)))
           : null,
-        (onRetry && !engineOk) || (onRetry && engineOk)
+        onRetry
           ? h('div', { className: 'ctfp-pending__actions' },
               h('button', { className: 'ctfp-btn', type: 'button', disabled: busy, onClick: () => { void doRetry() } },
                 busy ? t('pwRetryBusy') : t('pwRetryNow')),
@@ -5961,24 +5967,20 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       if (!snapSessions || typeof snapSessions !== 'object') return
       const all = readSolveBoard()
       let touched = false
-      // 清理死会话条目（2026-12-22：sessions.retain: unknown session）：引擎
-      // 标 live=false 的会话已关闭，条目从状态板移除——否则点击跳转必失败。
-      for (const sid of Object.keys(snapSessions)) {
-        const ss = snapSessions[sid]
-        if (ss && ss.live === false && Object.prototype.hasOwnProperty.call(all, sid)) {
-          delete all[sid]; touched = true
-        }
-      }
       for (const sid of Object.keys(snapSessions)) {
         const ss = snapSessions[sid]
         if (!ss || typeof ss !== 'object') continue
         // 已删除的 sid（墓碑）：轮询不复活（物理删除后 applySolveBoardSnapshot
         // 新建条目前检查墓碑，命中则跳过）。
         if (readTombstones().has(sid)) continue
-        // 权威快照自愈：localStorage 缺该 sid（重启/缓存丢失）时用默认条目新建，
-        // 不跳过——否则面板永久空白，无法靠轮询恢复。
+        // 权威快照自愈：localStorage 缺该 sid（重启/缓存丢失）时用默认条目新建。
+        // 但只对有解题 run 的会话建条目（mode 非空）——无解题 run 的活跃会话
+        // 是普通聊天会话，不进「正在解题」板（2026-12-22 幽灵「未命名挑战」根因）。
         let cur = all[sid]
-        if (!cur) { cur = defaultSolveEntry('quick'); cur.startedAt = Date.now(); touched = true }
+        if (!cur) {
+          if (!ss.mode) continue
+          cur = defaultSolveEntry('quick'); cur.startedAt = Date.now(); touched = true
+        }
         all[sid] = cur
         if (typeof ss.running === 'boolean' && !!cur.running !== ss.running) {
           cur.running = ss.running
@@ -5997,6 +5999,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
         for (const key of ['callCount', 'lastProgressSeq', 'startedAt']) {
           if (!Number.isSafeInteger(ss[key]) || ss[key] < 0) continue
+          if (key === 'startedAt' && ss[key] === 0) continue // 引擎未设 startedAt，不覆盖真实时间戳
           if (cur[key] !== ss[key]) { cur[key] = ss[key]; touched = true }
         }
         if (Object.prototype.hasOwnProperty.call(ss, 'candidateRule')) {
@@ -6036,9 +6039,13 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function removeSolveEntry(sid) {
       if (!sid) return false
       const all = readSolveBoard()
-      if (!Object.prototype.hasOwnProperty.call(all, sid)) return false
-      delete all[sid]
-      writeSolveBoard(all)
+      // 条目可能在板上（正常删除），也可能已被 apply 轮询删了（ghost/死会话
+      // 清理）——两种情况都要加墓碑，否则 apply 自愈会给有解题 run 的 sid
+      // 重建条目 → 两张卡（2026-12-22 实锤根因）。
+      if (Object.prototype.hasOwnProperty.call(all, sid)) {
+        delete all[sid]
+        writeSolveBoard(all)
+      }
       const tomb = readTombstones()
       tomb.add(sid)
       writeTombstones(tomb)
@@ -6167,6 +6174,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       // 聚焦新会话优先走 sessions.open（官方选择当前会话的标准方法，同步 select）；
       // uiWorkspace.openSession 作兜底。2026-11-19 删光吞错：两路都失败时
       // console.error 显形（此前静默——新会话建好却没跳转，用户看到「无事发生」）。
+      // 2026-12-22：两路都失败 = 会话已关闭 → 自动清理死条目（加墓碑防轮询复活），
+      // 卡片消失即反馈，不依赖 live 标记轮询清理。
       const ss = sessionsHolder
       if (ss && typeof ss.open === 'function') {
         try { ss.open(sid); return } catch (e1) {
@@ -6179,6 +6188,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           try { console.error('[ctfpilot] uiWorkspace.openSession failed:', e2) } catch (_c2) { /* console 不可用 */ }
         }
       }
+      // 两路都失败：会话已关闭，清理死条目（removeSolveEntry 加墓碑防复活）。
+      try { removeSolveEntry(sid) } catch (_e) { /* removeSolveEntry 不可用 */ }
     }
 
     async function renameCreatedSession(sid, title) {
@@ -6275,15 +6286,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         if (body === 'uuid' && (min !== 36 || max !== 36)) return 'formFlagUuidLength'
       }
       return ''
-    }
-
-    function solveCandidateRuleText(rule) {
-      if (!rule || !isNonEmptyString(rule.prefix)) return ''
-      const body = String(rule.body || 'any')
-      const wrap = String(rule.wrap || 'brace')
-      let length = String(rule.length || '')
-      if (!length && Number.isSafeInteger(rule.min) && Number.isSafeInteger(rule.max)) length = rule.min === rule.max ? String(rule.min) : `${rule.min}-${rule.max}`
-      return `${rule.prefix} · ${wrap} · ${body}${length ? ` · ${length}` : ''}`
     }
 
     function buildStartCommand(mode, cat, attaches, body, target, name, url, flagRule) {
@@ -6641,29 +6643,11 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const modeLbl = solveLabel(t, entry.mode)
       const titlePreview = solveEntryTitle(entry)
       const flagsView = Array.isArray(entry.flags) ? entry.flags : []
-      const routeNames = {
-        local: t('routeLocal'), remote: t('routeRemote'),
-        hybrid: t('routeHybrid'), unresolved: t('routeUnresolved'),
-      }
-      const phaseNames = {
-        exploring: t('phaseExploring'), suspended: t('phaseSuspended'),
-        candidate: t('phaseCandidate'), local_derived: t('phaseLocalDerived'),
-        platform_accepted: t('phasePlatformAccepted'),
-      }
-      const checkpointNames = {
-        none: t('checkpointNone'), ready: t('checkpointReady'),
-        unavailable: t('checkpointUnavailable'), error: t('checkpointError'),
-      }
       const telemetry = []
-      if (isNonEmptyString(entry.route)) telemetry.push(t('solvingRoute', { value: routeNames[entry.route] || entry.route }))
-      if (isNonEmptyString(entry.phase)) telemetry.push(t('solvingPhase', { value: phaseNames[entry.phase] || entry.phase }))
-      if (Number.isSafeInteger(entry.callCount) && entry.callCount >= 0) telemetry.push(t('solvingCallCount', { n: entry.callCount }))
-      if (Number.isSafeInteger(entry.lastProgressSeq) && entry.lastProgressSeq >= 0) telemetry.push(t('solvingProgressSeq', { n: entry.lastProgressSeq }))
-      if (isNonEmptyString(entry.checkpointStatus)) telemetry.push(t('solvingCheckpoint', { value: checkpointNames[entry.checkpointStatus] || entry.checkpointStatus }))
+      // 交付精简（2026-12-22）：route/phase/callCount/progressSeq/checkpoint/
+      // candidateRule 等引擎诊断字段是「注解类小字」，按用户偏好只留记账状态
+      // （ledger/learning）与停止原因；诊断信号在「引擎观察」标签里看。
       const stopReason = isNonEmptyString(entry.stopReason) ? String(entry.stopReason) : ''
-      const candidateRuleText = solveCandidateRuleText(entry.candidateRule)
-      if (candidateRuleText) telemetry.push(t('solvingCandidateRule', { value: candidateRuleText }))
-      if (isNonEmptyString(entry.candidateRuleError)) telemetry.push(t('solvingCandidateRuleError', { reason: entry.candidateRuleError }))
       const ledgerNames = {
         unrecorded: t('ledgerUnrecorded'), recorded: t('ledgerRecorded'),
         pending: t('ledgerPending'), failed: t('ledgerFailed'),
@@ -6740,8 +6724,14 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           // 塞进圆点会溢出压排（2026-11-25 用户实锤「运行中/本轮已结束
           // 乱排」的根因；正确范式同工具管理行 ctfp-toolstate）。
           h('span', { className: 'ctfp-runstate' },
-            h('span', { className: 'ctfp-dot ' + (entry.running ? 'ctfp-dot--run' : 'ctfp-dot--off') }),
-            h('span', null, entry.status === 'starting' || (entry.running && entry.callCount == null) ? t('solvingStarting') : (entry.running ? t('solvingRunning') : t('solvingIdle'))),
+            entry.status === 'starting'
+              ? h(React.Fragment, null,
+                  h('span', { className: 'ctfp-spinner' }),
+                  h('span', { className: 'ctfp-scard__step' }, t('solvingStartingStep')),
+                )
+              : h(React.Fragment, null,
+                  h('span', { className: 'ctfp-dot ' + (entry.running ? 'ctfp-dot--run' : 'ctfp-dot--off') }),
+                  h('span', null, entry.running ? t('solvingRunning') : t('solvingIdle'))),
           ),
           entry.status === 'solved' ? h('span', { className: 'ctfp-badge ctfp-badge--ok' }, t('solved')) : null,
           entry.status === 'unsolved' ? h('span', { className: 'ctfp-badge ctfp-badge--off' }, t('btnUnsolved')) : null,
@@ -7089,43 +7079,31 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         setAttaches((prev) => mergeAttachUnique(prev, parts))
       }
 
-      // CTF2 自动开始：复用「开始解题」现成机制（ensureSolveSession 建会话 →
-      // upsertSolveEntry 登记 → panelDataFetch 注入 → 成功跳转会话），不再裸调缺 agent。
+      // CTF2 自动开始：点击立即写 starting（给即时反馈）→ ensureSolveSession
+      // 建会话 → panelDataFetch 注入 → 成功写 running（带题名）→ 删旧 starting。
+      // 不迁移（写新 starting 再删旧）——直接删旧 starting，让 apply 自愈给
+      // targetSid 建 running 条目，消除迁移竞态（2026-12-22 实锤）。
       async function startCtf2(args) {
         if (ctf2Busy) return
         setCtf2Busy(true)
         if (onStarted) onStarted() // 点击即跳「正在解题」页（不启动完）
-        // 立即写 entry（before ensureSolveSession）：board 立刻显"启动中"，不等异步建会话。
-        upsertSolveEntry(sid, {
-          mode: 'quick', name: args.name || '', url: '', cat: '', target: '', attaches: [], body: '',
-          route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
-          stopReason: '', checkpointStatus: '', candidateRule: null, candidateRuleError: '',
-          startedAt: Date.now(), running: true, status: 'starting', flags: [],
-        })
-        // targetSid/targetSidRef 声明在 try 外：catch 分支按实际目标会话标 failed。
         let targetSid = sid
         const targetSidRef = { current: sid }
         try {
           const ensured = await ensureSolveSession(sid, t)
           targetSid = ensured.sid || sid
           targetSidRef.current = targetSid
-          if (targetSid !== sid) {
-            // 新建会话：旧 sid 的"启动中"卡迁到新 sid——否则旧卡永远停在
-            // "启动中"成幽灵卡（2026-12-22 用户实锤），且后续 failed/running
-            // 更新全落在新 sid，旧卡无人认领。
-            removeSolveEntry(sid)
-            upsertSolveEntry(targetSid, {
-              mode: 'quick', name: args.name || '', url: '', cat: '', target: '', attaches: [], body: '',
-              route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
-              stopReason: '', checkpointStatus: '', candidateRule: null, candidateRuleError: '',
-              startedAt: Date.now(), running: true, status: 'starting', flags: [],
-            })
-          }
+          try { console.log('[ctfpilot] startCtf2 ensureSolveSession ->', targetSid) } catch (_c) { /* */ }
+          // 立即写 starting 到 targetSid（给即时反馈）——不往旧 sid 写。
+          // 旧逻辑先写旧 sid 再删，空 sid 时 removeSolveEntry 不加墓碑 → 幽灵卡。
+          upsertSolveEntry(targetSid, {
+            mode: 'quick', name: args.name || '', url: '', cat: '', target: '', attaches: [], body: '',
+            route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
+            stopReason: '', checkpointStatus: '', candidateRule: null, candidateRuleError: '',
+            startedAt: Date.now(), running: true, status: 'starting', flags: [],
+          })
           currentSessionId = targetSid
           notifySessionChanged()
-          // 对话标题 = agent：题目名（题目名在看板已可见，进标题与上下文）。
-          // 对话标题在引擎返回后用题目名重命名（见下方 oc.ok 分支），不用"自动模式/CTF2"字眼。
-          // entry 已在点击时立即写入（status='starting'），此处不重复。
           const cmd = args.source === 'competition'
             ? '/ctf2-solve-start --source competition --auto'
             : args.auto
@@ -7134,23 +7112,25 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           const out = await panelDataFetch(cmd, { method: 'POST', sid: targetSid })
           const oc = remoteOutcome(out)
           if (oc.ok) {
-            // 启动完成：starting → running（Host 投影 callCount 到达前板子不再
-            // 卡在"启动中"；applySolveBoardSnapshot 不碰 status，此处显式落 running）。
-            upsertSolveEntry(targetSid, { status: 'running', running: true })
-            // onStarted 已在 setCtf2Busy 后立即跳「正在解题」页（此处不重复）。
-            // 会话标题用题目名（从引擎返回提取），不用"自动模式/CTF2"字眼（避免案例入库标题错）。
+            // 引擎成功 → 写 running 条目（题名从引擎返回提取）。
+            const m0 = /「(.+?)」/.exec(String(oc.text || ''))
+            upsertSolveEntry(targetSid, {
+              mode: 'quick', name: m0 ? m0[1].slice(0, 120) : '', url: '', cat: '', target: '', attaches: [], body: '',
+              route: 'remote', runId: '', phase: '', callCount: null, lastProgressSeq: null,
+              stopReason: '', checkpointStatus: '', candidateRule: null, candidateRuleError: '',
+              startedAt: Date.now(), running: true, status: 'running', flags: [],
+            })
             const m = /「(.+?)」/.exec(String(oc.text || ''))
             if (m && targetSid) void renameCreatedSession(targetSid, m[1])
-            refreshCtf2() // 解题成功后刷新看板：解出 KPI + 题目 solved 状态更新
+            refreshCtf2()
           } else {
             upsertSolveEntry(targetSid, { status: 'failed', running: false })
           }
         } catch (err) {
-          // 启动异常（网络/网关/注入失败）：显式标 failed，绝不静默留"启动中"。
           const raw = String((err && err.message) || err || '(unknown error)')
           setCtf2Err(`✗ CTF2 启动异常：${raw}`)
           upsertSolveEntry(isNonEmptyString(targetSidRef.current) ? targetSidRef.current : sid, { status: 'failed', running: false })
-          try { console.error('[ctfpilot] startCtf2 failed:', err) } catch (_c) { /* console 不可用 */ }
+          try { console.error('[ctfpilot] startCtf2 failed:', err) } catch (_c) { /* */ }
         } finally { setCtf2Busy(false) }
       }
 
@@ -7170,13 +7150,23 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       }, [destroyAllEnvs])
 
       // 自动循环：refreshCtf2 后检测 solved_count 增长 → 自动 startCtf2 下一道。
+      // 防重入（autoModeSolvingRef）+ 5s 间隔（防快速连发创建几十个会话）。
+      // 自动模式下只保留当前题在板上——启动下一题前清旧条目。
+      const autoModeSolvingRef = useRef(false)
       const autoNextIfSolved = useCallback(async () => {
-        if (!ctf2AutoMode || ctf2Busy) return
+        if (!ctf2AutoMode || ctf2Busy || autoModeSolvingRef.current) return
         const cur = ctf2?.stats?.solved_count ?? 0
         if (cur > ctf2LastSolved) {
-          setCtf2LastSolved(cur); ctf2LastSolvedPersist = cur // 模块级持久
-          try { await startCtf2({ source: ctf2AutoMode.source, auto: true, name: `CTF2 自动模式 [${ctf2AutoMode.source}]` }) }
-          catch (e) { setCtf2Err(String((e && e.message) || e)) }
+          setCtf2LastSolved(cur); ctf2LastSolvedPersist = cur
+          autoModeSolvingRef.current = true
+          try {
+            // 5s 间隔：防止快速连发（每题 ~2s 解完 → 无间隔会 30s 创建 15 个会话）。
+            await new Promise((r) => setTimeout(r, 5000))
+            // 不清旧条目——用户需要点「已解出/未解出」按钮（2026-12-22 用户令）。
+            // 旧卡片 disarm 后 running=false 显示「本轮已结束」，保留让用户操作。
+            await startCtf2({ source: ctf2AutoMode.source, auto: true, name: `CTF2 自动模式 [${ctf2AutoMode.source}]` })
+          } catch (e) { setCtf2Err(String((e && e.message) || e)) }
+          finally { autoModeSolvingRef.current = false }
         }
       }, [ctf2, ctf2AutoMode, ctf2Busy, ctf2LastSolved, startCtf2])
       useEffect(() => { autoNextRef.current = autoNextIfSolved }, [autoNextIfSolved])
@@ -7210,7 +7200,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         setShortConfirm(false)
         setBusy(true)
         if (onStarted) onStarted() // 点击即跳「正在解题」页（不启动完）
-        // 立即写 entry（before ensureSolveSession）：board 立刻显"启动中"，不等异步建会话。
+        setStartMsg('')
+        // 立即写 starting（给即时反馈）——写到当前 sid。
         upsertSolveEntry(sid, {
           mode, name: n, url: u, cat, target: u, attaches, body,
           route: solveRouteForInput(u, attaches), runId: '', phase: '',
@@ -7218,7 +7209,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           candidateRule: flagRule.prefix ? flagRule : null, candidateRuleError: '',
           startedAt: Date.now(), running: true, status: 'starting', flags: [],
         })
-        setStartMsg('')
         // 提到 try 外：catch 分支要按实际目标会话标 failed；
         // 原实现声明在 try 内，catch 访问会抛 ReferenceError 并吞掉真实异常。
         let targetSid = sid
@@ -7238,16 +7228,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             const ensured = await ensureSolveSession(sid, t)
             targetSid = ensured.sid
             wsFallbackNote = ensured.note
+            // 建新会话后删旧 starting（不迁移——让 apply 自愈给 targetSid 建 running）。
             if (isNonEmptyString(targetSid) && targetSid !== sid) {
-              // 新建会话：旧 sid 的"启动中"卡迁到新 sid（同 startCtf2：防幽灵卡）。
               removeSolveEntry(sid)
-              upsertSolveEntry(targetSid, {
-                mode, name: n, url: u, cat, target: u, attaches, body,
-                route: solveRouteForInput(u, attaches), runId: '', phase: '',
-                callCount: null, lastProgressSeq: null, stopReason: '', checkpointStatus: '',
-                candidateRule: flagRule.prefix ? flagRule : null, candidateRuleError: '',
-                startedAt: Date.now(), running: true, status: 'starting', flags: [],
-              })
               const renamed = await renameCreatedSession(targetSid, n || b.slice(0, 60) || u)
               if (!renamed.ok) {
                 wsFallbackNote = [wsFallbackNote, t('formRenameFail', { err: renamed.error })].filter(Boolean).join(' ')
@@ -7259,12 +7242,17 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
               notifySessionChanged()
             }
           }
-          // entry 已在点击时立即写入（status='starting'），此处不重复。
           const out = await panelDataFetch(cmd, { method: 'POST', sid: targetSid })
           const oc = remoteOutcome(out)
           if (oc.ok) {
-            // 启动完成：starting → running（Host 投影 callCount 到达前不再卡"启动中"）。
-            upsertSolveEntry(targetSid, { status: 'running', running: true })
+            // 引擎成功 → 写 running 条目（题名已知，一张卡直接到位）。
+            upsertSolveEntry(targetSid, {
+              mode, name: n || '', url: u, cat, target: u, attaches, body,
+              route: solveRouteForInput(u, attaches), runId: '', phase: '',
+              callCount: null, lastProgressSeq: null, stopReason: '', checkpointStatus: '',
+              candidateRule: flagRule.prefix ? flagRule : null, candidateRuleError: '',
+              startedAt: Date.now(), running: true, status: 'running', flags: [],
+            })
             // 成功（onStarted 已在 setBusy 后立即跳「正在解题」页，此处不再重复）。
             // 新建工作区降级但注入仍成功：成功文案后附降级原因（红色警示），不静默。
             setStartMsg(wsFallbackNote ? `${t('formStarted')} ${wsFallbackNote}` : t('formStarted'))
@@ -7728,7 +7716,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
       const [sessions, setSessions] = useState(() => {
         // mount 时清理幽灵启动中条目（不等轮询——轮询可能失败/引擎不返回）。
-        // status='starting' 是瞬态（几秒内应变成 running/failed），长期停留就是幽灵。
         const all = readSolveBoard()
         let cleaned = false
         for (const sid of Object.keys(all)) {
