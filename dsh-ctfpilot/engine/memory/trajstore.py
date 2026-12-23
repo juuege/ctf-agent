@@ -296,11 +296,12 @@ class TrajStore:
                 def _score(r):
                     txt = "%s %s %s" % (r[3] or "", r[4] or "", r[5] or "")
                     return len(query_tokens & tokenize(txt))
-                rows = sorted(rows, key=lambda r: (-_score(r), -r[6]))
+                # ts 可能为 NULL（未带时间戳的 lessons 行）——兜底 0，避免 -None 崩。
+                rows = sorted(rows, key=lambda r: (-_score(r), -(r[6] or 0)))
             except ImportError:
-                rows = sorted(rows, key=lambda r: -r[6])
+                rows = sorted(rows, key=lambda r: -(r[6] or 0))
         else:
-            rows = sorted(rows, key=lambda r: -r[6])
+            rows = sorted(rows, key=lambda r: -(r[6] or 0))
         seen, out, ids = set(), [], []
         for r in rows:
             if r[2] in seen:
