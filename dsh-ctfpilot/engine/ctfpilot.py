@@ -1,4 +1,4 @@
-﻿"""CTFPilot CLI.
+"""CTFPilot CLI.
 
 Usage (run with the project python, UTF-8 mode):
   python -X utf8 ctfpilot.py solve <challenge_dir> [--mode auto|fast|deep] [--brain auto|llm|mock]
@@ -789,8 +789,14 @@ def do_learn_writeup(args, cfg):
     log("[learn] checkpoints stored: %d" % len(steps[:15]))
     log("[learn] tags: %s" % (", ".join("%s=%s" % kv for kv in tags.items()) or "(none)"))
     log("[learn] skill cards: %s" % ", ".join(os.path.basename(c) for c in cards))
-    _dedup.note_learned(_index, _ipath, name, _md5)
-    log("[learn] noted in dedup index: future identical writeups skip")
+    # 只在 lesson 真建了（techniques 非空）才记 dedup md5：否则首跑解析抽不出技术、
+    # 没建卡却记了 md5 → 再跑 skip=duplicate，卡永远建不了（learned 永卡 false）。
+    if parsed["techniques"]:
+        _dedup.note_learned(_index, _ipath, name, _md5)
+        log("[learn] noted in dedup index: future identical writeups skip")
+    else:
+        log("[learn] no techniques extracted -- NOT marked learned; "
+            "fix writeup structure (声明 - 题型/核心技术链) and re-run to create the lesson")
     _rebuild_knowledge_after_learn(cfg, text_path)
     return 0
 
@@ -10416,15 +10422,33 @@ def main():
     # 实现收口 core/ctf2api.py；本 CLI 只透传动作 + 通用请求面。
     p = sub.add_parser("ctf2")
     p.add_argument("action", nargs="?", default="me",
-                   choices=["me", "request", "ping"])
+                   choices=["me", "ping", "request",
+                            "next-challenges", "competitions",
+                            "competition-detail",
+                            "practice-read", "practice-attachment",
+                            "practice-start-env", "practice-get-env",
+                            "practice-delete-env",
+                            "practice-submit", "agent-note",
+                            "competition-read", "competition-start-env",
+                            "competition-get-env", "competition-delete-env",
+                            "competition-submit", "dashboard"])
     p.add_argument("--method", default="GET",
                    help="request: HTTP 动词（GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS）")
     p.add_argument("--path", default="",
-                   help="request: 相对路径，如 /agent/me/（拼在 base_url 之后）")
+                   help="request/competition-detail: 相对路径，如 /agent/me/ 或比赛 id")
     p.add_argument("--body", default="",
                    help="request: JSON 字符串或原始文本请求体")
     p.add_argument("--param", action="append", default=[],
                    help="request: 查询参数 k=v（可重复）")
+    p.add_argument("--ground-id", default="", help="practice-*: 练习题库 id")
+    p.add_argument("--challenge-id", default="", help="practice-*: 题目 id")
+    p.add_argument("--file-id", default="", help="practice-attachment: 附件文件 id")
+    p.add_argument("--competition-id", default="", help="competition-*: 比赛 id")
+    p.add_argument("--stage-id", default="", help="competition-*: 阶段 id")
+    p.add_argument("--flag", default="", help="practice-submit/competition-submit: 确认 flag")
+    p.add_argument("--kind", default="result", help="agent-note: plan|finding|result")
+    p.add_argument("--note-body", default="", help="agent-note: 笔记正文（≤2000 字）")
+    p.add_argument("--out", default="", help="dashboard: 输出 HTML 文件路径")
     p.add_argument("--base-url", default="",
                    help="覆盖 base_url（默认 config ctf2.base_url / env CTF2_API_BASE）")
     p.add_argument("--timeout", type=int, default=0,
@@ -10598,6 +10622,158 @@ def do_ctf2(args, cfg):
                     "email", "created", "score", "rank")
             slim = {k: data.get(k) for k in keys if k in data} if isinstance(data, dict) else data
             return _emit({"ok": True, "action": "ping", "data": slim})
+        if action == "next-challenges":
+            data = C2.next_challenges(cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "next-challenges", "data": data})
+        if action == "competitions":
+            data = C2.competitions(cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "competitions", "data": data})
+        if action == "competition-detail":
+            cid = (getattr(args, "path", "") or "").strip()
+            if not cid:
+                log("[ctf2][error] competition-detail requires the competition id "
+                    "(pass as --path /<competition-id>)")
+                return 2
+            data = C2.competition_detail(cid, cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "competition-detail",
+                         "competition_id": cid, "data": data})
+        if action == "practice-read":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not g or not c:
+                log("[ctf2][error] practice-read requires --ground-id and --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-read",
+                         "data": C2.practice_challenge(g, c, cfg=ctf2_cfg)})
+        if action == "practice-attachment":
+            g, c, f = (getattr(args, "ground_id", "") or "").strip(), \
+                      (getattr(args, "challenge_id", "") or "").strip(), \
+                      (getattr(args, "file_id", "") or "").strip()
+            if not (g and c and f):
+                log("[ctf2][error] practice-attachment requires --ground-id "
+                    "--challenge-id --file-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-attachment",
+                         "data": C2.practice_attachment_url(g, c, f, cfg=ctf2_cfg)})
+        if action == "practice-start-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-start-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-start-env",
+                         "data": C2.practice_start_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-get-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-get-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-get-env",
+                         "data": C2.practice_get_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-delete-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-delete-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-delete-env",
+                         "data": C2.practice_delete_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-submit":
+            g, c, f = (getattr(args, "ground_id", "") or "").strip(), \
+                      (getattr(args, "challenge_id", "") or "").strip(), \
+                      (getattr(args, "flag", "") or "").strip()
+            if not (g and c and f):
+                log("[ctf2][error] practice-submit requires --ground-id "
+                    "--challenge-id --flag")
+                return 2
+            return _emit({"ok": True, "action": "practice-submit",
+                         "data": C2.practice_submit(g, c, f, cfg=ctf2_cfg)})
+        if action == "agent-note":
+            kind = (getattr(args, "kind", "") or "result").strip() or "result"
+            body = (getattr(args, "note_body", "") or "").strip()
+            if not body:
+                log("[ctf2][error] agent-note requires --note-body")
+                return 2
+            return _emit({"ok": True, "action": "agent-note",
+                         "data": C2.agent_note(kind, body, cfg=ctf2_cfg)})
+        if action == "competition-read":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage):
+                log("[ctf2][error] competition-read requires --competition-id "
+                    "--stage-id")
+                return 2
+            if ch:
+                return _emit({"ok": True, "action": "competition-read",
+                             "data": C2.agent_competition_challenge(
+                                 comp, stage, ch, cfg=ctf2_cfg)})
+            return _emit({"ok": True, "action": "competition-read",
+                         "data": C2.agent_competition_challenges(
+                             comp, stage, cfg=ctf2_cfg)})
+        if action == "competition-start-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-start-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-start-env",
+                         "data": C2.agent_competition_start_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-get-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-get-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-get-env",
+                         "data": C2.agent_competition_get_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-delete-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-delete-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-delete-env",
+                         "data": C2.agent_competition_delete_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-submit":
+            comp, stage, ch, f = (getattr(args, "competition_id", "") or "").strip(), \
+                                 (getattr(args, "stage_id", "") or "").strip(), \
+                                 (getattr(args, "challenge_id", "") or "").strip(), \
+                                 (getattr(args, "flag", "") or "").strip()
+            if not (comp and stage and ch and f):
+                log("[ctf2][error] competition-submit requires --competition-id "
+                    "--stage-id --challenge-id --flag")
+                return 2
+            return _emit({"ok": True, "action": "competition-submit",
+                         "data": C2.agent_competition_submit(
+                             comp, stage, ch, f, cfg=ctf2_cfg)})
+        if action == "dashboard":
+            data = C2.dashboard_data(cfg=ctf2_cfg)
+            # 数据通道（面板用）：--as-json 直接返回 JSON，不生成 HTML。
+            # 产物通道（浏览器看板）：显式 --out 生成 HTML 到 engineDir。
+            if as_json:
+                return _emit({"ok": True, "action": "dashboard", "data": data})
+            out_html = (getattr(args, "out", "") or "").strip()
+            if not out_html:
+                out_html = os.path.join(PROJECT_ROOT, "CTF2-看板.html")
+            html = C2.build_ctf2_dashboard_html(data)
+            with open(out_html, "w", encoding="utf-8") as f:
+                f.write(html)
+            log("[ctf2-dashboard] wrote %s (%d bytes)" % (out_html, len(html)))
+            return _emit({"ok": True, "action": "dashboard", "html_path": out_html})
         if action == "request":
             if not args.path:
                 log("[ctf2][error] request requires --path <relative path>")
