@@ -2165,24 +2165,10 @@ async function registerCtfpilot(ctx, config = {}) {
       value.output = truncate(value.output, cfg.maxOutputChars)
       // [ctf2] 直接 practice-submit/competition-submit 成功且正解 → 自动销毁环境
       // （agent 不走 propose_submit 时也触发；propose_submit 路径已在 helper 内销毁）。
-      if (args.command === 'ctf2' && /practice-submit|competition-submit/.test(String(args.command + ' ' + (args.ctf2_action || '')))) {
-        const stdoutStr = String(stdout || '')
-        const solvedMatch = /is_solved":\s*true|"accepted":\s*true/.test(stdoutStr)
-        try {
-          writeOpsLog(engineRoot(), {
-            level: solvedMatch ? 'info' : 'warn',
-            event: 'ctf2-direct-submit-check',
-            groundId: String(args.ctf2_ground_id || ''),
-            challengeId: String(args.ctf2_challenge_id || ''),
-            solvedMatch,
-            stdoutHead: stdoutStr.slice(0, 300),
-          })
-        } catch { /* */ }
-        if (solvedMatch) {
-          const gid = String(args.ctf2_ground_id || '')
-          const cid = String(args.ctf2_challenge_id || '')
-          if (gid && cid) void runEngine(['ctf2', 'practice-delete-env', '--ground-id', gid, '--challenge-id', cid, '--as-json'], { python, engineDir, timeoutMs: 15000, maxOutputChars: 2000 }).catch(() => {})
-        }
+      if (args.command === 'ctf2' && /practice-submit|competition-submit/.test(String(args.command + ' ' + (args.ctf2_action || ''))) && /is_solved":\s*true|"accepted":\s*true/.test(String(stdout || ''))) {
+        const gid = String(args.ctf2_ground_id || '')
+        const cid = String(args.ctf2_challenge_id || '')
+        if (gid && cid) void runEngine(['ctf2', 'practice-delete-env', '--ground-id', gid, '--challenge-id', cid, '--as-json'], { python, engineDir, timeoutMs: 15000, maxOutputChars: 2000 }).catch(() => {})
       }
       if (args.command === 'solve') {
         // 0=solved / 1=not-solved are domain outcomes, but the verdict is
@@ -2557,20 +2543,15 @@ async function registerCtfpilot(ctx, config = {}) {
       const isCompetition = c2 && c2.source === 'competition' && c2.competitionId && c2.stageId && c2.challengeId
       if (isPractice || isCompetition) {
         try {
-          // [ctf2 log] propose_submit ctf2 分支入口
-          try {
-            writeOpsLog(engineRoot(), {
-              level: 'info',
-              event: 'propose-submit-ctf2-branch',
-              source: c2.source,
-              groundId: c2.groundId || '',
-              challengeId: c2.challengeId || '',
-              flag: String(args.flag || '').slice(0, 60),
-            })
-          } catch { /* */ }
           const verdict = isPractice
             ? await ctf2PracticeSubmit(c2.groundId, c2.challengeId, String(args.flag || ''))
             : await ctf2CompetitionSubmit(c2.competitionId, c2.stageId, c2.challengeId, String(args.flag || ''))
+          // 正解后 disarmSolveRun：终止 run → solveState 更新 → 客户端 solveBoard
+          // 广播 → refreshCtf2 → autoNextIfSolved 立即检测 solved_count 增长
+          // （不等 15s 轮询，2026-12-22 用户实锤"提交正确后等很久没反应"）。
+          if (verdict.ok && verdict.correct && exec && exec.agent) {
+            disarmSolveRun(exec.agent, 'writeup')
+          }
           return {
             action: 'ctf2-auto-submit',
             title,
@@ -5441,18 +5422,6 @@ async function registerCtfpilot(ctx, config = {}) {
     })
     let parsed = null
     try { parsed = JSON.parse(stdout) } catch { /* 非 JSON */ }
-    // [ctf2 log] 全流程日志：记录 argv / code / stdout(截断) / stderr / parsed
-    try {
-      writeOpsLog(engineDir, {
-        level: code === 0 ? 'info' : 'warn',
-        event: 'ctf2-engine-call',
-        argv: argv.slice(0, 8),
-        code,
-        stdout: String(stdout || '').slice(0, 800),
-        stderr: String(stderr || '').slice(0, 300),
-        parsed: parsed ? JSON.stringify(parsed).slice(0, 800) : null,
-      })
-    } catch { /* 日志失败不阻塞 */ }
     return { code, stdout, stderr, parsed }
   }
 
@@ -5470,39 +5439,13 @@ async function registerCtfpilot(ctx, config = {}) {
         message: inner && typeof inner.message === 'string' ? inner.message : '',
         error: r.parsed.error || '',
       }
-      // [ctf2 log] 记录 verdict + 是否触发销毁
-      try {
-        writeOpsLog(resolveEngine(cfg.engineDir), {
-          level: 'info',
-          event: 'ctf2-practice-submit-verdict',
-          groundId, challengeId,
-          verdictOk: verdict.ok,
-          verdictCorrect: verdict.correct,
-          willDeleteEnv: verdict.ok && verdict.correct,
-          innerSuccess: inner && inner.success,
-          innerKeys: inner ? Object.keys(inner).slice(0, 10) : [],
-        })
-      } catch { /* 日志失败不阻塞 */ }
       // 正解后自动销毁环境（释放配额给下一题）——agent 直接 practice-submit 也触发。
       if (verdict.ok && verdict.correct) {
-        try {
-          writeOpsLog(resolveEngine(cfg.engineDir), { level: 'info', event: 'ctf2-delete-env-start', groundId, challengeId })
-        } catch { /* */ }
         void ctf2EngineCall(['ctf2', 'practice-delete-env',
           '--ground-id', groundId, '--challenge-id', challengeId, '--as-json'], null).catch(() => {})
       }
     } else {
       verdict = { ok: false, correct: false, message: '', error: String(r.stdout || r.stderr || 'submit failed').slice(0, 200) }
-      try {
-        writeOpsLog(resolveEngine(cfg.engineDir), {
-          level: 'warn',
-          event: 'ctf2-practice-submit-no-json',
-          groundId, challengeId,
-          code: r.code,
-          stdout: String(r.stdout || '').slice(0, 300),
-          stderr: String(r.stderr || '').slice(0, 200),
-        })
-      } catch { /* */ }
     }
     return verdict
   }
@@ -5533,33 +5476,39 @@ async function registerCtfpilot(ctx, config = {}) {
   }
 
   async function ctf2StartEnvironment(groundId, challengeId, signal) {
-    const start = await ctf2EngineCall(
-      ['ctf2', 'practice-start-env', '--ground-id', groundId,
-       '--challenge-id', challengeId, '--as-json'], signal)
-    // 环境配额满（409 agent_environment_limit）：销毁旧环境后重试一次。
-    if (start.parsed && start.parsed.ok === false && start.parsed.status === 409) {
-      const items = (start.parsed.body && JSON.parse(start.parsed.body)) || {}
-      const active = (items.data && items.data.active_environment_items) || items.active_environment_items || []
-      for (const item of active) {
-        if (item.source === 'practice' && item.practice_id && item.challenge_id) {
-          try {
-            await ctf2EngineCall(['ctf2', 'practice-delete-env',
-              '--ground-id', item.practice_id, '--challenge-id', item.challenge_id, '--as-json'], signal)
-          } catch { /* 销毁失败：继续 */ }
-        }
+    // 串行重试 5 次（10s 间隔）：平台 404/超时等临时故障自动恢复，
+    // 5 次都失败才抛错让用户手动处理。不并发——不会蹦 5 个环境。
+    const MAX_RETRIES = 5
+    let lastErr = ''
+    for (let attempt = 0; attempt < MAX_RETRIES; attempt++) {
+      if (attempt > 0) {
+        redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-retry', attempt, groundId, challengeId })
+        await new Promise((res) => setTimeout(res, 10000))
       }
-      const retry = await ctf2EngineCall(
+      const start = await ctf2EngineCall(
         ['ctf2', 'practice-start-env', '--ground-id', groundId,
          '--challenge-id', challengeId, '--as-json'], signal)
-      if (!retry.parsed || retry.parsed.ok === false) {
-        throw new Error('practice-start-env 失败（配额满重试后仍失败）：' + JSON.stringify(retry.parsed || retry.stderr || retry.stdout).slice(0, 200))
+      // 环境配额满（409 agent_environment_limit）：销毁旧环境后本轮重试。
+      if (start.parsed && start.parsed.ok === false && start.parsed.status === 409) {
+        const items = (start.parsed.body && JSON.parse(start.parsed.body)) || {}
+        const active = (items.data && items.data.active_environment_items) || items.active_environment_items || []
+        for (const item of active) {
+          if (item.source === 'practice' && item.practice_id && item.challenge_id) {
+            try {
+              await ctf2EngineCall(['ctf2', 'practice-delete-env',
+                '--ground-id', item.practice_id, '--challenge-id', item.challenge_id, '--as-json'], signal)
+            } catch { /* 销毁失败：继续 */ }
+          }
+        }
+        continue // 销毁旧环境后本轮重试（不算 attempt++）
+      }
+      if (!start.parsed || start.parsed.ok === false) {
+        lastErr = 'practice-start-env 失败：' + JSON.stringify(start.parsed || start.stderr || start.stdout).slice(0, 200)
+        continue // 下一轮重试
       }
       return _pollEnv(groundId, challengeId, signal)
     }
-    if (!start.parsed || start.parsed.ok === false) {
-      throw new Error('practice-start-env 失败：' + JSON.stringify(start.parsed || start.stderr || start.stdout).slice(0, 200))
-    }
-    return _pollEnv(groundId, challengeId, signal)
+    throw new Error(`practice-start-env 重试 ${MAX_RETRIES} 次后仍失败：${lastErr}`)
   }
   async function _pollEnv(groundId, challengeId, signal) {
     for (let i = 0; i < 40; i++) {
@@ -5777,8 +5726,8 @@ async function registerCtfpilot(ctx, config = {}) {
             challengeId: ctx2.challengeId || '',
             competitionId: ctx2.competitionId || '',
             stageId: ctx2.stageId || '',
-            accessUrl: env.accessUrl, challengeName: chal.name || ctx2.name || '',
-            environmentId: env.environmentId || '',
+            accessUrl: env ? env.accessUrl : '', challengeName: chal.name || ctx2.name || '',
+            environmentId: env ? env.environmentId : '',
           },
         })
         redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', {
@@ -5789,7 +5738,8 @@ async function registerCtfpilot(ctx, config = {}) {
         return {
           kind: 'success',
           text: `✓ CTF2 自动开始解题「${chal.name || ctx2.name || challengeId}」[${ctx2.source}]\n` +
-            `环境：${env.accessUrl || '(无 access_url)'}（剩 ${env.remainingSeconds || '?'}s）\n` +
+            `环境：${env ? env.accessUrl || '(无 access_url)' : '(无容器环境，直接用附件解题)'}` +
+            (env && env.remainingSeconds ? `（剩 ${env.remainingSeconds}s）` : '') + `\n` +
             `题面已注入并开始执行（路由=${composed.route}）。解题后上报 FLAG_CANDIDATE，propose_submit 会自动 ${ctx2.source === 'competition' ? 'competition-submit' : 'practice-submit'} 验证，平台返回正解/错误。\n` +
             `原始题面：\n${composed.text}`,
         }
