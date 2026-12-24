@@ -1347,6 +1347,31 @@ window.__ModuleLoader__.load({
     /** CTF2 自动模式模块级持久：SolveFormPanel 重挂载（开新会话）不丢。 */
     let ctf2AutoModePersist = null
     let ctf2LastSolvedPersist = -1
+    /** 自动模式轮询定时器（模块级：SolveFormPanel 卸载后不停）。 */
+    let ctf2AutoPollTimer = null
+    /** startCtf2 注册器：模块级轮询调用，SolveFormPanel 挂载时注册。 */
+    const ctf2StartCtf2Ref = { current: null }
+
+    /** 模块级自动模式轮询：5s 检测 solved_count 增长 → 调 startCtf2 下一道。
+     *  不依赖 SolveFormPanel 挂载——用户切 tab 后轮询不停（2026-12-23 实锤根因）。 */
+    async function ctf2AutoPoll() {
+      if (!ctf2AutoModePersist) return
+      try {
+        const out = await panelDataFetch('/ctf2-dashboard', { method: 'GET' })
+        const text = resultTextOf(out)
+        if (text === undefined) return
+        const parsed = JSON.parse(text)
+        const data = parsed && parsed.data ? parsed.data : parsed
+        const cur = data && data.stats ? data.stats.solved_count : 0
+        if (cur > ctf2LastSolvedPersist) {
+          ctf2LastSolvedPersist = cur
+          try { void panelDataFetch('/ctf2-log --autoPoll cur=' + cur + ' triggered, calling startCtf2', { method: 'POST' }) } catch (_e) { /* */ }
+          if (ctf2StartCtf2Ref.current) {
+            void ctf2StartCtf2Ref.current({ source: ctf2AutoModePersist.source, auto: true, mode: ctf2AutoModePersist.mode, name: `CTF2 自动模式 [${ctf2AutoModePersist.source}]` })
+          }
+        }
+      } catch (_e) { /* 下一拍重试 */ }
+    }
     /** 后台再校验节流窗口：窗口内缓存命中不再发请求（防 sessions.list 快照
      *  订阅风暴）；手动刷新与记账作废不受节流。窗口过期后的一次 revalidate
      *  在 Host 签名命中时 <50ms 往返，用户无感。 */
@@ -1990,6 +2015,11 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
 .ctfp-arena-modal__title{font-size:15px;font-weight:700;color:var(--dsw-alias-label-primary,#1a1a1a);margin-bottom:8px}
 .ctfp-arena-modal__body{font-size:12.5px;color:var(--dsw-alias-label-secondary,#667085);line-height:1.6;margin-bottom:16px}
 .ctfp-arena-modal__actions{display:flex;gap:8px;justify-content:flex-end}
+.ctfp-auto-mode__preset{display:flex;align-items:center;gap:8px;margin-bottom:16px}
+.ctfp-auto-mode__preset-label{font-size:12.5px;color:var(--dsw-alias-label-secondary,#667085);white-space:nowrap}
+.ctfp-auto-mode__preset-btn{padding:6px 14px;border-radius:8px;font-size:12px;border:1px solid var(--dsw-alias-border-l2,rgba(128,128,128,.25));background:transparent;color:var(--dsw-alias-label-secondary,#667085);cursor:pointer;transition:.15s}
+.ctfp-auto-mode__preset-btn--active{border-color:var(--dsw-alias-accent,#2b7de9);color:var(--dsw-alias-accent,#2b7de9);background:rgba(43,125,233,.08)}
+.ctfp-auto-mode__preset-btn:hover{border-color:var(--dsw-alias-border-l3,rgba(128,128,128,.4))}
 `
 
     /* <style> 描述同一元素在各树间复用：内容幂等，多份渲染无副作用。 */
@@ -5895,29 +5925,38 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     let sessionsHolder = null
     /** 状态板持久化键（localStorage：跨会话、跨重载存活）。 */
     const SOLVEBOARD_KEY = 'ctfpilot.solveboard.v1'
-    /** 墓碑键：已删除的 sid 列表（防轮询自愈复活——物理删除后 applySolveBoardSnapshot
-     *  新建条目前检查此列表，命中则跳过）。localStorage 持久化，跨重启存活。 */
+    /** 墓碑键：已删除的 sid 列表（防轮询自愈复活）。 */
     const TOMBSTONE_KEY = 'ctfpilot.tombstones.v1'
+
+    // 模块级内存缓存：板数据的主源。localStorage 只做首次加载恢复——
+    // 清 localStorage 不丢卡片（2026-12-23 用户实锤"大退回来后卡片全消失"）。
+    let boardCache = null
 
     function readTombstones() {
       try { return new Set(JSON.parse(localStorage.getItem(TOMBSTONE_KEY) || '[]')) }
       catch { return new Set() }
     }
     function writeTombstones(tomb) {
-      try { localStorage.setItem(TOMBSTONE_KEY, JSON.stringify([...tomb])) } catch { /* 隐私模式 */ }
+      try { localStorage.setItem(TOMBSTONE_KEY, JSON.stringify([...tomb])) } catch { /* */ }
     }
 
     function readSolveBoard() {
-      try {
-        const raw = JSON.parse(localStorage.getItem(SOLVEBOARD_KEY) || '{}')
-        const sessions = raw && raw.sessions && typeof raw.sessions === 'object' ? raw.sessions : {}
-        return sessions
-      } catch (_e) { return {} }
+      // 首次：从 localStorage 恢复（页面刷新/重启后）；之后用内存缓存。
+      if (boardCache === null) {
+        try {
+          const raw = JSON.parse(localStorage.getItem(SOLVEBOARD_KEY) || '{}')
+          boardCache = raw && raw.sessions && typeof raw.sessions === 'object' ? raw.sessions : {}
+        } catch (_e) { boardCache = {} }
+      }
+      return boardCache
     }
 
     function writeSolveBoard(sessions) {
-      try { localStorage.setItem(SOLVEBOARD_KEY, JSON.stringify({ version: 1, sessions })) }
-      catch (_e) { /* 隐私模式 / 配额：降级为纯内存态 */ }
+      boardCache = sessions || {}
+      try { localStorage.setItem(SOLVEBOARD_KEY, JSON.stringify({ version: 1, sessions: boardCache })) }
+      catch (_e) { /* 隐私模式 / 配额 */ }
+      // [ctf2-log] writeSolveBoard: count + sids
+      try { void panelDataFetch('/ctf2-log --writeSolveBoard count=' + Object.keys(boardCache).length + ' sids=' + Object.keys(boardCache).slice(0,5).join(','), { method: 'POST' }) } catch (_c) { /* */ }
     }
 
     const solveBoardListeners = []
@@ -6020,14 +6059,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             if (i < 0) { flags.push({ f, n }); touched = true }
             else if ((flags[i].n || 1) !== n) { flags[i].n = n; touched = true }
           })
-        }
-      }
-      // 幽灵启动中清理：status='starting' 是瞬态（几秒内应变成 running/failed），
-      // 长期停留就是幽灵（startCtf2 写入后启动失败/页面关了）——直接删除。
-      for (const sid of Object.keys(all)) {
-        const e = all[sid]
-        if (e && typeof e === 'object' && e.status === 'starting') {
-          delete all[sid]; touched = true
         }
       }
       if (!touched) return
@@ -6178,14 +6209,21 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       // 卡片消失即反馈，不依赖 live 标记轮询清理。
       const ss = sessionsHolder
       if (ss && typeof ss.open === 'function') {
-        try { ss.open(sid); return } catch (e1) {
-          try { console.error('[ctfpilot] sessions.open failed:', e1) } catch (_c) { /* console 不可用 */ }
+        try { ss.open(sid); 
+          try { void panelDataFetch('/ctf2-log --openTarget sid=' + sid + ' method=sessions.open OK', { method: 'POST' }) } catch (_c) { /* */ }
+          return 
+        } catch (e1) {
+          try { void panelDataFetch('/ctf2-log --openTarget sid=' + sid + ' method=sessions.open FAIL: ' + String(e1).slice(0,80), { method: 'POST' }) } catch (_c) { /* */ }
         }
       }
       const ws = uiWorkspaceHolder
       if (ws && typeof ws.openSession === 'function') {
-        try { await ws.openSession(sid) } catch (e2) {
-          try { console.error('[ctfpilot] uiWorkspace.openSession failed:', e2) } catch (_c2) { /* console 不可用 */ }
+        try { await ws.openSession(sid); 
+          try { void panelDataFetch('/ctf2-log --openTarget sid=' + sid + ' method=uiWorkspace.openSession OK', { method: 'POST' }) } catch (_c) { /* */ }
+          return // 成功即返回——不落 removeSolveEntry（2026-12-23 实锤：跳转成功后
+          // 无 return 落到了 removeSolveEntry，把刚跳转的卡片删了）
+        } catch (e2) {
+          try { void panelDataFetch('/ctf2-log --openTarget sid=' + sid + ' method=uiWorkspace.openSession FAIL: ' + String(e2).slice(0,80), { method: 'POST' }) } catch (_c2) { /* */ }
         }
       }
       // 两路都失败：会话已关闭，清理死条目（removeSolveEntry 加墓碑防复活）。
@@ -6528,59 +6566,66 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         }
       }
 
-      async function actSolved() {
-        const correctFlag = String(solvedFlag || '').trim()
-        if (!correctFlag) {
-          setFeedback(t('solvedNeedFlag'))
-          setFeedbackKind('bad')
-          return
-        }
-        if (!sid || busyRef.current) return
-        busyRef.current = true
-        setBusy(true)
-        try {
-          const name = solveEntryTitle(entry).slice(0, 120)
-          const alreadyInjected = entry.writeupInjected === true
-          upsertSolveEntry(sid, {
-            status: 'solved', running: false, confirmedFlag: correctFlag,
-            learningStage: alreadyInjected ? entry.learningStage : 'writeup-pending',
-            learningActive: alreadyInjected ? entry.learningActive : false,
-            learningError: '',
-          })
-          // The ledger and writeup are independent short requests. A stalled
-          // writeup injection must not postpone the confirmed ledger write.
-          const writeupTask = (async () => {
-            if (alreadyInjected) return ''
-            try {
-              const out = await panelDataFetch(
-                '/ctf-writeup' + (name ? ' --name ' + shellArg(name) : '') + ' --flag ' + shellArg(correctFlag),
-                { method: 'POST', sid })
-              const oc = remoteOutcome(out)
-              if (!oc.ok) return String(oc.text || '')
-              upsertSolveEntry(sid, { writeupInjected: true })
-              return ''
-            } catch (err) {
-              return String((err && err.message) || err || '')
-            }
-          })()
-          const ledgerTask = recordConfirmedWin(name, correctFlag)
-          const [writeupWarn, ledgerWarn] = await Promise.all([writeupTask, ledgerTask])
-          upsertSolveEntry(sid, {
-            learningActive: writeupWarn ? false : (alreadyInjected ? entry.learningActive : true),
-            learningError: writeupWarn,
-          })
-          const ledgerText = t(ledgerWarn ? (ledgerWarn === t('ledgerPending') ? 'ledgerPending' : 'ledgerFailed') : 'ledgerRecorded')
-          const feedbackText = `${t('solvedMarked')} ${t('solvingLedger', { value: ledgerText })}` +
-            (writeupWarn ? `（writeup 归档未注入：${writeupWarn}）` : '') +
-            (ledgerWarn && ledgerWarn !== t('ledgerPending') ? `（${ledgerWarn}）` : '')
-          setFeedback(feedbackText)
-          setFeedbackKind(writeupWarn || ledgerWarn ? 'bad' : 'ok')
-        } finally {
-          busyRef.current = false
-          setBusy(false)
-          setConfirming('')
-        }
-      }
+       async function actSolved() {
+         const correctFlag = String(solvedFlag || '').trim()
+         if (!correctFlag) {
+           setFeedback(t('solvedNeedFlag'))
+           setFeedbackKind('bad')
+           return
+         }
+         if (!sid || busyRef.current) return
+         busyRef.current = true
+         setBusy(true)
+         try {
+           const name = solveEntryTitle(entry).slice(0, 120)
+           const alreadyInjected = entry.writeupInjected === true
+           // Do NOT mark solved until recordConfirmedWin succeeds — premature
+           // status='solved' permanently disables the button (line 6816) on failure.
+           const writeupTask = (async () => {
+             if (alreadyInjected) return ''
+             try {
+               const out = await panelDataFetch(
+                 '/ctf-writeup' + (name ? ' --name ' + shellArg(name) : '') + ' --flag ' + shellArg(correctFlag),
+                 { method: 'POST', sid })
+               const oc = remoteOutcome(out)
+               if (!oc.ok) return String(oc.text || '')
+               return ''
+             } catch (err) {
+               return String((err && err.message) || err || '')
+             }
+           })()
+           const ledgerTask = recordConfirmedWin(name, correctFlag)
+           const [writeupWarn, ledgerWarn] = await Promise.all([writeupTask, ledgerTask])
+           if (ledgerWarn) {
+             // Ledger write failed — keep entry retryable, show error.
+             upsertSolveEntry(sid, {
+               confirmedFlag: correctFlag,
+               learningError: writeupWarn || '',
+             })
+             setFeedback(`${t('solvedMarked')} ${t('solvingLedger', { value: ledgerWarn })}` +
+               (writeupWarn ? `（writeup 归档未注入：${writeupWarn}）` : ''))
+             setFeedbackKind('bad')
+             return
+           }
+           // Ledger recorded — now mark solved.
+           upsertSolveEntry(sid, {
+             status: 'solved', running: false, confirmedFlag: correctFlag,
+             learningStage: alreadyInjected ? entry.learningStage : 'writeup-pending',
+             learningActive: alreadyInjected ? entry.learningActive : false,
+             learningError: writeupWarn,
+             ledgerStatus: 'recorded',
+           })
+           invalidateDashboard()
+           const feedbackText = `${t('solvedMarked')} ${t('solvingLedger', { value: t('ledgerRecorded') })}` +
+             (writeupWarn ? `（writeup 归档未注入：${writeupWarn}）` : '')
+           setFeedback(feedbackText)
+           setFeedbackKind(writeupWarn ? 'bad' : 'ok')
+         } finally {
+           busyRef.current = false
+           setBusy(false)
+           setConfirming('')
+         }
+       }
 
       async function actUnsolved() {
         if (!sid || busyRef.current) return
@@ -6707,8 +6752,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         {
           className: 'ctfp-scard' + (entry.status === 'solved' ? ' ctfp-scard--done' : ''),
           ...(onJump ? {
-            // 整卡可点：同 dsh-context 卡片交互；完成态不可点（终态不再跳转）。
-            role: 'button',
+            // 整卡可点（不用 role='button'——内含 button 元素，嵌套非法，
+            // 浏览器可能不触发内层按钮点击，2026-12-23 实锤 × 删不掉）。
             tabIndex: 0,
             onClick: () => { void onJump(sid) },
             onKeyDown: (e) => {
@@ -6792,15 +6837,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             },
             t('btnUnsolved'),
           ),
-          // 跳转按钮归位操作行（曾误插在标题行与 flag 行之间，缩进/位置
-          // 突兀，构成「乱排字样」的一部分）；整卡可点跳转仍是主入口。
-          onJump ? h('button', {
-            className: 'ctfp-btn ctfp-toolbtn',
-            type: 'button',
-            'aria-label': t('jumpHint'),
-            title: t('jumpHint'),
-            onClick: (e) => { e.stopPropagation(); void onJump(sid) },
-          }, t('jumpHint')) : null,
           confirming
             ? h('div', { className: 'ctfp-tooldetail', role: 'alertdialog' }, [
                 h('p', null, confirming === 'solved' ? t('solvedQNote') : t('unsolvedQNote')),
@@ -7005,6 +7041,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
       // 自动模式：启动后自动循环解题（提交1题→自动切下一题），停止按钮取消。
       const [ctf2AutoMode, setCtf2AutoMode] = useState(ctf2AutoModePersist) // 模块级持久：重挂载不丢
       const [ctf2AutoModal, setCtf2AutoModal] = useState(false) // 启动自动模式弹窗
+      const [ctf2AutoModeSel, setCtf2AutoModeSel] = useState('deep') // 自动模式预设：quick|deep
       const [ctf2LastSolved, setCtf2LastSolved] = useState(ctf2LastSolvedPersist) // 上次 solved_count（检测增长自动下一题）
       const autoNextRef = useRef(null) // 自动切题函数（refreshCtf2 末尾调，避免前向引用）
       const ctf2RefreshRef = useRef(null) // refreshCtf2 稳定引用（solveBoard 回调内调用，避免 TDZ）
@@ -7041,19 +7078,25 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             const data = parsed && parsed.data ? parsed.data : parsed
             ctf2Snapshot = data // 模块级快照：切 tab 回来不丢
             setCtf2(data); setCtf2Err('')
+            // [ctf2-log] refreshCtf2: solved_count
+            try { void panelDataFetch('/ctf2-log --refreshCtf2 solved_count=' + (data && data.stats ? data.stats.solved_count : '?') + ' last=' + ctf2LastSolvedPersist, { method: 'POST' }) } catch (_c) { /* */ }
           } catch (e) { setCtf2Err(String((e && e.message) || e)) }
           finally { setCtf2Loading(false) }
           // 自动模式：解题后 solved_count 增长 → 自动切下一题（ref 避免前向引用）。
-          // 注意：不用闭包 ctf2AutoMode（空 deps 下是过期值），用 ref 同步当前状态。
-          if (ctf2AutoModeRef.current && autoNextRef.current) void autoNextRef.current()
+          // 直接传 solved_count——不靠闭包读 ctf2（setCtf2 后闭包仍是旧值，
+          // 2026-12-23 日志实锤 autoNext cur=14 但实际 solved_count 已 15）。
+          if (ctf2AutoModeRef.current && autoNextRef.current) {
+            const curCount = data && data.stats ? data.stats.solved_count : 0
+            void autoNextRef.current(curCount)
+          }
       }, []) // 空 deps：refreshCtf2 自身稳定，不引用自己（避免 TDZ）
       ctf2RefreshRef.current = refreshCtf2
 
       // 自动模式轮询：正解后平台 solved_count 增长 → 下一题；环境销毁后看板
-      // 环境数归零也靠它展示（引擎侧销毁前端无感知）。15s 周期，模式关闭即停。
+      // 环境数归零也靠它展示（引擎侧销毁前端无感知）。5s 周期（性能优化），模式关闭即停。
       useEffect(() => {
         if (!ctf2AutoModeRef.current) return
-        const timer = setInterval(() => { void refreshCtf2() }, 15000)
+        const timer = setInterval(() => { void refreshCtf2() }, 5000)
         return () => clearInterval(timer)
       }, [refreshCtf2])
 
@@ -7105,10 +7148,10 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           currentSessionId = targetSid
           notifySessionChanged()
           const cmd = args.source === 'competition'
-            ? '/ctf2-solve-start --source competition --auto'
+            ? `/ctf2-solve-start --mode ${args.mode || 'deep'} --source competition --auto`
             : args.auto
-              ? '/ctf2-solve-start --source practice --auto'
-              : `/ctf2-solve-start --source practice --ground-id ${args.groundId} --challenge-id ${args.challengeId}`
+              ? `/ctf2-solve-start --mode ${args.mode || 'deep'} --source practice --auto`
+              : `/ctf2-solve-start --mode ${args.mode || 'deep'} --source practice --ground-id ${args.groundId} --challenge-id ${args.challengeId}`
           const out = await panelDataFetch(cmd, { method: 'POST', sid: targetSid })
           const oc = remoteOutcome(out)
           if (oc.ok) {
@@ -7134,42 +7177,52 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         } finally { setCtf2Busy(false) }
       }
 
-      // 启动自动模式：选档案 → startCtf2 第一题 → 记录 solved_count 基线。
-      const startAutoMode = useCallback(async (source) => {
+      // 启动自动模式：选档案 → startCtf2 第一题 → 记录 solved_count 基线 →
+      // 启动模块级轮询（切 tab 不停）。
+      const startAutoMode = useCallback(async (source, mode) => {
         if (ctf2Busy) return
-        ctf2AutoModePersist = { source }; setCtf2AutoMode({ source }) // 模块级持久
+        ctf2AutoModePersist = { source, mode }; setCtf2AutoMode({ source, mode })
         setCtf2LastSolved(ctf2?.stats?.solved_count ?? 0); ctf2LastSolvedPersist = ctf2?.stats?.solved_count ?? 0
-        try { await startCtf2({ source, auto: true, name: `CTF2 自动模式 [${source}]` }) }
+        // 启动模块级轮询（5s 检测 solved_count 增长 → autoNext 下一题）
+        if (ctf2AutoPollTimer) clearInterval(ctf2AutoPollTimer)
+        ctf2AutoPollTimer = setInterval(() => { void ctf2AutoPoll() }, 5000)
+        try { await startCtf2({ source, auto: true, mode, name: `CTF2 自动模式 [${source}]` }) }
         catch (e) { setCtf2Err(String((e && e.message) || e)) }
       }, [ctf2, ctf2Busy, startCtf2])
 
-      // 停止自动模式：取消循环 + 销毁环境。
+      // 停止自动模式：取消模块级轮询 + 销毁环境。
       const stopAutoMode = useCallback(async () => {
-        ctf2AutoModePersist = null; setCtf2AutoMode(null) // 模块级清除
+        ctf2AutoModePersist = null; setCtf2AutoMode(null)
+        if (ctf2AutoPollTimer) { clearInterval(ctf2AutoPollTimer); ctf2AutoPollTimer = null }
         try { await destroyAllEnvs() } catch (e) { /* 销毁失败不阻塞停止 */ }
       }, [destroyAllEnvs])
 
       // 自动循环：refreshCtf2 后检测 solved_count 增长 → 自动 startCtf2 下一道。
-      // 防重入（autoModeSolvingRef）+ 5s 间隔（防快速连发创建几十个会话）。
-      // 自动模式下只保留当前题在板上——启动下一题前清旧条目。
-      const autoModeSolvingRef = useRef(false)
-      const autoNextIfSolved = useCallback(async () => {
+    // 防重入（autoModeSolvingRef）+ 2s 间隔（防快速连发创建几十个会话）。
+    // 自动模式下只保留当前题在板上——启动下一题前清旧条目。
+    const autoModeSolvingRef = useRef(false)
+      const autoNextIfSolved = useCallback(async (curCount) => {
         if (!ctf2AutoMode || ctf2Busy || autoModeSolvingRef.current) return
-        const cur = ctf2?.stats?.solved_count ?? 0
+        const cur = typeof curCount === 'number' ? curCount : (ctf2?.stats?.solved_count ?? 0)
+        // [ctf2-log] autoNext: cur vs last
+        try { void panelDataFetch('/ctf2-log --autoNext cur=' + cur + ' last=' + ctf2LastSolved + ' busy=' + ctf2Busy + ' solving=' + autoModeSolvingRef.current, { method: 'POST' }) } catch (_c) { /* */ }
         if (cur > ctf2LastSolved) {
           setCtf2LastSolved(cur); ctf2LastSolvedPersist = cur
           autoModeSolvingRef.current = true
           try {
-            // 5s 间隔：防止快速连发（每题 ~2s 解完 → 无间隔会 30s 创建 15 个会话）。
-            await new Promise((r) => setTimeout(r, 5000))
+            // 2s 间隔：防快速连发但比 5s 更快进入下一题（性能优化）。
+            await new Promise((r) => setTimeout(r, 2000))
             // 不清旧条目——用户需要点「已解出/未解出」按钮（2026-12-22 用户令）。
             // 旧卡片 disarm 后 running=false 显示「本轮已结束」，保留让用户操作。
-            await startCtf2({ source: ctf2AutoMode.source, auto: true, name: `CTF2 自动模式 [${ctf2AutoMode.source}]` })
+            try { void panelDataFetch('/ctf2-log --autoNext TRIGGERED, waiting 5s done, calling startCtf2', { method: 'POST' }) } catch (_c) { /* */ }
+            await startCtf2({ source: ctf2AutoMode.source, auto: true, mode: ctf2AutoMode.mode, name: `CTF2 自动模式 [${ctf2AutoMode.source}]` })
           } catch (e) { setCtf2Err(String((e && e.message) || e)) }
           finally { autoModeSolvingRef.current = false }
         }
       }, [ctf2, ctf2AutoMode, ctf2Busy, ctf2LastSolved, startCtf2])
       useEffect(() => { autoNextRef.current = autoNextIfSolved }, [autoNextIfSolved])
+      // startCtf2 注册到模块级 ref（autoPoll 调用）
+      ctf2StartCtf2Ref.current = startCtf2
 
       async function doStart(forceShort) {
         if (busy) return
@@ -7228,9 +7281,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             const ensured = await ensureSolveSession(sid, t)
             targetSid = ensured.sid
             wsFallbackNote = ensured.note
-            // 建新会话后删旧 starting（不迁移——让 apply 自愈给 targetSid 建 running）。
+            // 不删旧卡片——用户需要点「已解出/未解出」按钮（2026-12-22 用户令）。
+            // 旧卡片 disarm 后 running=false 显示「本轮已结束」，保留让用户操作。
             if (isNonEmptyString(targetSid) && targetSid !== sid) {
-              removeSolveEntry(sid)
               const renamed = await renameCreatedSession(targetSid, n || b.slice(0, 60) || u)
               if (!renamed.ok) {
                 wsFallbackNote = [wsFallbackNote, t('formRenameFail', { err: renamed.error })].filter(Boolean).join(' ')
@@ -7385,18 +7438,31 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             onClick: () => setCtf2DestroyAll(true),
           }, ctf2DestroyBusy ? '销毁中…' : `销毁所有环境 (${ctf2.quotas?.active_environments || 0})`) : null,
         ]),
-        // 启动自动模式弹窗：选档案（练习/比赛）。
+        // 启动自动模式弹窗：选档案（练习/比赛）+ 预设（快解/深度）。
         ctf2AutoModal ? h('div', { className: 'ctfp-arena-modal' }, [
           h('div', { className: 'ctfp-arena-modal__card' }, [
             h('div', { className: 'ctfp-arena-modal__title' }, '启动自动模式'),
             h('p', { className: 'ctfp-arena-modal__body' },
-              '选择档案：自动起环境解题，提交1题后自动切下一题（循环直到停止或题解完）。'),
+              '选择档案与预设：自动起环境解题，提交1题后自动切下一题（循环直到停止或题解完）。'),
+            h('div', { className: 'ctfp-auto-mode__preset' }, [
+              h('span', { className: 'ctfp-auto-mode__preset-label' }, '解题预设：'),
+              h('button', {
+                className: 'ctfp-btn ctfp-auto-mode__preset-btn' + (ctf2AutoModeSel === 'quick' ? ' ctfp-auto-mode__preset-btn--active' : ''),
+                type: 'button',
+                onClick: () => setCtf2AutoModeSel('quick'),
+              }, '快解（竞赛节奏）'),
+              h('button', {
+                className: 'ctfp-btn ctfp-auto-mode__preset-btn' + (ctf2AutoModeSel === 'deep' ? ' ctfp-auto-mode__preset-btn--active' : ''),
+                type: 'button',
+                onClick: () => setCtf2AutoModeSel('deep'),
+              }, '深度解析（实验室口径）'),
+            ]),
             h('div', { className: 'ctfp-arena-modal__actions' }, [
               h('button', { className: 'ctfp-btn', type: 'button', onClick: () => setCtf2AutoModal(false) }, '取消'),
               h('button', { className: 'ctfp-btn ctfc-btn--primary', type: 'button',
-                onClick: () => { setCtf2AutoModal(false); void startAutoMode('practice') } }, '练习题库'),
+                onClick: () => { setCtf2AutoModal(false); void startAutoMode('practice', ctf2AutoModeSel) } }, '练习题库'),
               h('button', { className: 'ctfp-btn ctfc-btn--primary', type: 'button',
-                onClick: () => { setCtf2AutoModal(false); void startAutoMode('competition') } }, '比赛赛道'),
+                onClick: () => { setCtf2AutoModal(false); void startAutoMode('competition', ctf2AutoModeSel) } }, '比赛赛道'),
             ]),
           ]),
         ]) : null,
@@ -7715,16 +7781,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
     function SolvingBoard(props) {
       const t = typeof props.t === 'function' ? props.t : boundTranslator || identityT
       const [sessions, setSessions] = useState(() => {
-        // mount 时清理幽灵启动中条目（不等轮询——轮询可能失败/引擎不返回）。
         const all = readSolveBoard()
-        let cleaned = false
-        for (const sid of Object.keys(all)) {
-          const e = all[sid]
-          if (e && typeof e === 'object' && e.status === 'starting') {
-            delete all[sid]; cleaned = true
-          }
-        }
-        if (cleaned) writeSolveBoard(all)
+        try { void panelDataFetch('/ctf2-log --boardMount count=' + Object.keys(all).length + ' sids=' + Object.keys(all).slice(0,5).join(','), { method: 'POST' }) } catch (_c) { /* */ }
         return all
       })
       // 待补战绩卡（0.4.3）：write-ahead 队列在面板里的常驻投影——引擎不可用
@@ -7739,7 +7797,8 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         return () => { if (typeof unsub === 'function') unsub() }
       }, [])
 
-// 0.8 秒快照轮询：请求防重入，慢响应不会叠加；卸载后忽略迟到结果。
+// 2 秒快照轮询：请求防重入，慢响应不会叠加；卸载后忽略迟到结果。
+      const pollRef = useRef(null)
       useEffect(() => {
         let disposed = false
         let inFlight = false
@@ -7762,8 +7821,9 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
           } catch (_e) { /* 下一拍重试 */ }
           finally { inFlight = false }
         }
-        const timer = setInterval(() => { void poll() }, 800)
+        const timer = setInterval(() => { void poll() }, 2000)
         void poll()
+        pollRef.current = poll
         return () => { disposed = true; clearInterval(timer) }
       }, [])
 
@@ -7771,9 +7831,6 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
         .map(([sid, entry]) => ({ sid, entry }))
         .filter((r) => {
           if (!r.entry || typeof r.entry !== 'object') return false
-          // 幽灵启动中：status='starting' 是瞬态（几秒内应变成 running/failed），
-          // 长期停留就是幽灵——不渲染（正常启动的条目几秒内就变 running 显示了）。
-          if (r.entry.status === 'starting') return false
           return true
         })
         .sort((a, b) => (b.entry.startedAt || 0) - (a.entry.startedAt || 0))
@@ -7793,7 +7850,7 @@ body[data-ds-dark-theme] .ctfc-btn--primary{color:var(--dsw-static-neutral-bluis
             {
               className: 'ctfp-btn',
               type: 'button',
-              onClick: () => { setSessions(readSolveBoard()) },
+              onClick: () => { if (pollRef.current) void pollRef.current() },
             },
             t('solvingRefresh'),
           ),
