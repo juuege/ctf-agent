@@ -1815,7 +1815,7 @@ function toolDescription() {
     'rsi [action cycle|list|approve|reject|adopt + --pid] (self-improvement ring: engine PROPOSES, human + eval-suite ADMIT — proposals never auto-mutate detectors/cards/prompts; adopting a proposal forces a follow-up eval-suite)',
     'arena [action register|pull|record|stats] (practice arena: data-driven difficulty tiers easy/normal/hard + win-rate board; attempts live in a SEPARATE ledger — training data never pollutes production recall/lessons)',
     'research [action add|evidence|ingest|list] (offline-honest study queue: add writes a writeup-aligned draft; ingest requires >=2 evidence pointers AND the draft parsing against the learner grammar; the engine never invents knowledge)',
-    'ctf2 [action] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user). Call via ctf2_action parameter (NOT command): {"command":"ctf2","ctf2_action":"me","ctf2_as_json":true} or {"command":"ctf2","ctf2_action":"practice-submit","ctf2_ground_id":"G","ctf2_challenge_id":"C","ctf2_flag":"flag{...}"}. Actions: me, ping, next-challenges, competitions, competition-detail, practice-read/attachment/start-env/get-env/delete-env/submit, agent-note, competition-read/start-env/get-env/delete-env/submit. Full auto-solve loop is /ctf2-solve-start (auto start-env + read challenge + inject prompt; agent submits via ctf2 practice-submit directly; engine auto-destroys env after correct). request = generic call.',
+    'ctf2 [action] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user). Call via ctf2_action parameter (NOT command): {"command":"ctf2","ctf2_action":"me","ctf2_as_json":true} or {"command":"ctf2","ctf2_action":"practice-submit","ctf2_ground_id":"G","ctf2_challenge_id":"C","ctf2_flag":"flag{...}"}. Actions: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard. Full auto-solve loop is /ctf2-solve-start (auto start-env + read challenge + inject prompt; agent submits via ctf2 practice-submit directly; engine auto-destroys env after correct). request = generic call.',
     'Typical loop: recall --category <cat> --query <signals> -> solve --mode auto --write-trace -> if NOT SOLVED, analyze the engine output/steps attached to the tool result and continue yourself -> learn-writeup when a path works -> rebuild-knowledge after adding writeups; after any detector/card change run eval-suite. Prefer recall before deep diving; solve before re-implementing base64/caesar/xor/zip logic by hand.',
   ].join(' ')
 }
@@ -2000,7 +2000,7 @@ async function registerCtfpilot(ctx, config = {}) {
         fast: { type: 'boolean', description: 'arena record: solved via fast path only (feeds difficulty recompute).' },
         limit: { type: 'number', description: 'rsi/research list: max rows. Default 50.' },
         // —— ctf2: CTF2 (dasctf.com) 开放平台 REST 直连（Bearer 鉴权）——
-        ctf2_action: { type: 'string', description: 'ctf2 subaction: me (GET /agent/me/), ping, next-challenges (auto-start entry), competitions, competition-detail (--path id), practice-read/attachment/start-env/get-env/submit (--ground-id/--challenge-id[/--file-id/--flag]), agent-note (--kind/--note-body), competition-read/start-env/submit (--competition-id/--stage-id[/--challenge-id/--flag]), or request (generic). Default me.' },
+        ctf2_action: { type: 'string', description: 'ctf2 subaction: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard, or request (generic). Default me.' },
         ctf2_ground_id: { type: 'string', description: 'ctf2 practice-*: practice ground id (from next-challenges item practice_ground_id).' },
         ctf2_challenge_id: { type: 'string', description: 'ctf2 practice-*/competition-*: challenge id (from next-challenges item id).' },
         ctf2_file_id: { type: 'string', description: 'ctf2 practice-attachment: attachment file id (from practice-read files[]).' },
@@ -2142,7 +2142,26 @@ async function registerCtfpilot(ctx, config = {}) {
       const ctf2Args = args.command === 'ctf2'
         ? {
             command: 'ctf2',
-            action: args.ctf2_action || 'me',
+            // Map shorthand action names to full engine action names.
+            // Agent may send 'start-env' instead of 'practice-start-env'.
+            // Disambiguate competition-* vs practice-* by provided IDs first.
+            action: (() => {
+              let a = args.ctf2_action || 'me'
+              const hasComp = Boolean(args.ctf2_competition_id)
+              const AMBIGUOUS = ['start-env', 'get-env', 'delete-env', 'submit', 'read', 'attachment']
+              if (AMBIGUOUS.includes(a) && hasComp) {
+                return 'competition-' + a
+              }
+              const SHORTHAND = {
+                'attachment': 'practice-attachment',
+                'start-env': 'practice-start-env',
+                'get-env': 'practice-get-env',
+                'delete-env': 'practice-delete-env',
+                'read': 'practice-read',
+                'submit': 'practice-submit',
+              }
+              return SHORTHAND[a] || a
+            })(),
             method: args.ctf2_method || 'GET',
             path: args.ctf2_path || '',
             body: args.ctf2_body || '',
