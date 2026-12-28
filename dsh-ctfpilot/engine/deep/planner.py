@@ -1,16 +1,4 @@
-"""Deep-path planner.
-
-Two brains:
-1. LLM brain (local Ollama / intranet gateway): reads a *segmented* context
-   (challenge summary + category skill card + recalled lessons + what was
-   already tried) and emits ONE next action as strict JSON:
-   {"action": "python", "code": "..."} or {"action": "shell", "cmd": "..."}
-   Invalid JSON or non-whitelisted action -> rejection observation fed back
-   (schema-mediated grounding, the STRIATUM-CTF design principle).
-2. Mock brain (offline fallback): a deterministic strategy ladder per
-   category that mirrors the skill cards. Keeps the loop runnable and
-   testable with zero LLM, which is also how the smoke tests run.
-"""
+"""Deep-path planner."""
 import json
 import os
 import re
@@ -33,11 +21,7 @@ def load_skill_card(category):
 
 
 def load_learned_cards(category, top_k=3):
-    """Relevance-aware selection: read ALL learned cards of the category,
-    keep only the newest version per writeup name (created_at/version), then
-    take the k most recent. Previously this took the first 3 files in
-    alphabetical order, which let stale or unrelated cards crowd out useful
-    ones as the library grew."""
+    """Relevance-aware selection: read ALL learned cards of the category, keep only the newest version per writeup name (created_at/version), then take the k most recent."""
     cards = []
     learned_dir = os.path.join(SKILL_DIR, "learned")
     if not os.path.isdir(learned_dir):
@@ -76,10 +60,7 @@ def _short_tags(tags):
 
 
 def _case_line(c):
-    """One case card as a compact, evidence-linked context line (Zep-style
-    short card + pointer). unsolved cards are failure-sourced (WASP-Mem:
-    self-judged failure traces add noise unless verified) and are marked so
-    the reader treats them as pitfall/boundary references only."""
+    """One case card as a compact, evidence-linked context line (Zep-style short card + pointer)."""
     tag = "solved" if c.get("solved") else "unsolved·失败来源"
     parts = ["- CASE %s [%s]" % (c.get("name", "?"), tag)]
     for label, key, lim in (("信号", "signals", 90), ("链", "chain", 110),
@@ -96,9 +77,7 @@ def _case_line(c):
 
 
 def load_cases(category, query_tokens=None, top_k=3):
-    """SOTA: case cards (skills/knowledge/cases.jsonl) ranked by signal-token
-    overlap with the current challenge. Returns None when the knowledge file
-    does not exist, so the caller can fall back to legacy learned cards."""
+    """SOTA: case cards (skills/knowledge/cases.jsonl) ranked by signal-token overlap with the current challenge."""
     path = os.path.join(SKILL_DIR, "knowledge", "cases.jsonl")
     if not os.path.exists(path):
         return None
@@ -207,13 +186,7 @@ def parse_action(text):
 # ---------------- Mock brain: deterministic strategy ladder ----------------
 
 def _peek_patterns():
-    """[evolve-20261118-05 / rsi-124] Flag patterns for the unpack _peek
-    harvest priority (config.json flag_patterns first, via core.config,
-    stdlib defaults as the fallback so an isolated-root copy without
-    config.json still prioritizes). CLI --flag-regex extras do not flow
-    here (planner has no cfg handle); a custom-format flag still gets
-    PRINTED in its glob-order turn -- priority is ordering only, never
-    a filter -- so the exit-side checker faces no coverage loss."""
+    """[evolve-20261118-05 / rsi-124] Flag patterns for the unpack _peek harvest priority (config.json flag_patterns first, via core.config, stdlib defaults as the fallback so an isolated-root copy without config.json still ..."""
     try:
         from core.config import DEFAULT_FLAG_PATTERNS, load_config
         pats = list(load_config().get("flag_patterns", DEFAULT_FLAG_PATTERNS))
@@ -242,13 +215,7 @@ def _mock_strategy(category, routing, step_no, sandbox, files, chall_dir):
          "import re,glob,os\n"
          "pat=re.compile(rb'[\\x20-\\x7e]{6,}')\n"
          "for p in glob.glob('" + d + "/**/*', recursive=True):\n"
-         # [evolve-20261117-46 / rsi-118] _ctfpilot filter closes the
-         # last recon read gap: this strategy globs the whole dir, so
-         # without the filter it read the account-model sidecar
-         # _ctfpilot_model_result.json verbatim and 'solved' from the
-         # model channel's answer bytes (dfjk-Misc fake-SOLVED shape,
-         # previously caught only by the exit-side raw-echo guard);
-         # read+strings above already carried the filter.
+         # [evolve-20261117-46 / rsi-118] _ctfpilot filter closes the last recon read gap: this strategy globs the whole dir, so without the filter it read the account-model sidecar _ctfpilot_model_result.json verbatim and ...
          "    if os.path.isfile(p) and '_ctfpilot' not in p:\n"
          "        for s in pat.findall(open(p,'rb').read())[:80]: print(p, s[:200])\n"),
         ("file-stat + entropy heuristic",
@@ -263,40 +230,7 @@ def _mock_strategy(category, routing, step_no, sandbox, files, chall_dir):
            "import zipfile,tarfile,glob,os,itertools,re,hashlib\n"
            "_pks=[]\n"
            "words=['flag','ctf','password','admin','123456','0000']\n"
-            # [evolve-20261118-12 / rsi-132] wrap-round extraction
-            # idempotence. RED (entry-78/79/80/81 next_candidate, measured
-            # live on the n1cat pair + the flip fixtures): the mock ladder
-            # wraps modulo its strategy list, and EVERY wrap round's unpack
-            # step re-runs extractall on carriers it already extracted in
-            # an earlier round -- the members are re-written with FRESH
-            # mtimes, so (a) the wrap guard's _dir_signature
-            # (relpath,size,mtime) never repeats on a carrier tree and the
-            # intended no-new-files halt never fires (live n1cat honest 38
-            # attempts, DeadGame 196, all re-extract cycling), and (b) each
-            # round re-pays extractall plus the Windows Defender first-open
-            # scan on every member (n1cat round-2: 2.9s extract + ~9s AV
-            # re-read; flip fixtures 29.35/30.44s inc vs 17.68/18.11s cand,
-            # attempts 11=11, flags identical). Fix: after a SUCCESSFUL
-            # extractall the step writes a per-carrier marker
-            # <out>/.__x_done__<md5(abs path)[:12]> holding "size,mtime_ns";
-            # on re-encounter with an unchanged fingerprint the extraction
-            # is SKIPPED with an honest
-            # 'ZIP/TAR/RAR SKIP (extracted before, unchanged)' line and the
-            # out-dir is still registered in _pks, so the deferred _peek
-            # census is byte-identical (dotfile markers are invisible to
-            # every glob face -- census, recon, carrier walk -- while
-            # extracted members keep their round-1 mtimes, letting the wrap
-            # guard halt honestly once extraction saturates: round-3 step-0
-            # sees an unchanged signature instead of cycling to max_steps).
-            # Honesty rails: markers are written only after extractall
-            # returns (an interrupted or password-failed extraction writes
-            # none, so a later round with a bigger token set retries
-            # honestly); a mutated carrier (size/mtime_ns changed) fails
-            # the fingerprint and re-extracts, and a re-extracted parent
-            # legitimately cascades (it rewrites nested child carriers,
-            # whose stale markers then fail the same guard); the skip is
-            # never a filter -- re-writing byte-identical members loses
-            # zero coverage.
+            # [evolve-20261118-12 / rsi-132] wrap-round extraction idempotence.
             "def _mk(out,p):\n"
             "    return os.path.join(out,'.__x_done__'+hashlib.md5(os.path.abspath(p).encode('utf-8','replace')).hexdigest()[:12])\n"
             "def _done(out,p):\n"
@@ -310,70 +244,6 @@ def _mock_strategy(category, routing, step_no, sandbox, files, chall_dir):
             "        open(_mk(out,p),'w',encoding='utf-8').write('%d,%d'%(st.st_size,st.st_mtime_ns))\n"
             "    except Exception: pass\n"
          # [evolve-20261118-05 / rsi-124] harvest window priority.
-         # RED (isolated inc root, this round): a 25-member tar.gz/zip
-         # whose ONLY flag member sorts LAST (z25.txt) stays NOT SOLVED
-         # on the incumbent -- _peek interleaves 'EXTRACTED <path> <len>'
-         # with 4000B of content per member in glob order, and the
-         # sandbox truncates each step's stdout at 20000 chars, so
-         # ~9 members of 2KB filler push the flag member's content past
-         # the window on the unpack face; the wrap-round read+strings
-         # face burns its own 20000 chars on the first ~10 members the
-         # same way (1500B head + strings per member). A many-member
-         # archive therefore hides a late flag from EVERY face.
-         # Fix: two-pass _peek -- cheap census lines first (every member
-         # name + size enters the observation stream), then content in
-         # 'flag-pattern hit members first' order. Priority is ordering
-         # only, never a filter: no-hit ordering preserves the glob
-         # order exactly (zero regression face), and the config-driven
-         # patterns come from core.config (CLI --flag-regex extras stay
-         # outside -- see _peek_patterns).
-           # [evolve-20261118-08 / rsi-128] XXL-archive census windowing.
-           # RED (live, feed round-95 n1ctf-2025-n1cat): 6.4MB WAR -> 3512
-           # members, first unpack step out=20001 chars -- the pass-1
-           # census alone is ~140KB, so on XXL trees the census burns the
-           # whole shared 20000-char step window before the pass-2
-           # flag-hit content gets one line out; the isolated XXL fixture
-           # w1800-xxl (1801 members, flag member sorts last) reproduces
-           # the same shape: incumbent unpack out=20001 chars, 41.9s/16
-           # attempts NOT SOLVED. Two-pass _peek (entry-76) fixes mid-
-           # size archives but its census is unbounded.
-           # Fix: census lines leave the read loop, order flag-hit
-           # members first, cap at 80 lines + one summary line (80 x
-           # ~150-char absolute member paths + 4000B hit content head =
-           # ~16KB worst case, safely under the 20000-char step window;
-           # cap=120 measurably overflowed on the evolve53 selftest
-           # scratch path).
-           # Ordering only, never a filter: every member still gets its
-           # content printed in turn; <=80-member trees emit exactly the
-           # same lines (hit lines may only move UP the census), so the
-           # entry-76 faces (w50 targz/zip, benign) keep their flips.
-           #
-           # [evolve-20261118-09 / rsi-129] deferred _peek: one peek per
-           # out-dir, at the END of the loop, over the FULL tree.
-           # RED (live, same n1cat war, measured in .temp/rsi-129-xxl-io):
-           # the round-2 unpack walk matches 9 nested zip carriers
-           # (8 WEB-INF/lib jars + the war again) that ALL extractall into
-           # TWO shared out-dirs (challenge/_extracted and
-           # _extracted/WEB-INF/lib/_extracted), and the incumbent peeks
-           # out-dir state IMMEDIATELY after each carrier -- so the same
-           # growing tree is globbed+read+decoded+regexed once per carrier:
-           # 31512 file-visits (46.6s, Windows Defender first-open scan on
-           # freshly extracted members included) vs ~7013 for one visit
-           # per out-dir; total round-2 unpack = 59.5s against the 60s
-           # sandbox budget -> rc=-1, the whole step's observation is lost
-           # on every wrap round (and the jar sources stay in the tree, so
-           # every subsequent round re-pays it). The candidate registers
-           # each out-dir once in _pks (carrier order) and peeks each
-           # exactly once AFTER the loop, i.e. at the tree's FULL state.
-           # Coverage: every incumbent peek(out) saw a strict PREFIX of
-           # the final tree, and the deferred peek emits exactly the
-           # final cumulative census+pass2 -- so every line the incumbent
-           # ever printed is still printed (once, deduped), no member
-           # loses its census line or content turn; the 20000-char step
-           # window now spends its budget on unique hit-first information
-           # instead of 9 repeats of the same prefix. Extraction itself is
-           # unchanged (extractall still runs per carrier, same members
-           # on disk, same passwords tried, same tar-slip guard).
            "FLRX=" + repr(_peek_patterns()) + "\n"
            "_rx=[re.compile(x) for x in FLRX]\n"
            "def _peek(outdir):\n"
@@ -426,23 +296,7 @@ def _mock_strategy(category, routing, step_no, sandbox, files, chall_dir):
           "                        if out not in _pks: _pks.append(out)\n"
          "                    else: print('RAR FAIL',p,_r.stderr.decode('utf-8','replace')[:200])\n"
         "                except Exception as _e: print('RAR ERR',p,_e)\n"
-        # [evolve-20261118-03 / rsi-122] tar-family recognition + tar-slip
-        # guard. RED (live, this feed round): n1ctf-2025-bridge 214KB
-        # bridge.tar.gz (21 members: Anchor Rust source, server flag
-        # service, challenge.so ELF) was never opened -- this arm tested
-        # p.endswith('.tar') only, so .tar.gz/.tgz/.tar.bz2/.tar.xz
-        # carriers were silently skipped (unpack step out=19 chars, the
-        # wrap guard then halted the ladder on the unchanged file set)
-        # and members needing real extraction to expose their payload
-        # (nested zips, ELF strings) stayed invisible to every face.
-        # tarfile.is_tarfile recognizes the whole compressed-tarball
-        # family transparently ('r:*' autodetect); a plain non-tar .gz
-        # (e.g. a gzipped text handout) stays False and on the fastpath
-        # decompress+chain face where it belongs. filter='data' (Py3.12)
-        # closes the tar-slip path-traversal hole that the old bare
-        # extractall already had on the plain .tar arm: ../ members and
-        # absolute paths now raise, the per-file except prints an
-        # honest 'unpack err' and nothing escapes the outdir.
+        # [evolve-20261118-03 / rsi-122] tar-family recognition + tar-slip guard.
           "        elif tarfile.is_tarfile(p):\n"
            "            if _done(out,p):\n"
            "                print('TAR SKIP',p,'(extracted before, unchanged)')\n"

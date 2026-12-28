@@ -1,38 +1,4 @@
-"""Writeup learner: turn a writeup (markdown/text) into reusable assets.
-
-Outputs:
-   1. skill card JSON  -> skills/learned/<name>[-vN]-NN.json
-      (technique, when_to_use, category, key commands, signals, failure paths,
-       structured tags 识别信号/陷阱类型/可迁移模式/变体预测; versioned, never
-       overwrites old cards)
-   2. checkpoint list  -> stored in SQLite against the challenge name, so a
-      future deep run on the same/similar challenge can score partial progress
-      (DeepRed-style partial credit, arXiv 2604.19354).
-
-The SKILL.md writeup template (references/ctfpilot-rsi.md §2) is parsed
-structurally: 题型/题面特征/解题路径/有效技术/失败路径/适用限制/未测试/标签/可固化性
-all land in the card and in the lesson row. Before this, only regex keyword
-matching happened and every template field was silently dropped.
-
-[evolve-20261116-21] structured-tag technique matcher: when a writeup
-states its techniques in structured form (核心技术链 / 可迁移模式 fields,
-or a pure-form 七维标签/标签 tag line), those author-curated tags ARE the
-techniques verbatim and the stated category tokens (题型 field, tagline
-first token) adjudicate the category. Whole-text TECH_PATTERNS voting is
-only the no-structure fallback. Live RED: 0603-MatCipher keyword-voted
-category=misc via an engineering-note 修复 and renamed known-plaintext
-into a zip-password card while its real hill-cipher / mod-257 Gauss stack
-had no patterns at all (rsi-064 known_side_effect, closed here).
-
-[evolve-20261201-01] TAXONOMY (领域→题型两级体系, data-driven): the
-historically hard-coded CAT_MAP / TECH_PATTERNS moved out into
-engine/taxonomy.json -- the ONE source for domains, categories, aliases,
-routing regexes. Adding a domain (数据安全/AI安全/...) or a 题型 is now a
-data-file edit, zero engine code (docs/KNOWLEDGE-OPS.md). The built-in
-tables below stay ONLY as the fail-safe fallback when taxonomy.json is
-missing/corrupt, so a broken file degrades to legacy behavior instead of
-killing the engine; `taxonomy audit` reports that state loudly.
-"""
+"""Writeup learner: turn a writeup (markdown/text) into reusable assets."""
 import json
 import os
 import re
@@ -82,9 +48,6 @@ TECH_PATTERNS = [
 # 生产路由唯一源是 engine/taxonomy.json。
 
 # ---------------------------------------------------------------- taxonomy
-# 领域→题型两级体系（evolve-20261201-01）：所有领域/题型/别名/路由正则从
-# engine/taxonomy.json 加载（唯一源）。新增领域 = 改数据文件，零代码改动。
-# 內置表 CAT_MAP/_BUILTIN 仅是文件缺失时的降级路径，audit 会标红。
 
 def _taxonomy_path():
     return os.path.join(os.path.dirname(os.path.dirname(
@@ -92,11 +55,8 @@ def _taxonomy_path():
 
 _TAX_CACHE = None
 
-
 def load_taxonomy(force=False):
-    """Load engine/taxonomy.json. Returns (tax, error) -- tax is None on
-    missing/corrupt file (error holds the reason; callers fall back to the
-    built-in legacy tables so a broken file degrades instead of crashing)."""
+    """Load engine/taxonomy.json -> (tax, error); tax is None on any failure."""
     global _TAX_CACHE
     if _TAX_CACHE is not None and not force:
         return _TAX_CACHE
@@ -113,15 +73,8 @@ def load_taxonomy(force=False):
     _TAX_CACHE = (tax, err)
     return _TAX_CACHE
 
-
 def _compile_taxonomy(tax):
-    """Flatten taxonomy into lookup structures:
-    cat_map      -- category id + all aliases (zh/en) -> category id
-    tech_pats    -- [(compiled_regex, category, technique)] (IGNORECASE applied
-                    at match sites stays the caller's job, same as legacy)
-    domain_of    -- category id -> domain id
-    domain_alias -- domain id + label aliases -> domain id
-    """
+    """Flatten taxonomy into lookup structures for category/alias resolution."""
     cat_map, tech_pats, domain_of, domain_alias = {}, [], {}, {}
     for dom_id, dom in (tax.get("domains") or {}).items():
         domain_alias[dom_id.lower()] = dom_id
@@ -151,11 +104,8 @@ def _compile_taxonomy(tax):
                 tech_pats.append((rx.pattern, cat_id, p.get("tech", cat_id)))
     return cat_map, tech_pats, domain_of, domain_alias
 
-
 def taxonomy_def():
-    """Resolve the ACTIVE routing tables: taxonomy.json when present, else
-    the legacy built-ins. Returns dict with cat_map/tech_patterns/domain_of/
-    domain_alias/tax(原文)/fallback(bool)。"""
+    """Resolve the ACTIVE routing tables: taxonomy.json when present, else the built-in fallback."""
     tax, err = load_taxonomy()
     if tax is not None:
         cat_map, tech_pats, domain_of, domain_alias = _compile_taxonomy(tax)
@@ -167,19 +117,12 @@ def taxonomy_def():
             "tech_patterns": list(TECH_PATTERNS), "domain_of": {},
             "domain_alias": {"ctf": "ctf"}, "fallback": True, "error": err}
 
-
 def domain_of_category(category):
     """Reverse-lookup: category id -> domain id (None when unknown)."""
     return taxonomy_def()["domain_of"].get(category)
 
-
 def resolve_stated_category(raw):
-    """Author-STATED category string -> taxonomy category id. Accepts:
-      - bare id or any alias  ("crypto", "逆向", "脱敏")
-      - domain-qualified form ("data-sec/desensitization", "数据安全/数据分类分级",
-        "CTF/web") -- the domain part must OWN the category, else the whole
-        statement falls back to plain lookup (domain treated as unknown).
-    Returns None when nothing matches (caller keeps its next source)."""
+    """Author-STATED category string -> taxonomy category id (accepts id/alias/zh/en labels)."""
     if not raw:
         return None
     td = taxonomy_def()
@@ -209,9 +152,6 @@ STEP_LINE = re.compile(r"^\s*(?:step|步骤)\s*[:：]?\s*(.+)$", re.MULTILINE | 
 HEADING = re.compile(r"^#{1,4}\s+(.+)$", re.MULTILINE)
 
 # Writeup label formats supported (SOTA ingestion, 2026-11):
-#   A. SKILL.md template:   "- 题面特征: ..." / "标签: 识别信号=...；陷阱类型=..."
-#   B. "## 标签" colon style:      "- 识别信号: ..." "- 核心技术链: ..."
-#   C. "## 标签（七维）" numbered: "1. 题型: ..." "3. 识别信号: ..."
 FIELD_ALIASES = [
     ("题型", "题型"),
     ("分类", "题型"),
@@ -235,17 +175,12 @@ FIELD_RE = re.compile(
     "|".join(a for a, _ in FIELD_ALIASES),
     re.MULTILINE)
 SECTION_RE = re.compile(
-    r"^#{1,4}\s*(一得|失败原因(?:\s*/\s*边界)?|题解学习(?:要点)?|样本特征|尝试路径)[^\n]*$\n(.+?)(?=\n#{1,4}\s|\Z)",
+    r"^#{1,4}\s*(一得|失败原因(?:\s*/\s*边界)?|题解学习(?:要点)?|样本特征|尝试路径"
+    r"|核心技术链|技术链|有效技术|可迁移(?:模式)?|识别信号|信号|陷阱(?:类型)?)[^\n]*$\n(.+?)(?=\n#{1,4}\s|\Z)",
     re.MULTILINE | re.DOTALL)
 TAG_KV_RE = re.compile(r"(识别信号|陷阱类型|可迁移模式|变体预测)\s*[=＝]\s*([^；;]+)")
 
-# [evolve-20261116-21] pure-form tag line: a 七维标签/标签 section whose
-# content is a bare separator-joined tag list ("crypto / hill-cipher / ...",
-# "`pwn` `seccomp-ORW` ...", "wxapkg、wasm-reverse、..."). Label-block forms
-# ("题型=...；信号=...", "1. 题型: ... | 2. 载体: ...") are NOT tag lines:
-# a LEADING 标签 label declares the tag list value ("- **标签**: reverse, ..."),
-# a LEADING 题型/类型/分类/类别 label declares the category (value first
-# token), and any other packed label line is skipped whole.
+# [evolve-20261116-21] pure-form tag line: a 七维标签/标签 section whose body holds the multi-line tag values.
 TAGLINE_RE = re.compile(
     r"^#{1,4}\s*(?:七维)?标签(?:（[^）]{0,8}）)?[^\n]*$\n(.+?)(?=\n#{1,4}\s|\Z)",
     re.MULTILINE | re.DOTALL)
@@ -264,16 +199,8 @@ _LABEL_PREFIX_RE = re.compile(
     r"失败(?:点|原因)?|复用点|赛事|结果|耗时分布)\s*(?:\*\*)?\s*[:：=＝]?\s*")
 _TAG_STOPWORDS = {"无", "略", "none", "n/a", "-", "—", "待补", "暂无", "todo"}
 
-
 def _split_tags(s):
-    """Bracket-aware tag/chain splitter [evolve-20261116-21].
-
-    Explicit connectors (、，,；;·｜→⇒ and backtick boundaries) split at
-    depth 0; ASCII / and | only split when whitespace-flanked (keeps
-    fastjson-1.2.83, 源码命令行/频谱图, 类污染/原型链污染 intact); anything
-    inside ()（）[]［］「」『』“” is protected ("safe-linking混淆(G=0x9e37…,seed=…)"
-    stays one item).
-    """
+    """Bracket-aware tag/chain splitter [evolve-20261116-21]."""
     s = s.replace("->", "→")
     parts, buf, depth, i, n = [], [], 0, 0, len(s)
     open_ch, close_ch = '([{（［「『“"', ')]}）］」』”"'
@@ -302,7 +229,6 @@ def _split_tags(s):
     parts.append("".join(buf))
     return parts
 
-
 def _clean(v):
     return re.sub(r"[*`]+", "", (v or "")).strip()
 
@@ -314,15 +240,11 @@ CAT_MAP = {"misc": "misc", "crypto": "crypto", "web": "web", "pwn": "pwn",
 # ↑ 內置降级表（taxonomy.json 缺失时用）；生产表由 taxonomy.json 动态构建。
 _BUILTIN_CAT_MAP = dict(CAT_MAP)
 
-
 def _safe_filename(name):
     return re.sub(r'[<>:"/\\|?*]', "_", name).strip() or "writeup"
 
-
 def parse_writeup(text):
     # --- structured fields: four label formats (A/B/C/D above) ---
-    # D (循环任务报告) packs several fields per line separated by the
-    # full-width bar ｜ and bolds labels: "- **分类**：Reverse ｜ **结果**：NOT SOLVED"
     norm = text.replace("｜", "\n")
     fields = {}
     for m in FIELD_RE.finditer(norm):
@@ -334,10 +256,28 @@ def parse_writeup(text):
     # --- section blocks without labels (一得 / 失败原因 / 样本特征 / 尝试路径) ---
     for m in SECTION_RE.finditer(text):
         head = m.group(1)
-        key = ("失败原因" if head.startswith("失败") else
-               "识别信号" if head.startswith("样本") else
-               "尝试路径" if head.startswith("尝试") else
-               "一得" if head == "一得" else "题解要点")
+        # 段落标题 → 字段映射（含 ## 核心技术链/有效技术/可迁移模式/识别信号/陷阱，
+        # 让 ## Section 格式的 writeup 也能抽出 technique/card，而不只认行内 label: value）。
+        if head.startswith("核心技术链") or head.startswith("技术链"):
+            key = "核心技术链"
+        elif head.startswith("有效技术"):
+            key = "有效技术"
+        elif head.startswith("可迁移"):
+            key = "可迁移模式"
+        elif head.startswith("识别信号") or head.startswith("信号"):
+            key = "识别信号"
+        elif head.startswith("陷阱"):
+            key = "陷阱类型"
+        elif head.startswith("失败"):
+            key = "失败原因"
+        elif head.startswith("样本"):
+            key = "识别信号"
+        elif head.startswith("尝试"):
+            key = "尝试路径"
+        elif head == "一得":
+            key = "一得"
+        else:
+            key = "题解要点"
         if key not in fields:
             lines = []
             for l in m.group(2).splitlines():
@@ -362,15 +302,6 @@ def parse_writeup(text):
             tags[k] = fields[k]
 
     # --- [evolve-20261116-21] pure-form tag line (七维标签/标签 section) ---
-    # Line grammar inside a 标签 section:
-    #   - 标签/技术/技术链/核心技术链/有效技术/复用点 label -> its value
-    #     IS the tag list (first ；-segment lifted as the tag line)
-    #   - 题型/类型/分类/类别 label -> its value declares the category
-    #     (first token); not a technique list
-    #   - other packed label lines (识别信号=..., 赛事=...) -> skipped whole
-    #   - bare separator-joined line -> the tag line itself, but ONLY in a
-    #     section with no label lines at all (a continuation line of a
-    #     label block is never a tag line, cf. 2235 「hint=x leak)
     tagline = ""
     label_declared_cat = None
     for m in TAGLINE_RE.finditer(norm):
@@ -381,9 +312,6 @@ def parse_writeup(text):
         for l in raw_lines:
             l = l.strip()
             # ；/｜-packed label one-liners ("题型=...；技术链=...；工具=...")
-            # split into per-label sub-lines so each label reaches the grammar;
-            # decl/packed lines also split on " | " (0554 赛事=... | 题型=...),
-            # value lines keep " | " (it is a tag separator inside tag lists)
             lm0 = _TAGLINE_LABEL_RE.match(l)
             if lm0 and lm0.group(1) in ("标签", "技术", "技术链", "核心技术链",
                                         "有效技术", "复用点", "复用"):
@@ -417,10 +345,6 @@ def parse_writeup(text):
         if tagline:
             break
     # --- [evolve-20261116-21] structured-tag technique matcher ---
-    # Author-stated sources (核心技术链 / 可迁移模式 / tag line) ARE the
-    # technique names; whole-text TECH_PATTERNS stays the no-structure
-    # fallback. Structured sources stay single-line (a tag value captured
-    # across lines must not drag following prose in, cf. 0126 - 一得 leak)
     chain_src = ((fields.get("核心技术链", "") or "").splitlines() or [""])[0]
     trans_src = (((fields.get("可迁移模式", "") or tags.get("可迁移模式", ""))
                   or "").splitlines() or [""])[0]
@@ -473,12 +397,6 @@ def parse_writeup(text):
         steps = [h for h in headings if len(h) < 120][:10]
 
     # Category: author-STATED sources first -- 题型 field, then a leading
-    # 题型/类型/分类/类别 label line ("题型=misc(ICS 取证)"), then the pure
-    # tag line's stated category tokens (first token, else any bare
-    # category token, e.g. "wxapkg、...、reverse、..."), then the title
-    # paren. Only below that does inference start (flagged).
-    # [evolve-20261116-21] inference keeps the proven whole-text keyword
-    # vote -- no new vote heuristic rides along with this change.
     tagline_stated_cat = None
     if tagline:
         toks = [_clean(p).strip().lstrip("#*-").strip().lower()
@@ -571,7 +489,6 @@ def parse_writeup(text):
             "title": title, "name": name, "solved": solved, "flag_value": flagv,
             "category_inferred": category_inferred}
 
-
 def _next_version(out_dir, safe):
     """Version bump: never overwrite an existing card (旧记录不删), stale
     cards are superseded by created_at at load time."""
@@ -584,7 +501,6 @@ def _next_version(out_dir, safe):
             else:
                 v = max(v, 2)
     return v
-
 
 def save_skill_card(name, parsed, out_dir):
     os.makedirs(out_dir, exist_ok=True)

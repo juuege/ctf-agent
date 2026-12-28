@@ -1,17 +1,4 @@
-"""Research: the human-guided study queue (研究新模块).
-
-Design (honest offline boundary):
-  - internet is NOT available in this engine's sandbox, so retrieval is a
-    QUEUE, not a crawler: each topic gets a draft file + evidence-pointer
-    checklist, and an explicit routing decision for when material arrives.
-  - drafts follow the writeup template (learn.writeup_learner), so anything
-    the human finishes can go straight into learn-writeup -> rebuild-knowledge.
-  - every card cites its evidence pointer (WikiTrace style): without a local
-    source (writeup / writeup file / CTF wiki link recorded by hand) the
-    topic stays 'queued' forever -- the engine never invents knowledge.
-
-Storage: skills/research/{queue.jsonl, topics/}. stdlib only, idempotent.
-"""
+"""Research: the human-guided study queue (研究新模块)."""
 import json
 import os
 import sys
@@ -76,10 +63,7 @@ def add_topic(topic, category="misc", source="manual", root=None,
 
 
 def draft_template(topic, category, queue_rec, root=None):
-    """Write a topic draft file aligned to learn.writeup_learner's parser:
-    colon-label lines parse via FIELD_RE; narrative sections use exactly the
-    headers SECTION_RE recognizes (失败原因 / 尝试路径 / 一得 / 样本特征).
-    An evidence-pointer checklist gates ingest (<2 pointers -> blocked)."""
+    """Write a topic draft file aligned to learn.writeup_learner's parser: colon-label lines parse via FIELD_RE; narrative sections use exactly the headers SECTION_RE recognizes (失败原因 / 尝试路径 / 一得 / 样本特征)."""
     p = paths(root)
     os.makedirs(p["topics"], exist_ok=True)
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_"
@@ -153,11 +137,7 @@ def register_evidence(topic, pointer, kind, root=None, log=print):
 
 
 def ingest_route(topic, root=None, log=print):
-    """Explicit down-streaming path. Double gate:
-      1) >=2 evidence pointers (no invented knowledge)
-      2) the draft parses against learn.writeup_learner's grammar
-         (finished drafts only -- not blank templates)
-    Otherwise the route refuses and explains which gate blocked."""
+    """Explicit down-streaming path."""
     p = paths(root)
     q = load_queue(p["queue"])
     hit = next((t for t in q if t["topic"] == topic), None)
@@ -204,10 +184,7 @@ def draft_path_for(topic, root=None):
 
 
 def draft_parser_ok(draft_path):
-    """Structural alignment check: does this draft parse against
-    learn.writeup_learner's FIELD_RE / SECTION_RE grammar?
-    Note: checks structure only (label lines + recognized section headers);
-    whether the content is finished is the human's call + evidence gate."""
+    """Structural alignment check: does this draft parse against learn.writeup_learner's FIELD_RE / SECTION_RE grammar?"""
     try:
         sys.path.insert(0, _project_root())
         from learn.writeup_learner import parse_writeup

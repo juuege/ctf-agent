@@ -103,6 +103,8 @@ cd <项目目录>
 
 ```
 ctfpilot.py               CLI 入口
+selftest_suite.py         selftest 模块回归运行器（在引擎 globals 中执行回归脚本）
+selftest_blocks.py        selftest 回归块脚本（隔离内存库 + .temp 草稿目录）
 config.json               沙箱白名单/flag 格式/预算
 core/                     router(题型路由) sandbox(离线沙箱) flagcheck llm(兼容占位)
 fastpath/detectors.py     快通道全部确定性检测器

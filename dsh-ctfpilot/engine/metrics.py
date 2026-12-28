@@ -1,28 +1,4 @@
-"""Metrics: turn trajectory data into measurable indicators and gate every
-system change against a baseline (精进评价指标本身).
-
-Dimensions (each independently reported; the gated subset decides PASS/FAIL):
-  - capability : smoke-set solve rate -- the engine's hard floor
-  - efficiency : median time-to-solve, fast-path share (zero-LLM solves),
-                 cost axis (tokens per solve / attempts per solve)
-  - coverage   : per-category totals/rates, distinct challenge count
-  - health     : detector hit ratios, failure-taxonomy distribution
-  - knowledge  : lesson/case counts, signal-carrying ratio
-  - retrieval  : top1 / top3 / MRR (reuses the production held-out eval)
-
-Gate policy mirrors eval-retrieval's 5pp rule and adds floors that may never
-shrink (smoke rate, case counts). A metric absent from the baseline is
-skipped until --save-baseline records one. Unknown current values are skipped
-for ordinary metrics, but a missing value for an established hard floor fails
-closed: an unverifiable smoke gate is not a passing gate.
-
-Cost axis (evolve-20261116-05): token cost is the environment-normalized
-currency of work volume -- same trajectory, same number, no wall-clock
-noise. It is a CEILING (may not rise beyond COST_RISE_MAX) so an evolution
-that wins time by hiding work in extra tokens is caught. admit_candidate()
-is the dual-axis promotion rule: the adversarial-clock time rule stays
-unchanged; cost can only ever reject, never rescue a slower candidate.
-"""
+"""Metrics: turn trajectory data into measurable indicators and gate every system change against a baseline (精进评价指标本身)."""
 import json
 import os
 import sqlite3
@@ -62,9 +38,7 @@ GATE_TOLERANCES = {
     "retrieval_top3": 0.05,
 }
 
-# Cost ceiling: tokens-per-solve may rise at most this much relative to the
-# baseline (10%). Cost is noisy across challenge mixes, so this is not a
-# hard floor like smoke -- it only catches blow-ups, not drift.
+# Cost ceiling: tokens-per-solve may rise at most this much relative to the baseline (10%).
 COST_RISE_MAX = 0.10
 
 
@@ -207,14 +181,7 @@ def _cohort_diff(baseline_cohort, current_cohort):
 
 
 def retrieval_cohort_check(current, baseline):
-    """Decide whether two retrieval snapshots may be numerically compared.
-
-    New baselines carry a cohort fingerprint and fail closed on any mismatch.
-    Legacy baselines remain usable for numeric comparison only when no known
-    evaluable-count mismatch exists; the missing identity evidence is surfaced
-    as a warning instead of being presented as a verified cohort match.
-    Returns {comparable, check, warning}; check is a normal gate check.
-    """
+    """Decide whether two retrieval snapshots may be numerically compared."""
     cur = current or {}
     base = baseline or {}
     empty = {"comparable": True, "check": None, "warning": None}
@@ -279,10 +246,7 @@ def gate_metrics(current, baseline, tolerances=None):
             checks.append({"metric": key, "base": base_v, "now": now_v,
                            "ok": True, "note": "no baseline / unknown value"})
             return
-        # Metrics are ratios but tolerances are configured as ratios too;
-        # compare after converting BOTH sides to percentage points. Rounding
-        # first keeps an exact boundary (for example -5.00pp) from failing on
-        # binary floating-point noise.
+        # Metrics are ratios but tolerances are configured as ratios too; compare after converting BOTH sides to percentage points.
         delta = round((now_v - base_v) * 100, 2)
         tolerance_pp = tol[key] * 100
         checks.append({"metric": key, "base": base_v, "now": now_v,
@@ -318,9 +282,7 @@ def gate_metrics(current, baseline, tolerances=None):
                            "delta": n_v - b_v, "ok": n_v >= b_v,
                            "note": "non-shrink floor"})
 
-    # Cost ceiling (evolve-20261116-05): tokens-per-solve may not rise beyond
-    # COST_RISE_MAX. A zero-cost incumbent going positive is an infinite rise
-    # and fails. Missing values on either side skip (unknown beats falsely-red).
+    # Cost ceiling (evolve-20261116-05): tokens-per-solve may not rise beyond COST_RISE_MAX.
     b_cost = (baseline or {}).get("efficiency", {}).get("cost_per_solve")
     n_cost = (current or {}).get("efficiency", {}).get("cost_per_solve")
     if b_cost is not None and n_cost is not None:
@@ -350,26 +312,7 @@ def _axis(m, *keys):
 
 def admit_candidate(incumbent, candidate, threshold=0.03, beta0=0.10,
                     beta1=1.0):
-    """Dual-axis promotion gate (evolve-20261116-05, RRSI-style allowance).
-
-    The time rule is UNCHANGED from the adversarial-clock gate: the candidate
-    must clear `threshold` (dS >= 3%). Cost is an ADDITIONAL constraint that
-    can only ever reject, never rescue a slower candidate:
-
-        dS = (t_inc - t_cand) / t_inc     # time gain (higher = better)
-        dC = (c_cand - c_inc) / c_inc    # relative cost rise
-        admit = dS >= threshold and dC <= beta0 + beta1 * dS
-
-    A clear time win therefore buys a bounded cost allowance: with the
-    defaults a 3% win tolerates at most 13% more tokens per solve. Cost
-    unknown on either side -> the cost check is skipped and the time rule
-    decides alone (unknown beats falsely-red, same policy as gate_metrics).
-    A zero-cost incumbent admits only a zero-cost candidate.
-
-    Inputs are flat dicts: {"time": adversarial seconds, "cost": tokens per
-    solve}; "adversarial_time" / "cost_per_solve" keys are also accepted.
-    Pure function, no I/O. Returns {"admit", "dS", "dC", "checks"}.
-    """
+    """Dual-axis promotion gate (evolve-20261116-05, RRSI-style allowance)."""
     t0 = _axis(incumbent, "adversarial_time", "time")
     t1 = _axis(candidate, "adversarial_time", "time")
     c0 = _axis(incumbent, "cost_per_solve", "cost")

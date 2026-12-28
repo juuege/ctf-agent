@@ -1,18 +1,4 @@
-"""Evidence-grade experiment records for local, offline CTFPilot runs.
-
-Reference mechanisms (audited source, not copied code):
-- TransHarness native/*/construction/session.py: freeze code and input hashes
-  before candidate construction, then verify the frozen bytes.
-- FlashRSI core/snapshot.py and scripts/run_searchqa_experiment.py: content
-  addressed records and same-task paired bootstrap intervals.
-- FlashRSI _records.py: redact credential-bearing fields before persistence.
-
-A manifest has TWO identities on purpose:
-  benchmark_id  -- fixtures + evaluation configuration; must match before/after
-  manifest_id   -- benchmark + candidate code; identifies one concrete run
-Changing candidate code therefore does not make the benchmark incomparable,
-while silently changing a fixture or evaluation setting does.
-"""
+"""Evidence-grade experiment records for local, offline CTFPilot runs."""
 import hashlib
 import json
 import math
@@ -86,11 +72,7 @@ def _inside(root, path):
 
 
 def fingerprint_files(root, paths, benchmark_inputs=False):
-    """Hash an explicit file/directory scope; added and missing files matter.
-
-    Benchmark inputs exclude CTFPilot's documented runtime artifacts. Candidate
-    code scopes keep the default unfiltered behaviour.
-    """
+    """Hash an explicit file/directory scope; added and missing files matter."""
     root = os.path.abspath(root)
     found = {}
 
@@ -265,12 +247,7 @@ def load_run_record(path, require_pass=False):
 
 def paired_comparison(before, after, resamples=DEFAULT_RESAMPLES,
                       seed=DEFAULT_SEED):
-    """Compare identical task IDs with deterministic paired bootstrap + exact
-    McNemar binomial p-value. Scores may be booleans or finite numbers.
-
-    `before`/`after` are [{'task_id': ..., 'score': 0..1}, ...]. The caller
-    must not substitute aggregate rates: pairing is the evidence mechanism.
-    """
+    """Compare identical task IDs with deterministic paired bootstrap + exact McNemar binomial p-value."""
     if not isinstance(resamples, int) or isinstance(resamples, bool) or resamples < 100:
         raise ValueError("resamples must be an integer >= 100")
     if not before or not after:

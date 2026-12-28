@@ -1,28 +1,14 @@
-"""SOTA-style knowledge layer: case cards from writeups + relevance-scored recall.
-
-Design (grounded in the 2026-11 SOTA review):
-- Case cards (case-based units, cf. CASCADE / DomAgent): one per writeup,
-  carrying 识别信号 / 核心技术链 / 陷阱 / 可迁移模式 / 失败原因 / 一得.
-- Evidence pointers (WikiTrace): every case links back to its source writeup
-  so the model can descend for details when a card is not enough.
-- Relevance scoring (ArchOR / SKALOS): recall ranks by signal-token overlap
-  with the current challenge signature, not recency alone.
-- Idempotent lesson upsert: re-running rebuild-knowledge refreshes, never
-  duplicates (stable case id as source fingerprint), and self-prunes stale
-  case-card shadow rows (dead shadows + stale-category twins merged into
-  their live twin) [evolve-20261117-07].
-"""
+"""SOTA-style knowledge layer: case cards from writeups + relevance-scored recall."""
 import hashlib
 import json
 import os
 import re
 import time
+from functools import lru_cache
 
 from learn.writeup_learner import parse_writeup
 
-# Recall uses challenge evidence, not the card's display name. Otherwise a
-# different challenge's title can outrank the card whose signals match the
-# live query; the name remains available for display and evidence descent.
+# Recall uses challenge evidence, not the card's display name.
 CASE_TEXT_KEYS = ("signals", "chain", "pitfalls",
                   "transferable", "variants", "carrier", "attempts",
                   "distinct", "excludes")
@@ -32,8 +18,9 @@ REFINED_FIELDS = ("signals", "distinct", "excludes", "chain", "pitfalls",
                   "carrier", "attempts", "category", "category_inferred")
 
 
+@lru_cache(maxsize=4096)
 def tokenize(text):
-    """ASCII words (>=3) + CJK bigrams -- cheap lexical signature."""
+    """ASCII words (>=3) + CJK bigrams as a frozenset; memoised by text."""
     text = str(text or "")
     tokens = set()
     for w in re.findall(r"[A-Za-z0-9_]{3,}", text):
@@ -41,15 +28,27 @@ def tokenize(text):
     for run in re.findall(r"[\u4e00-\u9fff]+", text):
         for i in range(len(run) - 1):
             tokens.add(run[i:i + 2])
-    return tokens
+    return frozenset(tokens)
 
 
 def _case_text(c):
     return " ".join(str(c.get(k) or "") for k in CASE_TEXT_KEYS)
 
 
+_CASE_TOK_CACHE = {}
+
+
 def case_tokens(c):
-    return tokenize(_case_text(c))
+    """Token set of a case card, memoised per card object (text-guarded)."""
+    txt = _case_text(c)
+    hit = _CASE_TOK_CACHE.get(id(c))
+    if hit is not None and hit[0] == txt:
+        return hit[1]
+    if len(_CASE_TOK_CACHE) > 4096:
+        _CASE_TOK_CACHE.clear()
+    toks = tokenize(txt)
+    _CASE_TOK_CACHE[id(c)] = (txt, toks)
+    return toks
 
 
 def build_cases(writeups_dir):
@@ -134,11 +133,7 @@ def load_cases(engine_skill_dir):
 
 
 def merge_refined(cases, existing_jsonl_path):
-    """Preserve curated card fields across rebuilds (Zep-style: generation and
-    curation are separate stages). rebuild-knowledge regenerates cases from
-    the writeups; refined fields (rewritten signals / distinct / excludes,
-    Skill++-style) live in an overlay keyed by case id so re-running the
-    parser never clobbers curation."""
+    """Preserve curated card fields across rebuilds (Zep-style: generation and curation are separate stages)."""
     if not existing_jsonl_path or not os.path.exists(existing_jsonl_path):
         return cases
     old = {}
@@ -156,25 +151,14 @@ def merge_refined(cases, existing_jsonl_path):
     for c in cases:
         o = old.get(c["id"])
         if o:
-            # `created` participates in recency tie-breaks. A clone/copy can
-            # give every source file the same mtime; preserve the original
-            # value by stable case id so rebuilds do not silently rerank ties.
+            # `created` participates in recency tie-breaks.
             if o.get("created") is not None:
                 c["created"] = o["created"]
             for k in REFINED_FIELDS:
                 v = o.get(k, None)
                 if v is None:
                     continue
-                # booleans (e.g. category_inferred=False after human
-                # adjudication) are values -- copy whenever present; strings
-                # only when non-empty so empty overlays never clobber parses.
-                # evolve-20261116-13: 'category' is curated ONLY when the
-                # overlay row carries an adjudication (category_inferred
-                # False or absent). An inferred vote from an older parse is
-                # not curation and must follow the current parser, or parser
-                # fixes can never reach cases.jsonl (live precedent: the dfjk
-                # writeup's off-target crypto vote stayed locked across a
-                # rebuild that had already fixed the vote).
+                # booleans (e.g. category_inferred=False after human adjudication) are values -- copy whenever present; strings only when non-empty so empty overlays never clobber parses.
                 if k == "category" and o.get("category_inferred") is True:
                     continue
                 if isinstance(v, bool) or v:
@@ -183,14 +167,7 @@ def merge_refined(cases, existing_jsonl_path):
 
 
 def _eval_query_text(path):
-    """Query = the writeup's own 题面 description only. Deliberately excludes
-    the answer-side fields (signals/chain) AND the 附件/载体 lines: the
-    carrier line is the same-source text of the target card's own carrier
-    field, so keeping it made the eval rank a card against its own words
-    (lab leak probe 2026-11-13: 15/28 evaluable queries overlapped their own
-    card's carrier field >=80%). Production queries are built from the live
-    challenge signature, never from this writeup line, so dropping it makes
-    the eval honest without touching production behavior."""
+    """Query = the writeup's own 题面 description only."""
     with open(path, "r", encoding="utf-8", errors="replace") as f:
         t = f.read()
     parts = []
@@ -204,31 +181,7 @@ def _eval_query_text(path):
 
 
 def eval_retrieval(cases, writeups_dir, per_item=False):
-    """Held-out retrieval regression (固化版留出评测):
-    for each case build a query from its own writeup's 题面 description (minus
-    the case name tokens), then rank within the target's recorded category pool
-    using the production scorer (token overlap over CASE_TEXT_KEYS, recency
-    tiebreak -- category bonus is constant within a pool). Returns metrics
-    for the production ranker ('signal') and a recency-only reference.
-
-    [evolve-20261118-04 / rsi-123] per_item=True additionally returns
-    out["per_item"]: one row per evaluable query carrying the target card's
-    id/name/category and its signal/recency rank, so callers (the lab poison
-    probe) can compare rankings across a mutated KB instead of only the
-    aggregate top1/top3 -- the aggregate alone has a single-item resolution of
-    100/evaluable pp (5.3pp at evaluable=19) and cannot attribute a flat
-    delta to "insensitive metric" vs "dead payload channel" vs "poisoned
-    cards outside the evaluable set". Additive opt-in: per_item=False keeps
-    the returned dict byte-compatible for every existing caller.
-
-    [retrieval-cohort-v1] per_item=True also returns a deterministic cohort
-    identity. A case id is the stable query id (one held-out query per case);
-    query_sha256 hashes the canonical sorted scorer tokens after title-token
-    removal, not whitespace in the source Markdown. The cohort fingerprint
-    covers sorted query id + query hash + target id + category tuples. Thus a
-    changed/added/removed evaluable query is INCOMPARABLE, while adding an
-    ordinary distractor card remains a legitimate same-cohort ranking test.
-    """
+    """Held-out retrieval regression (固化版留出评测): for each case build a query from its own writeup's 题面 description (minus the case name tokens), then rank within the target's recorded category pool using the production scorer ..."""
     qs = []
     for c in cases:
         p = os.path.join(writeups_dir, c["source"])
@@ -242,16 +195,24 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
             qs.append((c, q, q_sha))
     ranks = {"signal": [], "recency": []}
     per = []
+    ctoks = {c["id"]: case_tokens(c) for c in cases}
+    by_cat = {}
+    for c in cases:
+        by_cat.setdefault(c.get("category"), []).append(c)
+    time_sorted = {k: sorted(v, key=lambda c: -float(c.get("created") or 0))
+                   for k, v in by_cat.items()}
+    all_time_sorted = sorted(cases, key=lambda c: -float(c.get("created") or 0))
     for target, q, q_sha in qs:
-        pool = [c for c in cases if c.get("category") == target.get("category")]
+        pool = by_cat.get(target.get("category")) or []
+        by_time = time_sorted.get(target.get("category"), all_time_sorted)
         if len(pool) < 2:
             pool = cases
-        scored = sorted(((len(q & case_tokens(c)), -float(c.get("created") or 0), c["id"])
+            by_time = all_time_sorted
+        scored = sorted(((len(q & ctoks[c["id"]]), -float(c.get("created") or 0), c["id"])
                          for c in pool), key=lambda x: (-x[0], x[1]))
         r = next(i for i, (_s, _t, cid) in enumerate(scored, 1)
                  if cid == target["id"])
         ranks["signal"].append(r)
-        by_time = sorted(pool, key=lambda c: -float(c.get("created") or 0))
         rr = next(i for i, c in enumerate(by_time, 1)
                   if c["id"] == target["id"])
         ranks["recency"].append(rr)
@@ -301,30 +262,7 @@ def rank_cases(cases, category, query_tokens, top_k=3):
 
 
 def _prune_case_shadows(store, cases):
-    """Prune pass appended to rebuild_lessons [evolve-20261117-07].
-
-    Root cause fixed: rebuild_lessons was upsert-only, so category
-    re-adjudication left stale-category twin rows (rsi-070: 54 twins)
-    and KB case removal left dead shadow rows (qwqsncx: 1) forever;
-    rsi-071 proved the mechanism and cleaned the stock by hand. This
-    pass makes rebuild-knowledge self-cleaning so the leak probe's
-    lessons dimensions stay 0 without bookkeeping surgery rounds.
-
-    Same three-way classification as lab/probes.py lesson_shadow_audit
-    (same predicates, same cid=0 case-card sentinel semantics):
-    - dead shadow (case id unparsable or no longer in the KB case set)
-      -> DELETE;
-    - stale category twin (id in KB, row category != KB current
-      verdict) with a live twin present -> merge hit_count/success_count
-      into the live twin, then DELETE (rsi-071 surgery predicates);
-    - live shadow -> keep. Conservative: a twin whose live twin is
-      missing is KEPT (it is the sole content carrier -- never lose
-      data to a prune).
-
-    Idempotent: a second run deletes/merges nothing. Single
-    transaction, commit last (rsi-071 finding (e): verify from a
-    separate process after commit). Returns (dead_removed, twins_merged).
-    """
+    """Prune pass appended to rebuild_lessons [evolve-20261117-07]."""
     kb = {c.get("id"): c for c in cases}
     rows = store.conn.execute(
         "SELECT id, category, when_to_use, hit_count, success_count "
@@ -357,11 +295,7 @@ def _prune_case_shadows(store, cases):
 
 
 def rebuild_lessons(store, cases):
-    """Upsert one lesson row per case (stable id -> idempotent re-runs),
-    then prune stale case-card shadows [evolve-20261117-07]: rebuild is
-    now refresh-only -- category re-adjudication and case removal are
-    both followed by self-cleanup instead of leaving twin/dead rows.
-    Returns (upserted, dead_removed, twins_merged)."""
+    """Upsert one lesson row per case (stable id -> idempotent re-runs), then prune stale case-card shadows [evolve-20261117-07]: rebuild is now refresh-only -- category re-adjudication and case removal are both followed by ..."""
     n = 0
     for c in cases:
         wtu = "case '%s': %s" % (c["id"], (c.get("signals") or c.get("name") or "")[:160])

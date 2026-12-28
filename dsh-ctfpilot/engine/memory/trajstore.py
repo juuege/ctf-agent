@@ -1,18 +1,8 @@
-"""Trajectory store (SQLite): every attempt, error and outcome is recorded so
-later challenges can recall similar problems/failures (case-based learning).
-
-Grounding:
-- CTF-Dojo (arXiv 2508.18370): training on 486 execution-verified
-  trajectories gave up to +11.6% absolute on CTF benchmarks.
-- TermiAgent (arXiv 2509.09207): located memory activation beats naive RAG.
-We store the *location* (category + error class + technique) with each record
-so recall is precise.
-"""
+"""Trajectory store (SQLite): every attempt, error and outcome is recorded so recall, fixations and metrics learn from real history."""
 import json
 import os
 import sqlite3
 import time
-
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS challenges (
@@ -57,29 +47,15 @@ CREATE TABLE IF NOT EXISTS ctf2_sessions (
 );
 """
 
-
 class TrajStore:
     def __init__(self, db_path, trial_tag=None):
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
         self.conn = sqlite3.connect(db_path)
-        # [ablation 2026-12-01] 消融运行的进程级轨迹标记：ablation 协议经
-        # $env:CTFPILOT_TRIAL_TAG='trial:vid:rN' 启动时把本进程全部 attempts
-        # 打上标记，report 时按标记物理聚合 tokens/steps/flag（agent 不可虚报）。
-        # trial_tag=None 时回落读环境变量；显式传空串可关闭标记。
+        # [ablation 2026-12-01] 消融运行的进程级轨迹标记：协议经 CTFPILOT_TRIAL_TAG 环境变量启动时给本进程全部 attempts 打标。
         if trial_tag is None:
             trial_tag = os.environ.get("CTFPILOT_TRIAL_TAG", "") or ""
         self.trial_tag = str(trial_tag or "")
-        # evolve-20261116-14: per-row commit was the dominant write cost
-        # (audit 2022-xhlj-web-real_ez_node: 18.6s of a 60.7s unsolved solve
-        # spent in conn.commit fsync for 4378 fast-phase rows; microbench
-        # 9.3ms/row under the default DELETE+FULL pairing). WAL +
-        # synchronous=NORMAL keeps per-row commit semantics intact (every
-        # log_attempt still commits its own transaction, deep-loop single-row
-        # incremental commits untouched per the evolve-14 retain clause) while
-        # removing the fsync from the commit hot path. Process crashes lose
-        # nothing committed (WAL recovery on next open); only an OS power
-        # loss may drop the tail of un-checkpointed WAL frames -- acceptable
-        # for a regenerable observation log, never for challenge outcomes.
+        # evolve-20261116-14: WAL + synchronous=NORMAL removes the fsync from the per-row commit hot path.
         try:
             self.conn.execute("PRAGMA journal_mode=WAL")
             self.conn.execute("PRAGMA synchronous=NORMAL")
@@ -90,11 +66,7 @@ class TrajStore:
         self.conn.commit()
 
     def _ensure_columns(self):
-        """Idempotent migration: lessons gains tags / hit_count / success_count /
-        last_used so that recall quality and fixation triggers become measurable
-        instead of vibes. attempts gains cost_tokens so the cost axis (token /
-        work-volume accounting) is a first-class gateable metric (evolve-20261116-05).
-        """
+        """Idempotent migration: adds the lessons tags/hit_count/success_count/last_used and attempts cost_tokens/trial_tag columns when missing."""
         cols = {r[1] for r in self.conn.execute("PRAGMA table_info(lessons)").fetchall()}
         for col, ddl in (("tags", "TEXT DEFAULT ''"),
                          ("hit_count", "INTEGER DEFAULT 0"),
@@ -137,13 +109,7 @@ class TrajStore:
                 "flag": row[3], "when": row[4]}
 
     def find_replay_prior(self, name, dir_path, flag, exclude_cid):
-        """[evolve-20261117-43 / rsi-114] production replay-guard query
-        (rsi-111 lesson, live row 964): the earliest ALREADY-CREDITED row
-        carrying the exact same (name, dir_path, flag) triple, excluding
-        the live row itself. None = this credit is fresh (first solve, a
-        different directory, a different flag, or an adjudicated-away
-        prior) and must pass through untouched. Read-only: the caller
-        decides what to do with the hit."""
+        """[evolve-20261117-43 / rsi-114] Production replay-guard query: earliest already-credited row with the same (name, dir_path, flag)."""
         if not flag:
             return None
         row = self.conn.execute(
@@ -157,13 +123,7 @@ class TrajStore:
     def log_attempt(self, cid, phase, detector, detail, success, flag=None,
                     error_class=None, evidence=None, cost_tokens=0,
                     trial_tag=None, commit=True):
-        """cost_tokens: work-volume accounting for this attempt (LLM tokens when
-        the channel reports usage; 0 for native/offline compute). It is the
-        environment-normalized cost axis -- same trajectory, same number, no
-        wall-clock noise.
-        trial_tag: ablation marker; None = process default (self.trial_tag).
-        [ablation] 消融报告据此聚合 SUM(cost_tokens)/COUNT(*) 物理指标，
-        因此标记列是成本轴之外的第二条机器口征记录面。"""
+        """cost_tokens: work-volume accounting for this attempt; trial_tag: ablation marker (None = process default)."""
         tag = trial_tag if trial_tag is not None else self.trial_tag
         self.conn.execute(
             "INSERT INTO attempts(challenge_id, ts, phase, detector, detail, success, flag, error_class, evidence, cost_tokens, trial_tag) "
@@ -176,9 +136,7 @@ class TrajStore:
             self.conn.commit()
 
     def retract_attempts_by_flag(self, cid, flag):
-        """Provenance retraction (raw-echo gate): mark rows that credited
-        `flag` as failed so the failure profile / detector stats are not
-        polluted by cheat echoes. Returns the number of retracted rows."""
+        """Provenance retraction (raw-echo gate): mark rows that credited `flag` as failed."""
         if not flag:
             return 0
         cur = self.conn.execute(
@@ -201,9 +159,7 @@ class TrajStore:
         return s[:50]
 
     def add_lesson(self, cid, category, technique, when_to_use, snippet, tags="", commit=True):
-        """Upsert by (category, technique, source): repeat solves refresh
-        ts/evidence instead of appending duplicate rows. `tags` is a JSON string
-        of structured labels (识别信号/陷阱类型/可迁移模式/变体预测)."""
+        """Upsert by (category, technique, source): repeat solves refresh ts/evidence instead of appending duplicates."""
         rows = self.conn.execute(
             "SELECT id, when_to_use FROM lessons WHERE category=? AND technique=?",
             (category, technique)).fetchall()
@@ -232,13 +188,7 @@ class TrajStore:
             self.conn.commit()
 
     def record_confirmed_win(self, name, category, dir_path, mode, summary, flag):
-        """Atomically record one platform-confirmed win.
-
-        BEGIN IMMEDIATE serializes cross-process check+insert. Only the latest
-        non-learn row can satisfy idempotency: an older win followed by a failed
-        or different-flag replay must not leave the visible ledger unsolved.
-        Every challenge/attempt/lesson/stat write commits once or rolls back.
-        """
+        """Atomically record one platform-confirmed win."""
         try:
             self.conn.execute("BEGIN IMMEDIATE")
             latest = self.conn.execute(
@@ -266,11 +216,7 @@ class TrajStore:
             raise
 
     def bump_success_by_ids(self, lesson_ids):
-        """Recall-effectiveness accounting: a lesson present in the retrieval
-        context when the challenge got SOLVED is evidence the card works.
-        Previously success_count could never move for case cards (their
-        technique is 'case:<name>', which never equals a detector name), so
-        the fixation trigger only ever counted re-use, not verified value."""
+        """Recall-effectiveness accounting: bump success_count for recalled case-card lessons."""
         ids = [int(i) for i in (lesson_ids or []) if i]
         if not ids:
             return 0
@@ -281,20 +227,11 @@ class TrajStore:
         return cur.rowcount
 
     def recall_lessons(self, category, top_k=3, query_tokens=None):
-        """Writeup-quality lessons only (snippet or tags non-empty): bare auto
-        solve records ("worked on ...", snippet='') stay out of recall but
-        remain countable via fixation_candidates(). One entry per technique;
-        every returned entry gets hit_count+1 (取用即计数).
-
-        SOTA scoring (ArchOR/SKALOS-style): when query_tokens are given (the
-        current challenge's signal signature), rank by token overlap over
-        when_to_use+snippet+tags instead of recency alone."""
+        """Writeup-quality lessons only (snippet or tags non-empty), ranked by token overlap when query_tokens are given."""
         return self._recall_impl([category], top_k, query_tokens)
 
     def recall_lessons_multi(self, categories, top_k=3, query_tokens=None):
-        """Domain-level recall (evolve-20261201-01): one call over ALL
-        categories of a taxonomy domain ([evolve-20261201-01] 领域→题型
-        两级体系的领域聚合召回)，同一打分/去重/计数语义。"""
+        """Domain-level recall: one call over ALL categories of a taxonomy domain (same scoring as recall_lessons)."""
         cats = [c for c in (categories or []) if c]
         if not cats:
             return []
@@ -338,9 +275,7 @@ class TrajStore:
         return out
 
     def fixation_candidates(self, min_count=3):
-        """Techniques whose recall-hits + solve-successes reached min_count.
-        This is the data-driven trigger for the 固化环 (经验第二次出现就该是
-        工具) -- replaces "感觉被反复取用"."""
+        """Techniques whose recall-hits + solve-successes reached min_count."""
         rows = self.conn.execute(
             "SELECT category, technique, SUM(COALESCE(hit_count,0)), "
             "SUM(COALESCE(success_count,0)), COUNT(*), MAX(ts) "
@@ -392,10 +327,7 @@ class TrajStore:
                 for r in rows]
 
     def error_breakdown(self):
-        """Failure profile for `stats`: attempts grouped by the v2 error
-        taxonomy (exec:* / semantic:*), successes kept separate so a class
-        with many successes (e.g. exec:ok misses) is not confused with
-        failure modes."""
+        """Failure profile for `stats`: attempts grouped by the v2 error class."""
         rows = self.conn.execute(
             "SELECT error_class, COUNT(*), SUM(success) FROM attempts "
             "WHERE error_class<>'' GROUP BY error_class ORDER BY COUNT(*) DESC"
@@ -403,11 +335,7 @@ class TrajStore:
         return {r[0]: {"count": r[1], "success": r[2] or 0} for r in rows}
 
     def cost_stats(self):
-        """Cost axis for the solve-mode ledger (learn imports excluded, same
-        口径 as dashboard/metrics). Returns token totals + per-solve means and
-        the attempt-count work volume, so gating can use tokens when reported
-        and attempt volume as the fallback currency. Zero-cost solved
-        challenges are the native fast-path share -- real time, zero tokens."""
+        """Cost axis for the solve-mode ledger (learn imports excluded), from attempts.cost_tokens."""
         rows = self.conn.execute("""
             SELECT COUNT(DISTINCT c.id), SUM(a.cost_tokens), COUNT(*)
             FROM attempts a JOIN challenges c ON a.challenge_id = c.id
@@ -505,11 +433,7 @@ class TrajStore:
 
     # ---------- enhanced recall (v0.8.0) ----------
     def recall_negative(self, category, top_k=3):
-        """Negative recall: return techniques that FAILED on similar challenges.
-
-        Prevents repeating known dead ends. Source: attempts with success=0
-        joined to lessons in the same category.
-        """
+        """Negative recall: return techniques that FAILED on similar challenges."""
         rows = self.conn.execute(
             "SELECT DISTINCT l.technique, l.when_to_use, a.error_class, a.detail "
             "FROM lessons l JOIN attempts a ON l.challenge_id = a.challenge_id "
@@ -533,10 +457,7 @@ class TrajStore:
         return out
 
     def recall_cross_domain(self, categories, top_k=3):
-        """Cross-domain recall: when primary domain returns empty, fallback
-        to related domains. Web → forensics/reverse (many CTF web challenges
-        overlap with forensics).
-        """
+        """Cross-domain recall: fallback lessons from related categories when the primary domain is empty."""
         cats = [c for c in (categories or []) if c]
         if not cats:
             return []
@@ -561,12 +482,7 @@ class TrajStore:
 
     def recall_progressive(self, category, query_tokens=None, round_num=1,
                            top_k=5):
-        """Progressive recall: round 1 gives broad hints, round 2 gives
-        specific techniques based on probe results.
-
-        Round 1: sort by recency, broad overview.
-        Round 2+: sort by query token overlap, specific techniques.
-        """
+        """Progressive recall: round 1 gives broad hints, round 2+ narrows by prior progress tokens."""
         rows = self.conn.execute(
             "SELECT id, category, technique, when_to_use, snippet, tags, ts "
             "FROM lessons WHERE category=? AND (snippet<>'' OR tags<>'') "

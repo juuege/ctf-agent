@@ -20,9 +20,7 @@
       "powershell -c",
       "iwr "
     ],
-    "allowed_executables": [
-      "python"
-    ],
+    "allowed_executables": ["python", "node"],
     "shell_timeout_s": 60,
     "max_output_chars": 20000
   },
@@ -53,6 +51,7 @@
   "ctf2": {
     "base_url": "https://ctf2.dasctf.com/api/open/v1/user",
     "token_env": "CTF2_AGENT_TOKEN",
+    "token": "",
     "timeout_s": 30,
     "max_response_chars": 20000
   }

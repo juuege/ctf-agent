@@ -1,21 +1,4 @@
-"""Dup-4th-hole regression set -- run with the project python:
-
-    python -X utf8 tests/test_dedup_fp.py [--force]
-
-Covers (engine/dedup-attach-fingerprint-v1, chain entry 10):
-  - every verified same-challenge repackaging pair must hit is_dup_dir
-  - distinct challenges sharing only environment files (libc, docker
-    boilerplate) must NOT hit (FP_EXCLUDE: libc*/ld-*, ctf.xinetd,
-    docker-entrypoint.sh, deploy/flag/readme/...)
-  - full-tree pair scan of ctf-feed: content-fingerprint collisions
-    must be exactly the known same-challenge set (catches both false
-    negatives in dedup and new template files needing FP_EXCLUDE)
-  - constructed re-packaging is blocked; constructed fresh content passes
-
---force rebuilds the fps index (slow: md5s the whole ctf-feed tree);
-the default fast path relies on load_index() self-seeding the fps
-section when missing.
-"""
+"""Dup-4th-hole regression set -- run with the project python: python -X utf8 tests/test_dedup_fp.py [--force] Covers (engine/dedup-attach-fingerprint-v1, chain entry 10): - every verified same-challenge repackaging pair ..."""
 import os
 import shutil
 import sys
@@ -46,11 +29,7 @@ KNOWN_SAME = {
     frozenset(("2024-dfjk-Misc", "2024-dfjk__简历")),               # default.a
     frozenset(("2025-jksn-quals__MORSE", "2025-jksn-quals-attachments726")),  # shenmi.wav
     frozenset(("2025-jswa-misc2", "2025-jswa__misc2")),             # uuid.png
-    # evolve-11 round (2026-11-16 23:2x): 12 more md5-verified same-
-    # content pairs surfaced by the full-tree pair scan -- whole-repo /
-    # merged-bag pulls vs their component singles (zip-inner folding
-    # collides them exactly as designed), plus one cross-name
-    # republication and one source-side mislabeled bundle.
+    # evolve-11 round (2026-11-16 23:2x): 12 more md5-verified same- content pairs surfaced by the full-tree pair scan -- whole-repo / merged-bag pulls vs their component singles (zip-inner folding collides them exactly as ...
     frozenset(("2023-NISA2023-capabilities__capabilities",
                "CTF-Archives_NSSCTF-Round12-ability__ability")),     # repo.zip inners
     frozenset(("2024-ShuXinCup-sjaq-西部赛区", "2024-ShuXinCup-sjaq__BabyRSA")),

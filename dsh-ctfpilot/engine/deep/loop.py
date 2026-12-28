@@ -1,11 +1,4 @@
-"""Deep path: hypothesis -> action -> observation -> diagnosis -> retry.
-
-Context segmentation (cf. RAISE 2026 "context segmentation" paper, which
-solved 18.52% of tasks that plain agentic execution failed): the LLM never
-sees raw full history; it sees a bounded context = challenge summary +
-skill card + recalled lessons + a compact "already tried" list. The full raw
-trace lives in SQLite, not in the prompt.
-"""
+"""Deep path: hypothesis -> action -> observation -> diagnosis -> retry."""
 from core.sandbox import SandboxViolation
 from fastpath.detectors import Attempt
 from fastpath import detectors as fp
@@ -15,31 +8,14 @@ import os as _os
 
 
 def _dir_signature(chall_dir):
-    """File-set signature for the mock wrap-around guard: (relpath, size,
-    mtime) of every real challenge file, sorted. Engine-owned bookkeeping
-    (_ctfpilot* scratch files, __pycache__, .temp) is excluded so solve
-    bookkeeping writes cannot defeat the guard; unpack products
-    (_extracted/...) ARE included -- newly produced inputs legitimately
-    justify a re-sweep round.
-
-    Evidence for the guard (2026-11-16 feed round, 2022-xhlj-web-real_ez_node
-    127.1s / 12 deep steps, steps 5-11 repeated steps 0-6 verbatim):
-    trajectory store shows 0/187,906 successes for repeated strategy runs
-    ("same strategy failed earlier then succeeded" count: 0). Wrap-around
-    only pays when the unpack strategy produced new files; the planner
-    comment says so but never checked. The guard encodes that missing
-    check.
-    """
+    """File-set signature for the mock wrap-around guard: (relpath, size, mtime) of every real challenge file, sorted."""
     sig = []
     for root, dirs, fs in _os.walk(chall_dir):
         dirs[:] = [d for d in dirs if d not in ("__pycache__", ".temp")]
         for fn in fs:
             if fn.startswith("_ctfpilot"):
                 continue
-            # [evolve-20261117-11] wrapper redirection (.solve.log/.solve.err)
-            # grows DURING solve; keeping it in the signature makes the
-            # signature never repeat, silently defeating this wrap-around
-            # guard (live: sizes/mtimes change every stat on every round).
+            # [evolve-20261117-11] wrapper redirection (.solve.log/.solve.err) grows DURING solve; keeping it in the signature makes the signature never repeat, silently defeating this wrap-around guard (live: sizes/mtimes change ...
             if fn in (".solve.log", ".solve.err"):
                 continue
             p = _os.path.join(root, fn)
@@ -56,22 +32,9 @@ def _dir_signature(chall_dir):
 def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
                   llm, store, cid, cfg, log, brain="auto", benchmark=False,
                   fast_done=False, reject_flag=None):
-    """Returns (flag or None, attempts).
-
-    fast_done: True when this solve already ran run_fast_path on the very
-    same chall_dir + files list (do_solve mode=auto). The deep Strategy 0
-    quick pass then SKIPS its rerun: deterministic detectors on identical
-    inputs return identical results, so the rerun only duplicated work and
-    db rows (measured 2026-11-16 feed round on 2022-xhlj-web-real_ez_node:
-    quick pass cost 42.3s exec + 18.3s row inserts per unsolved challenge,
-    with 28/28 historical deep-pre successes all explained by same-solve
-    fast-phase successes). mode=deep keeps the quick pass as its only
-    fastpath carrier.
-    """
+    """Returns (flag or None, attempts)."""
     attempts = []
-    # Placeholder/raw-echo candidates already refused by the provenance
-    # callback. Kept per solve so a repeat hit in a later step (same string
-    # printed again by a different recon strategy) does NOT end the loop.
+    # Placeholder/raw-echo candidates already refused by the provenance callback.
     rejected = set()
     budget = cfg.get("budget", {})
     max_steps = int(budget.get("max_deep_steps", 12))
@@ -86,10 +49,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
     lessons = store.recall_lessons(routing["category"],
                                    int(cfg.get("memory", {}).get("recall_top_k", 3)),
                                    query_tokens=qtokens)
-    # Recall-effectiveness accounting (口径修正 2026-11-16): keep the ids of
-    # every lesson that entered the context, so a SOLVE credits them with
-    # success_count. Without this, case cards ('case:<name>' technique) never
-    # matched bump_success(category, detector) and success_count stayed 0.
+    # Recall-effectiveness accounting (口径修正 2026-11-16): keep the ids of every lesson that entered the context, so a SOLVE credits them with success_count.
     recalled_ids = set()
 
     def _track(ls):
@@ -97,11 +57,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
 
     _track(lessons)
 
-    # Strategy 0: rerun fast path -- but only when this solve has not run
-    # the fastpath yet (mode=deep). In mode=auto do_solve already ran the
-    # identical detector chain on identical inputs; a rerun is pure
-    # duplicate work and duplicate db rows (single-variable change,
-    # 2026-11-16 feed round).
+    # Strategy 0: rerun fast path -- but only when this solve has not run the fastpath yet (mode=deep).
     if not fast_done:
         flag, fast_attempts = fp.run_quick_pass(chall_dir, files, checker)
         for a in fast_attempts:
@@ -109,9 +65,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
             store.log_attempt(cid, "deep-pre", a.detector, a.detail, a.success, a.flag)
         if flag:
             if reject_flag is not None and reject_flag(flag):
-                # mode=deep has no do_solve fast phase ahead of this loop,
-                # so the quick pass is the first raw-echo face. Refuse here
-                # and keep going instead of returning a placeholder flag.
+                # mode=deep has no do_solve fast phase ahead of this loop, so the quick pass is the first raw-echo face.
                 rejected.add(flag)
                 for a in fast_attempts:
                     if a.flag == flag:
@@ -132,23 +86,14 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
 
     tried = []
     fails_in_row = 0
-    # Semantic-layer state (error taxonomy v2): observation fingerprints and
-    # action-source keys already seen in THIS challenge, so repeat work /
-    # ladder cycling / sleeping become visible in the failure profile.
+    # Semantic-layer state (error taxonomy v2): observation fingerprints and action-source keys already seen in THIS challenge, so repeat work / ladder cycling / sleeping become visible in the failure profile.
     seen_fps = set()
     seen_action_keys = set()
-    # Mock wrap-around guard state: action_key -> dir signature at its last
-    # run. Mock brain cycles a fixed strategy ladder regardless of progress;
-    # when the ladder wraps onto an already-run strategy AND the challenge
-    # dir is unchanged, every remaining step of this round would repeat
-    # identical inputs on deterministic detectors. LLM brains are exempt
-    # (their actions are not a fixed ladder and the tried-list feeds back).
+    # Mock wrap-around guard state: action_key -> dir signature at its last run.
     strategy_sig = {} if brain == "mock" else None
     for step in range(max_steps):
         tried_summary = "\n".join("- %s" % t for t in tried[-12:]) or "(nothing)"
-        # JIT re-retrieval (JitSkill zero-training approximation): refresh
-        # lessons every 4 steps or after 2 consecutive failures, folding the
-        # current hypotheses / excluded paths into the query signature.
+        # JIT re-retrieval (JitSkill zero-training approximation): refresh lessons every 4 steps or after 2 consecutive failures, folding the current hypotheses / excluded paths into the query signature.
         if step > 0 and qtokens is not None and (step % 4 == 0 or fails_in_row >= 2):
             try:
                 from knowledge import tokenize as _tok
@@ -163,9 +108,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
         context = planner.build_context(chall_name, routing, tried_summary,
                                         lessons, "flag{...} style")
         if benchmark:
-            # Unattended loop (solve --benchmark): a human is never on the
-            # other side. Planner asks ("user looks at the image") would hang
-            # the run, so they degrade to scripted evidence or are skipped.
+            # Unattended loop (solve --benchmark): a human is never on the other side.
             context += ("\nUNATTENDED BENCHMARK MODE: no user is present. Do "
                         "not output any action that requires user "
                         "interaction. Instead of asking the user to look at "
@@ -181,10 +124,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
             store.log_attempt(cid, "plan", "planner", err, False, error_class="planner-empty")
             break
 
-        # Explicit giveup handling. v0.1 crash: a giveup action has no "cmd",
-        # so the exec branch below did action["cmd"] -> KeyError -> the whole
-        # solve crashed with a traceback. Now it exits cleanly with a
-        # budget-aware class (premature vs honest surrender).
+        # Explicit giveup handling.
         if action.get("action") == "giveup":
             reason = (action.get("reason") or "").strip()[:300]
             ec = giveup_class(step, max_steps)
@@ -196,11 +136,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
 
         strategy = action.get("_strategy") or action.get("_brain", "llm") + "-action"
 
-        # Mock wrap-around guard (single-variable change, 2026-11-16):
-        # skip-and-stop when the mock ladder wraps onto a strategy already
-        # run against an unchanged file set. This is the missing check the
-        # planner comment promised ("re-run recon so newly produced files
-        # get scanned") -- it fires only when NO new files were produced.
+        # Mock wrap-around guard (single-variable change, 2026-11-16): skip-and-stop when the mock ladder wraps onto a strategy already run against an unchanged file set.
         if strategy_sig is not None:
             guard_key = _action_key(action)
             if guard_key:
@@ -240,10 +176,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
         err_class = classify_error(result)
         out_text = result.get("stdout", "") + "\n" + result.get("stderr", "")
         found = checker.find(out_text)
-        # Taxonomy v2: exec-level err_class drives the diagnosis hints;
-        # the stored error_class is the final dual-layer classification
-        # (register the fingerprints AFTER classifying so the first
-        # occurrence of anything is never a "repeat").
+        # Taxonomy v2: exec-level err_class drives the diagnosis hints; the stored error_class is the final dual-layer classification (register the fingerprints AFTER classifying so the first occurrence of anything is never a ...
         fp_obs = fingerprint(out_text)
         akey = _action_key(action)
         eclass = final_class(err_class,
@@ -265,13 +198,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
 
         if found:
             if found in rejected:
-                # The same refused string resurfaced in a later step's output
-                # (recon strategies overlap). Treat as not-found, never as a
-                # reason to stop: the loop still owns its remaining budget.
-                # The attempt row was logged as success just above, so undo
-                # both the in-memory credit and the stored row -- otherwise a
-                # placeholder would leave success=1 rows behind while the
-                # challenge itself stays NOT SOLVED.
+                # The same refused string resurfaced in a later step's output (recon strategies overlap).
                 attempts[-1].success = False
                 attempts[-1].flag = None
                 store.retract_attempts_by_flag(cid, found)
@@ -280,10 +207,7 @@ def run_deep_loop(chall_name, chall_dir, routing, files, checker, sandbox,
                 fails_in_row += 1
                 continue
             if reject_flag is not None and reject_flag(found):
-                # Provenance spoke: this candidate is a raw echo (e.g. an
-                # env placeholder such as FLAG in docker-compose). The
-                # callback already logged + retracted it in the store, so
-                # only the in-memory attempt and the loop state remain.
+                # Provenance spoke: this candidate is a raw echo (e.g. an env placeholder such as FLAG in docker-compose).
                 attempts[-1].success = False
                 attempts[-1].flag = None
                 rejected.add(found)

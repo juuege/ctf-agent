@@ -1,10 +1,4 @@
-"""Challenge triage / router.
-
-Stage 1 (deterministic, free): file inventory + magic bytes + extension
-fingerprints -> category + confidence + evidence.
-Stage 2 (optional): LLM confirms or overrides using a compact text preview.
-Category drives which skill card the deep path loads.
-"""
+"""Challenge triage / router."""
 import os
 import re
 
@@ -47,41 +41,10 @@ TEXT_HINTS = [
     (r"(sqlite|mysql|postgres)", "web"),
 ]
 
-# [evolve-20261117-11] Wrapper redirection byproducts: the feed/arena skill
-# templates redirect solve stdout/stderr into these fixed names INSIDE the
-# challenge dir. They are runtime artifacts, never challenge input. Scanning
-# them burns attempts (live: 2026-LanqiaoCup-Finals ~25/71 attempts on
-# .solve.log, 2024-dfjk-Pwn a whole caesar/xor batch + ext=.log vote dragged
-# a pwn-family dud to forensics) and their ext=.log entry pollutes the
-# category evidence. Every observation face must exclude them; the name set
-# is exact on purpose -- a challenge shipping a file literally named
-# .solve.log would still be honored by a rename, and over-broad prefixes
-# risk eating real attachments.
+# [evolve-20261117-11] Wrapper redirection byproducts: the feed/arena skill templates redirect solve stdout/stderr into these fixed names INSIDE the challenge dir.
 WRAPPER_BYPRODUCTS = frozenset({".solve.log", ".solve.err"})
 
-# [evolve-20261117-19 / rsi-089] Archive-member carrier inspection. RED
-# (live, this feed round): 2023-ISCC-Group-stage-match-PWN私地附件 -- a
-# zip whose members are register (ELF64 EXEC) + libc.so.6 (glibc 2.27)
-# -- routed misc conf=0.75 on zip magic/ext votes alone, because the
-# carrier's MEMBERS are invisible to every observation face (inventory
-# prunes _extracted/ by anti-self-solve design, and no face ever opens the
-# archive). Every remote-pwn attachment archive in the source family
-# (libc-shipping pwn zips) therefore misattributes to misc, corrupting
-# the fixation-family accounting (bump_success is keyed by category) and
-# the deep-path card alignment. Fix: ONE new read-only face -- list the
-# members of stdlib-readable archives (zipfile / tarfile), and when a
-# SMALL archive (<= ARCHIVE_MEMBER_CAP members) carries BOTH a libc/ld
-# shared object AND a non-lib ELF binary, vote pwn with
-# PWN_CARRIER_VOTE: weight 4 must clear the archive's own misc votes
-# (magic 2 + ext 1) outright, no tie-break luck. Guards, each with a
-# live fixture: member count (a /lib dump or image-layer tarball never
-# votes), lib-alone never votes (a pure-lib archive is a library set,
-# not a challenge binary), the ELF member must not itself be the lib
-# (name-checked), ELF is verified by CONTENT (4-byte magic), any read
-# error degrades to no vote (corrupted carriers unchanged). rar/7z have
-# no stdlib reader -- documented no-op this round. A standalone reverse
-# crackme zip (ELF member, NO lib member) stays misc: single-variable
-# scope, that family is a separate candidate.
+# [evolve-20261117-19 / rsi-089] Archive-member carrier inspection.
 ARCHIVE_MEMBER_CAP = 12
 PWN_CARRIER_VOTE = 4
 _LIB_MEMBER_RE = re.compile(r"(^|/)(libc\.so|ld-[a-z0-9._-]*\.so)",
@@ -151,24 +114,10 @@ def sniff_magic(path):
 
 
 def inventory(chall_dir, max_files=50):
-    """Return list of file records with basic typing info.
-
-    Engine scratch spaces (_extracted/, _extract/, .temp/, __pycache__/) are
-    pruned so a rerun does not "solve" by reading its own previous extraction
-    residue."""
+    """Return list of file records with basic typing info."""
     files = []
     for root, dirs, names in os.walk(chall_dir):
-        # [evolve-20261117-21 / rsi-091] _extract/ is the LEGACY extraction
-        # dir name (pre-_extracted era); a production dir still carries it
-        # (2023-Bluehat-Quals-pwn: _extract/heapSpary/{libc.so.6,main} +
-        # _extract/takeway/takeway, byte-identical to its _extracted
-        # siblings). Incumbent RED: the residue fed every observation face
-        # as if it were original attachments -- 3 magic=elf votes and a
-        # 2.26MB libc entered the router evidence AND the solve input list
-        # (do_solve feeds routing["files"] to both channels), so every
-        # rerun re-processed stale engine output. Name-exact like
-        # _extracted: a challenge shipping a real attachment named
-        # _extract keeps it by a rename.
+        # [evolve-20261117-21 / rsi-091] _extract/ is the LEGACY extraction dir name (pre-_extracted era); a production dir still carries it (2023-Bluehat-Quals-pwn: _extract/heapSpary/{libc.so.6,main} + _extract/takeway/takeway
         dirs[:] = [d for d in dirs if d not in
                    ("_extracted", "_extract", ".temp", "__pycache__")]
         for name in names:
@@ -224,11 +173,7 @@ def route(chall_dir, llm=None):
                     vote(cat, 2, "content hint in %s" % f["path"])
                     break
 
-    # [evolve-20261117-19 / rsi-089] archive-member pwn-carrier vote:
-    # small zip/tar carriers shipping BOTH a libc/ld shared object and a
-    # non-lib ELF binary are the remote-pwn attachment pattern (see the
-    # block comment at the helper definitions). One vote per archive,
-    # guards inside.
+    # [evolve-20261117-19 / rsi-089] archive-member pwn-carrier vote: small zip/tar carriers shipping BOTH a libc/ld shared object and a non-lib ELF binary are the remote-pwn attachment pattern (see the block comment at the ...
     for f in files:
         if f["magic"] not in ("zip", "gzip") \
                 and not f["abs"].lower().endswith((".tar", ".tgz",
@@ -245,14 +190,7 @@ def route(chall_dir, llm=None):
                 and _member_is_elf(f["abs"], n, f["magic"])]
         if not elfs:
             continue
-        # [evolve-20261117-22 / rsi-092] A carrier archive's OWN opaque-zip
-        # misc votes (magic 2 + ext 1) are superseded by its members: the
-        # file is a pwn attachment container, not an opaque misc blob.
-        # Live RED (rsi-091 pool diff): 2023-Bluehat-Quals-pwn ships two
-        # zips, one of them a carrier -- misc 6 (2 zips x 3) beat pwn 4,
-        # so the dir routed misc even after the residue votes were pruned.
-        # Remove exactly THIS archive's own misc contributions; every other
-        # archive keeps its votes (the subtraction is per-file, not global).
+        # [evolve-20261117-22 / rsi-092] A carrier archive's OWN opaque-zip misc votes (magic 2 + ext 1) are superseded by its members: the file is a pwn attachment container, not an opaque misc blob.
         _drop = 0
         if {"zip": "misc", "gzip": "misc"}.get(f["magic"]) == "misc":
             _drop += 2

@@ -1,22 +1,4 @@
-"""Arena: the competition question bank (arena 题库).
-
-Turns "challenges lying around" into a ranked, difficulty-stratified practice
-set so improvement is measurable per category (竞技场练兵).
-
-Design:
-  - registry.json records every registered challenge: name, category,
-    source (pool / gh / local), difficulty tier, stats {solves, fails}.
-  - difficulty tiers are DATA-DRIVEN (never vibes):
-      easy   : triage confidence >= 0.8 AND fast-path-solved at least once
-      hard   : never solved OR solved only after deep retries
-      normal : everything else
-    tiers recompute on every `arena stats`; manual override (--tier) wins.
-  - scoring is per-category win-rate over arena attempts plus an overall
-    accuracy; the arena ledger stays separate from production attempts so
-    training data never pollutes the real trajectory store.
-
-Everything offline, stdlib only, idempotent. Ledger lives under skills/arena/.
-"""
+"""Arena: the competition question bank (arena 题库)."""
 import json
 import os
 import time
@@ -105,12 +87,7 @@ def recompute_tiers(root=None):
 
 def record_result(name, category, solved, tier, fast_solved,
                   root=None, log=print, time_s=None, cost_tokens=None):
-    """Feed one arena solve outcome back into the registry (+attempts.jsonl).
-    The production trajectory store is NOT touched -- arena data is practice
-    data; recall/lessons only come from real solves.
-    time_s / cost_tokens (evolve-20261116-05): optional practice clock and
-    token cost for the cost axis; recorded only when provided, so old
-    ledger rows stay valid."""
+    """Feed one arena solve outcome back into the registry (+attempts.jsonl)."""
     p = paths(root)
     reg = load_registry(p["registry"])
     hit = None
@@ -141,9 +118,7 @@ def record_result(name, category, solved, tier, fast_solved,
 
 
 def leaderboard(root=None, top=12):
-    """Per-category + overall practice metrics from the arena registry.
-    Cost/clock means (evolve-20261116-05) come from ledger rows that carry
-    them; rows without time/cost are excluded from the mean, never imputed."""
+    """Per-category + overall practice metrics from the arena registry."""
     p = paths(root)
     reg = load_registry(p["registry"])
     cats = {}

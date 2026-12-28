@@ -1,11 +1,5 @@
 # -*- coding: utf-8 -*-
-"""题库精炼交付数据面：全库题目目录与产物档案。
-
-目录查询直接基于 metrics.LATEST_CTE，在 SQLite 内筛选/分页，不再复用
- dashboard 的最近 200 题投影。drill 档案保存未解题补解后的解题记录、知识
-摘要和 writeup 指针；redrill 档案只是既有 campaign 的历史投影，不改变其
-k-fold、闭卷、判分或报告逻辑。
-"""
+"""题库精炼交付数据面：全库题目目录与产物档案。"""
 import json
 import os
 import re
@@ -232,10 +226,7 @@ def _learning_status_ready(name, writeup, cfg):
 
 
 def _validate_drill_solved(name, writeup, cfg=None):
-    """solved 产物门：真实解题账 + 非空结构化 Markdown + 同路径 learn 记录。
-
-    返回本题正解仅供摘要做精确脱敏；档案自身不保存 flag。
-    """
+    """solved 产物门：真实解题账 + 非空结构化 Markdown + 同路径 learn 记录。"""
     path = os.path.abspath(str(writeup or ""))
     if os.path.splitext(path)[1].lower() not in (".md", ".markdown"):
         raise ValueError("writeup 必须是 .md/.markdown 文件")

@@ -1,10 +1,4 @@
-"""Web exploitation oracle: classify HTTP responses and suggest targeted probes.
-
-v0.8.0: replaces blind fuzzing with response-driven convergence.
-3 standard probes → framework ID → 3 adaptive payloads → done.
-
-Pure stdlib: urllib + re + json. No external deps.
-"""
+"""Web exploitation oracle: classify HTTP responses and suggest targeted probes."""
 import json
 import re
 import urllib.error
@@ -69,7 +63,6 @@ _TRAVERSAL_PROBES = [
     "/....//....//etc/passwd",
 ]
 
-
 def _fetch(url, timeout=10):
     """Fetch a URL and return (status, headers, body)."""
     req = urllib.request.Request(url, headers={
@@ -89,7 +82,6 @@ def _fetch(url, timeout=10):
         return e.code, dict(e.headers or {}), body
     except Exception:
         return 0, {}, ""
-
 
 def _match_frameworks(status, headers, body):
     """Match known frameworks from response headers/body/cookies."""
@@ -114,7 +106,6 @@ def _match_frameworks(status, headers, body):
     found.sort(key=lambda x: -x["score"])
     return found
 
-
 def _detect_ssti(status, headers, body):
     """Detect SSTI from response. Check if {{7*7}} rendered as 49."""
     if not body:
@@ -137,7 +128,6 @@ def _detect_ssti(status, headers, body):
             return {"detected": True, "engine": engine, "error_based": True}
     return {"detected": False}
 
-
 def _detect_sqli(status, headers, body):
     """Detect SQLi from response."""
     if status == 500:
@@ -152,19 +142,8 @@ def _detect_sqli(status, headers, body):
         return {"detected": True, "db": "unknown"}
     return {"detected": False}
 
-
 def probe_framework(base_url, timeout=10):
-    """Send 3 standard probes in sequence, classify responses.
-
-    Returns:
-      {
-        "framework": [{"framework": "tornado", "score": 3}],
-        "ssti": {"detected": true, "engine": "tornado"},
-        "sqli": {"detected": false},
-        "target": base_url,
-        "probes_sent": 3,
-      }
-    """
+    """Send 3 standard probes in sequence, classify responses."""
     results = {"framework": [], "ssti": {"detected": False},
                "sqli": {"detected": False}, "target": base_url,
                "probes_sent": 0}
@@ -206,14 +185,8 @@ def probe_framework(base_url, timeout=10):
 
     return results
 
-
 def generate_payloads(oracle_result, round_num=1):
-    """Generate adaptive payloads based on oracle results.
-
-    Round 1: framework-specific payloads.
-    Round 2: vulnerability-specific payloads.
-    Round 3: exploitation payloads.
-    """
+    """Generate adaptive payloads based on oracle results."""
     payloads = []
     framework = ""
     if oracle_result.get("framework"):
@@ -318,16 +291,8 @@ def generate_payloads(oracle_result, round_num=1):
     return {"round": round_num, "payloads": payloads,
             "framework": framework}
 
-
 def classify_response(status, headers, body):
-    """Classify a single HTTP response for quick triage.
-
-    Returns:
-      {"status_class": "success|redirect|error|empty",
-       "framework": "tornado|flask|...|unknown",
-       "ssti_hint": bool,
-       "sqli_hint": bool}
-    """
+    """Classify a single HTTP response for quick triage."""
     result = {"status_class": "unknown", "framework": "unknown",
               "ssti_hint": False, "sqli_hint": False}
 

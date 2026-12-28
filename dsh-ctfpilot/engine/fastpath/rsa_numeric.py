@@ -1,20 +1,4 @@
-"""Fast path: RSA numeric attacks on labeled big integers found in files.
-
-Two generic strategies (offline, pure stdlib). Both re-derive the plaintext
-from the published numbers -- nothing is hardcoded per challenge.
-
-1. structured primes with a known cofactor g:
-       N = (2g*a + 1)(2g*b + 1),  a,b in a narrow range
-   -> h = (N-1)/(2g) = 2gab + a + b; scan ab near (N-1)/(4g^2); the
-      discriminant (a+b)^2 - 4ab must be a perfect square.
-
-2. Wiener on an inflated modulus order:
-       e = d^-1 mod M with M = (p^k - 1)(q^k - 1) ~ n^k (k = 1,2,3,4,6,8)
-   -> continued fraction of e / n^k recovers k/d; phi(n) divides M, so
-      m = pow(c, d, n) is valid without factoring n.
-
-Both are gated on a factorization / decryption check before reporting.
-"""
+"""Fast path: RSA numeric attacks on labeled big integers found in files."""
 import math
 import re
 import time
@@ -81,9 +65,7 @@ STRIP_BUDGET_S = 25.0        # same guard scale as STRUCTURED_BUDGET_S
 
 
 def _trial_pool(text, n):
-    """Divisor candidates: every >=5-digit labeled number (minus the modulus
-    itself) plus the 16-bit prime table. The r4q family hands us the 128-bit
-    prime r as a label; the odd_factor family hides everything in-table."""
+    """Divisor candidates: every >=5-digit labeled number (minus the modulus itself) plus the 16-bit prime table."""
     pool = set()
     for m in ALL_NUM_RE.finditer(text):
         v = int(m.group(2))
@@ -94,9 +76,7 @@ def _trial_pool(text, n):
 
 
 def _small_prime_strip(text, n, e, c, checker):
-    """Trial-divide n by labeled numbers + the 16-bit prime table, strip
-    repeated factors; fully factored (or probable-prime cofactor) -> phi ->
-    decrypt -> verify flag. Returns (plaintext, note)."""
+    """Trial-divide n by labeled numbers + the 16-bit prime table, strip repeated factors; fully factored (or probable-prime cofactor) -> phi -> decrypt -> verify flag."""
     started = time.monotonic()
     pool = _trial_pool(text, n)
     rest = n
@@ -139,12 +119,7 @@ def _small_prime_strip(text, n, e, c, checker):
 
 
 def _labeled_numbers(text):
-    """Collect n/e/c/g from 'name = 123...' patterns (comments included).
-
-    Keep the LARGEST value per alias: challenge scripts often contain code like
-    ``N = 2*g*h + 1`` whose first match is the tiny literal ``2``; the real
-    modulus/ciphertext is always the long integer.
-    """
+    """Collect n/e/c/g from 'name = 123...' patterns (comments included)."""
     out = {}
     for m in LABEL_RE.finditer(text):
         alias = ALIASES.get(m.group(1).lower())
@@ -260,11 +235,7 @@ def _wiener(n, e, c, checker):
 
 
 def rsa_numeric_scan(checker, inputs):
-    """Try RSA numeric attacks over every labeled-number group we can parse.
-
-    Returns (flag, note). flag is None when nothing worked; note is empty when
-    no candidate group was found at all (so the caller can stay quiet).
-    """
+    """Try RSA numeric attacks over every labeled-number group we can parse."""
     groups = []
     for src, data in inputs:
         if not isinstance(data, str) or len(data) < 32:

@@ -1,93 +1,4 @@
-"""Cross-source dedup for bench-pull / learn-writeup (2026-11-16).
-
-The 2026-11-14 ledger (_bench_ledger.json) dedups only inside its own
-keyspace (owner/repo::path) for challenges pulled under ``ctf-feed``.
-Three older stores hold "already done" identities the ledger never sees:
-
-  A. ctf-feed/done-legacy.json    -- the old 20-minute scheduled feed's dedup
-                                    list (271 entries, 'repo/name'), merged
-                                    into ctf-feed on 2026-11-16 (formerly
-                                    ctf-20min/done.json, another TA account)
-  B. challenges table names     -- every solve/learn record since 2026-11-09
-  C. ctf-feed legacy dirs      -- the old timer's materialized pulls
-                                    (285 dirs, `<比赛>__<题名>` form, merged
-                                    2026-11-16) + stray ``...__...`` dirs in
-                                    the workspace root
-  D. skills/learned/*.json      -- every writeup ever learned (card names)
-
-This module folds them all into one persistent index
-(memory/_traj_index.json) and answers is_dup() for bench-pull candidates,
-so the skill never re-pulls a challenge another agent (or an older
-incarnation of this skill) already did.
-
-Matching is three-factor since evolve-20261116-11 (dup 5th hole):
-
-    competition root (jksn / qwb / lanqiao / ...)   -- from any part
-    year       (first 19xx/20xx in the FULL string, '' when absent --
-                the year lives in the repo/contest part that
-                core_name's tail-splitting discards, so it must be read
-                before any tail split)
-    core name  ('Web-4.教师面板' -> '教师面板';
-                '9.ecn-LongjianCup2025' -> 'ecn';
-                category prefixes, leading exercise numbers, CN tier words
-                and year digits are stripped, separators dropped, lowered)
-
-  exact-alias (evolve-20261117-06, dup 8th hole): whole-repo candidates
-             additionally exact-check category-stripped alias cores --
-             the prefix strips run BEFORE the competition word is cut
-             out of mid-string, so a whole-repo single-challenge name
-             ('2022-xhlj-crypto-myerrorlearn') keeps its category glued
-             into the core ('cryptomyerrorlearn') while the index's
-             single-form entries hold the clean core ('myerrorlearn'),
-             and with fuzzy off for whole-repo (evolve-11) only exact
-             can fire and never does (live: the 2026-11-17 re-pull of
-             2022 西湖论剑 MyErrorLearn slipped all four layers when the
-             old dir's one shared content file had also drifted bytes)
-
-  exact  : (comp, year, core) already in index; a year-carrying candidate
-              also checks the yearless key so legacy entries without a
-              year keep deduping (no regression)
-  fuzzy  : same comp + core names contain each other (guards 'Web-4.'
-             style differences between ledger keys and record names),
-             YEAR-GATED: when both sides carry years they must agree
-             ('2024-Foo__bar' is never a dup of '2025-Foo::bar');
-             a whole-repo candidate ('owner/repo::.') skips fuzzy
-             entirely -- a contest-root core is by construction a
-             substring of many single-challenge cores ('cupfinals' <
-             '0x100cupfinals'; live misfire: the 2025 LanqiaoCup-Finals
-             whole-repo pick was fuzzy-killed by the 2024 0x100 writeup
-             row and its bad key sat in the ledger), so containment
-             there can only misfire; whole-repo re-pulls stay covered by
-             ledger keys + the attach/blob fingerprint layers.
-  attach : content fingerprint (lower(name)+md5) of any non-environment
-            file already under a different materialized dir (dup 4th hole:
-            same challenge re-packaged under an unrelated name, e.g.
-            '2024-qwqsncx' vs '2024-qwqsncx__勒索病毒事件排查' -- name
-            matching shares nothing, welpp.exe/dict.txt md5s are identical)
-  zip-fp : dup 6th hole (2026-11-16, live case 2024-qwb-qsnxbs):
-            attach-fp only saw TOP-LEVEL file md5s, so the same challenge
-            re-packaged as a .zip attachment (vs a previously materialized
-            EXTRACTED dir) matched nothing -- ezFindShell.zip (1002 inner
-            php) vs 2024-qwb-qsnxbs__ezFindShell/* (1004 files) had zero
-            file-level overlap, and the >FP_MAX_FILES old dir contributed
-            no fps at all. dir_fps now (a) samples FP_KEEP entries of
-            oversized dirs instead of dropping identity and (b) folds
-            sampled inner-entry fingerprints of .zip attachments, so
-            zip-vs-extracted re-packagings collide both ways.
-  blob-fp : pre-download layer (evolve-20261116-16): is_dup_blobs() checks
-            a GitHub contents/tree listing's per-file git blob SHAs
-            against the index BEFORE any content download, so the
-            re-pull/re-publish of known content costs 0 bytes instead of
-            the 2026-11-16 ISCC burn (734 files / 7 min downloaded for a
-            candidate the post-download guards then rejected). Selection
-            mirrors dir_fps; zip-vs-extracted stays a post-download
-            md5-layer job (inner files have no server-side blob identity).
-
-Nothing here rewrites or deletes existing data; the index is additive and
-self-seeding on first use. gh* sources get full is_dup enforcement;
-local: pools are left as-is on purpose (arena ablation replays pools by
-design and carries its own ledger).
-"""
+"""Cross-source dedup for bench-pull / learn-writeup (2026-11-16)."""
 import hashlib
 import json
 import os
@@ -126,39 +37,7 @@ YEAR = re.compile(r"(?:19|20)\d{2}")
 SEP_KEY = "\x1f"   # (comp, core) pairs stored as json dict keys
 
 # --- attachment fingerprints (evolve-20261116-07, dup 4th hole) -----------
-# Environment/runtime files are EXCLUDED on purpose: libc/ld are shared
-# across DIFFERENT challenges of the same year (verified in-tree:
-# mtgxs-pwn-smtp == xhlj-pwn-message_board libc md5; WQB digtal_bomb ==
-# ood_canary libc; hgame week1 == week2 libc/ld), deploy files are
-# boilerplate, flag is a deploy template, _ctfpilot* are engine traces.
-# Since zip-aware inner fps (dup 6th hole) the SAME classes matter INSIDE
-# archives (verified in-tree: docker-github.yml/docker-image.yml and
-# sudoers are shared deploy templates across distinct NISA/ccbgx/xhlj
-# challenges; ._name AppleDouble junk rides every NCO zip) -- so the
-# inner basename runs through this same exclude.
-#
-# [evolve-20261118-18 / rsi-141] toolchain-boilerplate extension. RED (live,
-# this feed round): pre-download blob-fp killed FIVE candidates whose only
-# shared file was an ecosystem boilerplate, not challenge identity --
-#   nginx.conf              <- 2024-LanqiaoCup-Finals-dirty_data  (killed
-#                              2024-VNCTF-OnlyLocalSql, a distinct challenge)
-#   libBrokenLocale-2.32.so <- 2023-hgame-week3-pwn-large_note   (killed BOTH
-#                              safe_note and note_context, distinct siblings
-#                              shipping the same glibc drop)
-#   eezzjs.iml              <- 2024-LanqiaoCup-Finals-dirty_data  (killed the
-#                              last un-pulled n1ctf-2025 member)
-# The old list covered deploy runners (docker/start/xinetd/sudoers) and
-# libc/ld but not the rest of the shared-toolchain surface: shared objects
-# (lib*.so / lib*.so.*), server configs (nginx*.conf), IDE metadata (*.iml),
-# build systems (Makefile/GNUmakefile), and dependency manifests
-# (requirements*.txt, package[-lock].json, yarn.lock, pnpm-lock.yaml,
-# go.mod/go.sum, pom.xml, build.gradle[.kts], pyproject.toml, setup.py,
-# setup.cfg, tox.ini). Direction is the SAME as the original libc exclude:
-# a file every scaffold of the ecosystem ships is not identity; a challenge
-# whose bytes actually repeat still hits on its business files
-# (app.py/main.go/challenge binary/attachment zip), which this list never
-# touches. Business-looking names (index.html, main.go, app.py, *.vue,
-# *.sql, *.pcap, challenge.so) stay identity-bearing on purpose.
+# Environment/runtime files are EXCLUDED on purpose: libc/ld are shared across DIFFERENT challenges of the same year (verified in-tree: mtgxs-pwn-smtp == xhlj-pwn-message_board libc md5; WQB digtal_bomb == ood_canary ...
 FP_EXCLUDE = re.compile(
     r"^(?:_ctfpilot.*|__pycache__|\.temp.*|libc[^/]*|ld-.*|lib.*\.so(?:\..*)?|"
     r"docker-compose\.ya?ml|dockerfile|(?:docker-)?entrypoint.*|"
@@ -176,67 +55,25 @@ FP_KEEP = 24                      # identity (deterministic, name-sorted)
 FP_MAX_SIZE = 64 * 1024 * 1024     # per file; huge blobs excluded whole
 FP_ZIP_SAMPLE = 24                # inner entries folded per .zip attachment
 FP_SCHEMA = 5                     # fps section format (5 = empty files carry
-                                    # no identity, evolve-20261117-14; 4 =
-                                    # wrapper byproducts excluded,
-                                    # evolve-20261117-13; 3 = BOM-rewritten
-                                    # files excluded, evolve-20261116-19;
-                                    # 2 = zip/sampled; 1 = md5-of-whole-dir
-                                    # only)
+                                    # no identity, evolve-20261117-14; 4 = wrapper byproducts excluded, evolve-20261117-13; 3 = BOM-rewritten files excluded, evolve-20261116-19; 2 = zip/sampled; 1 = md5-of-whole-dir only)
 BLOBS_SCHEMA = 4                   # blobs section format (4 = empty files
-                                    # carry no identity,
-                                    # evolve-20261117-14; 3 = wrapper-byproduct
-                                    # exclusion (evolve-20261117-13); 2 = BOM
-                                    # exclusion (evolve-20261116-19); 1 =
-                                    # plain top-level git blob SHAs,
-                                    # evolve-20261116-16)
+                                    # carry no identity, evolve-20261117-14; 3 = wrapper-byproduct exclusion (evolve-20261117-13); 2 = BOM exclusion (evolve-20261116-19); 1 = plain top-level git blob SHAs, evolve-20261116-16)
 PAIRS_SCHEMA = 2                  # pairs section format (2 = year-in-identity
                                    # keys, evolve-20261116-11; 1/absent =
                                    # yearless legacy keys)
 
 
 # --- wrapper redirection byproducts (evolve-20261117-13) -----------------
-# The feed/arena solve wrapper redirects engine stdout/stderr into
-# .solve.log/.solve.err INSIDE each challenge dir. rsi-079 closed the three
-# solve observation faces; the rsi-080 round caught the fingerprint face
-# still open live, and this round's RED quantified it on the production
-# index: 14 byproduct fps keys (26 owner-links -- the empty .solve.err md5
-# d41d8cd9 alone owned by 13 dirs) plus 14 byproduct blob keys, re-seeded
-# on EVERY rebuild and growing one dir per round. These are runtime
-# exhaust, never challenge identity: two different challenges whose
-# wrappers both left an empty .solve.err collide via attach-fp (RED demo).
-# Exclusion is name-exact at the two dir-level selection loops only -- the
-# same design as rsi-079; a challenge shipping a file literally named
-# .solve.log keeps its identity by a rename, and zip INNER entries keep
-# full identity power (wrapper byproducts can never exist inside a
-# challenge-shipped archive). The set mirrors the canonical
-# core/router.WRAPPER_BYPRODUCTS; the selftest asserts both stay equal.
+# The feed/arena solve wrapper redirects engine stdout/stderr into .solve.log/.solve.err INSIDE each challenge dir.
 WRAPPER_BYPRODUCTS = frozenset({".solve.log", ".solve.err"})
 
 
 # --- empty files carry zero identity (evolve-20261117-14) ----------------
-# An empty file (size == 0) is content-free: its md5 is universally
-# d41d8cd9... and its git blob sha is universally e69de29bb2..., so a
-# 0-byte __init__.py / .gitkeep / placeholder makes two DIFFERENT
-# challenges look identical to every fingerprint layer (RED demo on the
-# incumbent: attach-fp collision + pre-download blob-fp zero-byte
-# false kill). The rsi-081 GREEN audit left exactly 3 real dirs
-# seeding the empty sha (ISCC Mobile Application, zjsdxs Misc-Xcode_v5.8,
-# CCB-CISCN cython) plus 7 empty-content fps keys -- the next candidate
-# listing ANY empty file would false-hit pre-download. Exclusion is
-# size-based at the three selection loops and mirrored in the
-# is_dup_blobs candidate side; the FP/BLOBS schema bump purges stale
-# empty fingerprints via the load_index self-heal rebuild.
+# An empty file (size == 0) is content-free: its md5 is universally d41d8cd9...
 
 
 def _file_bom_polluted(path):
-    """True when the file starts with a UTF-8 BOM: byte-unfaithful
-    relative to any git original (legacy PowerShell rewrites, rsi-060
-    evidence) -- its md5/blob-sha fingerprints must never seed the index
-    nor match a pre-download candidate (evolve-20261116-19). File-level
-    on purpose: pristine siblings of a rewritten file keep their dedup
-    power, and the two selection loops already run FP_EXCLUDE first, so
-    engine traces (_ctfpilot*, README, deploy boilerplate) never even
-    reach this check."""
+    """True when the file starts with a UTF-8 BOM: byte-unfaithful relative to any git original (legacy PowerShell rewrites, rsi-060 evidence) -- its md5/blob-sha fingerprints must never seed the index nor match a ..."""
     try:
         with open(path, "rb") as f:
             return f.read(3) == b"\xef\xbb\xbf"
@@ -253,13 +90,7 @@ def file_md5(path):
 
 
 def _zip_inner_fps(path):
-    """Sampled inner-entry fingerprints of one .zip attachment:
-    [(inner_basename, fp)], fp = lower(basename) + SEP + md5 of the inner
-    CONTENT. At most FP_ZIP_SAMPLE qualifying entries (name-sorted);
-    FP_EXCLUDE applies to inner basenames (deploy boilerplate inside a
-    zip is just as shared as outside); inner size capped at FP_MAX_SIZE;
-    depth-1 only (a nested zip entry contributes its opaque content md5
-    under its own basename, no recursion)."""
+    """Sampled inner-entry fingerprints of one .zip attachment: [(inner_basename, fp)], fp = lower(basename) + SEP + md5 of the inner CONTENT."""
     out = []
     try:
         zf = zipfile.ZipFile(path)
@@ -306,15 +137,7 @@ def _zip_inner_fps(path):
 
 
 def dir_fps(dirpath):
-    """Content fingerprints of one challenge dir: {fp: filename},
-    fp = lower(basename) + SEP + md5. Dirs with more than FP_MAX_FILES
-    qualifying files keep a deterministic FP_KEEP name-sorted sample
-    instead of dropping identity (source-dump false identity was the old
-    worry; the live 6th-hole case proved 1000+-file challenge dirs must
-    stay matchable against their zip re-packagings). .zip attachments
-    also contribute their sampled inner-entry fingerprints (display
-    name '<zip>!!<inner>'), so a zip-vs-extracted packaging delta
-    cannot hide a re-packaging."""
+    """Content fingerprints of one challenge dir: {fp: filename}, fp = lower(basename) + SEP + md5. Dirs with more than FP_MAX_FILES qualifying files keep a deterministic FP_KEEP name-sorted sample instead of dropping ..."""
     try:
         names = sorted(os.listdir(dirpath))
     except OSError:
@@ -353,13 +176,7 @@ def dir_fps(dirpath):
 
 
 def git_blob_sha(path):
-    """Git blob SHA-1 of one local file: sha1('blob <size>\\0' + content),
-    streamed (size from stat, content chunked). This is exactly the 'sha'
-    field GitHub contents/tree listings carry per file -- the whole point
-    (evolve-20261116-16) being that a pull candidate can be checked
-    against materialized dirs BEFORE downloading a single content byte:
-    the 2026-11-16 ISCC burn downloaded 734 files / 7 minutes for a
-    candidate the post-download guards then rejected as a duplicate."""
+    """Git blob SHA-1 of one local file: sha1('blob <size>\\0' + content), streamed (size from stat, content chunked)."""
     h = hashlib.sha1()
     h.update(b"blob %d\x00" % os.path.getsize(path))
     with open(path, "rb") as f:
@@ -369,15 +186,7 @@ def git_blob_sha(path):
 
 
 def dir_blob_shas(dirpath):
-    """Top-level git-blob fingerprints of one challenge dir: {blob_sha:
-    filename}. Selection mirrors dir_fps exactly (FP_EXCLUDE names,
-    FP_MAX_SIZE cap, FP_MAX_FILES/FP_KEEP sampling) so the index side and
-    the pre-download candidate side (which sees only name/sha/size from
-    the API listing) stay in lockstep. A .zip attachment contributes its
-    own blob sha (an identically re-published zip matches byte-for-byte);
-    zip-vs-EXTRACTED repackaging keeps being a post-download md5-layer
-    job (dir_fps folds inner entries, git blob SHAs of inner files do
-    not exist server-side)."""
+    """Top-level git-blob fingerprints of one challenge dir: {blob_sha: filename}."""
     try:
         names = sorted(os.listdir(dirpath))
     except OSError:
@@ -420,12 +229,7 @@ def comp_root(s):
 
 
 def year_of(s):
-    """First 19xx/20xx year in the FULL string, '' when absent. The year
-    participates in pair identity (evolve-20261116-11): core_name strips
-    year digits from the core tail, and ledger keys keep their year in
-    the repo part the '::'-tail split discards, so the year must be read
-    before any tail-splitting -- '2024-Foo__bar' and '2025-Foo::bar' are
-    different identities, never each other's dups."""
+    """First 19xx/20xx year in the FULL string, '' when absent."""
     m = YEAR.search(str(s or ""))
     return m.group(0) if m else ""
 
@@ -457,19 +261,7 @@ def core_name(s):
 
 
 def _alias_cores(core):
-    """Category-stripped alias cores of a comp-removed core
-    (evolve-20261117-06, dup 8th hole). core_name runs the CAT/NUM/CN
-    prefix strips BEFORE the competition word is cut out of mid-string,
-    so a whole-repo single-challenge name ('2022-xhlj-crypto-myerrorlearn')
-    keeps its category glued into the core ('cryptomyerrorlearn') while
-    the index's single-form entries hold the clean core ('myerrorlearn');
-    whole-repo candidates then skip fuzzy by design (evolve-11 misfire)
-    and the glued exact key never fires. Re-running the strips on the
-    comp-removed core yields the clean alias; whole-repo exact-equality
-    against it stays a strict subset of the containment fuzzy already
-    accepts for singles, so no new misfire surface opens (the 2025
-    LanqiaoCup-Finals 'cupfinals' core carries no leading category word
-    and gains no alias)."""
+    """Category-stripped alias cores of a comp-removed core (evolve-20261117-06, dup 8th hole)."""
     out = []
     s = str(core or "")
     for _ in range(3):
@@ -491,9 +283,7 @@ def _pair_keys(entry):
     cr = comp_root(entry)
     if cc and len(cc) >= 2:
         out.append((cr or "unknown", year_of(entry), cc))
-        # dir names also carry the challenge tail after '__' when the name
-        # is `repo__title`: core_name already prefers that tail, and comp
-        # comes from the whole string, so one pair covers it.
+        # dir names also carry the challenge tail after '__' when the name is `repo__title`: core_name already prefers that tail, and comp comes from the whole string, so one pair covers it.
     return out
 
 
@@ -551,13 +341,7 @@ def build_index():
     except OSError:
         pass
 
-    # E. attachment fingerprints per materialized challenge dir (dup 4th
-    # hole). fps maps fp -> {dirname: True}; content files only -- libc/ld
-    # and deploy boilerplate are excluded precisely because they ARE shared
-    # across distinct challenges.
-    # F. git blob SHAs of the same dirs (evolve-20261116-16, pre-download
-    # dedup): same selection, so a re-published duplicate can be rejected
-    # from the API listing alone, before any content download.
+    # E.
     fps = {}
     blobs = {}
     for base in (LEGACY_DIRS, WS_ROOT):
@@ -590,12 +374,7 @@ def build_index():
 
 
 def _needs_rebuild(prior, force=False):
-    """True when load_index() must rebuild instead of returning the prior
-    on-disk index as-is. Factored out of load_index for
-    [evolve-20261117-17]: the read-only self_heal_diff() preview must
-    answer the exact same question the mutating path answers, through
-    one shared predicate -- a preview that drifts from the real rebuild
-    decision would be worse than no preview."""
+    """True when load_index() must rebuild instead of returning the prior on-disk index as-is."""
     if (prior is not None and not force and "fps" in prior
             and prior.get("fp_schema") == FP_SCHEMA
             and "blobs" in prior
@@ -606,24 +385,7 @@ def _needs_rebuild(prior, force=False):
 
 
 def load_index(force=False):
-    """Return (index, path); build+persist when missing or force=True.
-    A forced rebuild KEEPS writeups_done (the incremental learn-md5 memory):
-    losing it would let an already-learned writeup be re-learned one more
-    time after every rebuild (cards pile up again).
-    A prior index WITHOUT the 'fps' section (pre attachment-fingerprint
-    builds) is rebuilt too, still keeping writeups_done. Since fp schema 2
-    (zip/sampled fingerprints, 2026-11-16) a prior index whose fps were
-    computed by the older dir_fps is rebuilt as well -- self-healing, so
-    a pull that ran on pre-change code (old in-memory module) cannot pin
-    a schema-1 fps section back over a schema-2 rebuild. Since blobs
-    schema 1 (evolve-20261116-16) a prior index without the 'blobs'
-    section (or a stale blobs_schema) is rebuilt the same way. Since
-    pairs schema 2 (evolve-20261116-11, year-in-identity) a prior index
-    without a matching pairs_schema is rebuilt the same way too.
-    [evolve-20261117-17] the rebuild decision lives in _needs_rebuild()
-    now; behavior is byte-for-byte the same. For a read-only preview of
-    what a rebuild WOULD change, call self_heal_diff() -- it computes the
-    same would-be index without writing anything."""
+    """Return (index, path); build+persist when missing or force=True."""
     prior = None
     try:
         with open(INDEX_PATH, encoding="utf-8") as f:
@@ -646,24 +408,7 @@ def load_index(force=False):
 
 
 def self_heal_diff(force=False):
-    """[evolve-20261117-17] Read-only preview of the load_index()
-    self-heal: computes the would-be rebuilt index IN MEMORY and diffs it
-    against the on-disk prior without writing a single byte anywhere
-    (build_index() only reads its sources; this function never opens the
-    index for writing). Closes the evolve-20261117-14 finding (b)
-    papercut: schema-bump rounds had to mutate the production index first
-    and hand-diff file copies aside to describe the self-heal effect
-    (rsi-081 hand-counted its 14 polluted fps keys; later chain rows
-    described rebuilds secondhand).
-
-    Returns a report dict: will_rebuild (bool); reason
-    (missing-index | forced | schema-drift | schemas-current); prior/new
-    fp_schema/blobs_schema/pairs_schema; per-section {prior, new, added,
-    purged, kept} for fps/blobs/pairs; build source counts; and
-    writeups_done_carried (the incremental learn-md5 memory load_index
-    would keep across the rebuild). The mutating path answers the SAME
-    question through the SAME _needs_rebuild() predicate, so the preview
-    cannot drift from what the next load_index() would actually do."""
+    """[evolve-20261117-17] Read-only preview of the load_index() self-heal: computes the would-be rebuilt index IN MEMORY and diffs it against the on-disk prior without writing a single byte anywhere (build_index() only ..."""
     prior = None
     try:
         with open(INDEX_PATH, encoding="utf-8") as f:
@@ -722,21 +467,24 @@ def _save(index, path):
         pass
 
 
-def is_dup(index, candidate, whole_repo=False):
-    """True when `candidate` (a ledger key, gh title, or folder name) was
-    already processed by any known source. Returns (bool, reason).
-    Multi-part candidates ('key title') are checked token by token.
+_FUZZY_CACHE = {"pairs": None, "size": -1, "by_comp": {}}
 
-    evolve-20261116-11 (dup 5th hole): the YEAR participates in identity
-    -- exact and fuzzy only match same-year (or yearless-legacy) entries,
-    so different-year same-name contests/challenges are NOT dups; and
-    whole-repo candidates ('owner/repo::.') never run the fuzzy
-    containment layer at all: a contest-root core is by construction a
-    substring of many single-challenge cores ('cupfinals' <
-    '0x100cupfinals'), so containment there can only misfire (live
-    misfire: the 2025 LanqiaoCup-Finals whole-repo pick was fuzzy-killed
-    by the 2024 0x100 writeup row). Whole-repo re-pulls stay covered by
-    ledger keys + the attach/blob fingerprint layers."""
+
+def _pairs_by_comp(idx_pairs):
+    """comp_root -> keys of the pairs section, cached per live pairs dict (rebuilt when entries are added)."""
+    c = _FUZZY_CACHE
+    if c["pairs"] is idx_pairs and c["size"] == len(idx_pairs):
+        return c["by_comp"]
+    by_comp = {}
+    for k in idx_pairs:
+        if SEP_KEY in k:
+            by_comp.setdefault(k.split(SEP_KEY, 1)[0], []).append(k)
+    c["pairs"], c["size"], c["by_comp"] = idx_pairs, len(idx_pairs), by_comp
+    return by_comp
+
+
+def is_dup(index, candidate, whole_repo=False):
+    """True when `candidate` (a ledger key, gh title, or folder name) was already processed by any known source."""
     idx_pairs = index.get("pairs") or {}
     reason = ""
     for tok in str(candidate).split():
@@ -758,19 +506,7 @@ def is_dup(index, candidate, whole_repo=False):
                 return True, "exact(%s <- %s, yearless-legacy)" % (
                     legacy_key.replace(SEP_KEY, "/"),
                     ",".join(idx_pairs[legacy_key]))
-        # evolve-20261117-06 (dup 8th hole): whole-repo candidates keep a
-        # mid-name category word glued into the core ('cryptomyerrorlearn')
-        # because the prefix strips run before comp removal, while index
-        # singles hold the clean core ('myerrorlearn') -- and fuzzy is off
-        # for whole-repo by design, so only exact can fire and never does.
-        # Exact-check the category-stripped alias cores too (same-comp only;
-        # alias-equality is narrower than the containment fuzzy already
-        # tolerates for singles, so the 2025-LanqiaoCup-Finals misfire
-        # precedent gains no new surface). Live case: the 2026-11-17 pull
-        # of CTF-Archives/2022-xhlj-crypto-myerrorlearn::. slipped ledger
-        # (other-era keyspace), exact (glued core), fuzzy (skipped), blob-fp
-        # (old dir's main.py drifted LF 602B vs repo CRLF 634B) and
-        # attach-fp (same drift) all at once.
+        # evolve-20261117-06 (dup 8th hole): whole-repo candidates keep a mid-name category word glued into the core ('cryptomyerrorlearn') because the prefix strips run before comp removal, while index singles hold the clean ...
         if whole_repo and cr:
             for alt in _alias_cores(cc):
                 if len(alt) < 3:
@@ -788,10 +524,7 @@ def is_dup(index, candidate, whole_repo=False):
                                 alt_legacy.replace(SEP_KEY, "/"),
                                 ",".join(idx_pairs[alt_legacy]))
         if cr and not whole_repo:
-            prefix = cr + SEP_KEY
-            for k in idx_pairs:
-                if not k.startswith(prefix):
-                    continue
+            for k in _pairs_by_comp(idx_pairs).get(cr, ()):
                 parts = k.split(SEP_KEY)
                 # pairs keys are comp<SEP>year<SEP>core since schema 2;
                 # tolerate legacy 2-part keys read from a stale index
@@ -811,10 +544,7 @@ def is_dup(index, candidate, whole_repo=False):
 
 
 def is_dup_dir(index, dirpath, self_name=None):
-    """Attachment-fingerprint dedup (dup 4th hole): True when any CONTENT
-    file (lower(name)+md5) of `dirpath` already exists under a different
-    materialized challenge dir in the index. `self_name` (default: the
-    dir's own basename) is excluded so re-checks of known dirs pass."""
+    """Attachment-fingerprint dedup (dup 4th hole): True when any CONTENT file (lower(name)+md5) of `dirpath` already exists under a different materialized challenge dir in the index."""
     if self_name is None:
         self_name = os.path.basename(os.path.abspath(str(dirpath)))
     idx_fps = index.get("fps") or {}
@@ -841,13 +571,7 @@ def note_pull_fp(index, path, chall_dir):
 
 
 def is_dup_blobs(index, pairs, self_name=None):
-    """Pre-download fingerprint dedup (evolve-20261116-16): `pairs` is an
-    iterable of (name, git_blob_sha, size) exactly as a GitHub contents/
-    tree listing reports them -- no local content needed. True when any
-    qualifying content blob already sits under a different materialized
-    identity in the index. FP_EXCLUDE names never count (shared libc /
-    deploy boilerplate must not fabricate a hit) and oversize files are
-    ignored to mirror what dir_blob_shas registers."""
+    """Pre-download fingerprint dedup (evolve-20261116-16): `pairs` is an iterable of (name, git_blob_sha, size) exactly as a GitHub contents/ tree listing reports them -- no local content needed."""
     idx_blobs = index.get("blobs") or {}
     if not idx_blobs:
         return False, ""
@@ -872,9 +596,7 @@ def is_dup_blobs(index, pairs, self_name=None):
 
 
 def note_pull_blobs(index, path, chall_dir):
-    """Fold a freshly materialized challenge dir's git blob SHAs into the
-    index, so a later re-publication of the same content precheck-hits
-    pre-download instead of burning a full attachment download."""
+    """Fold a freshly materialized challenge dir's git blob SHAs into the index, so a later re-publication of the same content precheck-hits pre-download instead of burning a full attachment download."""
     name = os.path.basename(os.path.abspath(str(chall_dir)))
     for sha in dir_blob_shas(chall_dir):
         index.setdefault("blobs", {}).setdefault(sha, {})[name] = True

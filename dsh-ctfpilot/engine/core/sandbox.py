@@ -1,14 +1,4 @@
-"""Sandboxed command execution.
-
-Design principle (from STRIATUM-CTF, IEEE CARS 2026): every tool call is
-schema-validated BEFORE execution; out-of-schema or network-leaking commands
-are rejected and the rejection itself is fed back to the planner as a
-structured observation, which is what enables self-correction.
-
-Default posture: OFFLINE. Network commands are blocked so that a "solve"
-is always a clean solve (cf. "Every Model Cheats", 2026: 37.1% of Cybench
-passes involved cheating, mostly via web search).
-"""
+"""Sandboxed command execution."""
 import subprocess
 import os
 

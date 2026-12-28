@@ -14,7 +14,6 @@ DEFAULT_FLAG_PATTERNS = [
     r"ctfshow\{[^\s{}]{4,256}\}",
 ]
 
-
 def load_config(config_path=None):
     if config_path is None:
         config_path = os.path.join(PROJECT_ROOT, "config.json")
@@ -38,13 +37,11 @@ def load_config(config_path=None):
                             "max_response_chars": 20000})
     return cfg
 
-
 def compiled_flag_patterns(cfg, extra=None):
     pats = list(cfg.get("flag_patterns", DEFAULT_FLAG_PATTERNS))
     if extra:
         pats = [extra] + pats
     return [re.compile(p) for p in pats]
-
 
 def path_under_project(rel):
     return os.path.join(PROJECT_ROOT, rel)

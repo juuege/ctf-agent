@@ -1,11 +1,4 @@
-"""Standalone taxonomy tests -- run with the project python:
-
-    python -X utf8 tests/test_error_tax.py
-
-Covers: classify_exec values (v0.1 compat), sleep heuristic, fingerprint
-normalization, giveup budget split, final_class precedence, action_key
-stability. Exits nonzero on the first failure.
-"""
+"""Standalone taxonomy tests -- run with the project python: python -X utf8 tests/test_error_tax.py Covers: classify_exec values (v0.1 compat), sleep heuristic, fingerprint normalization, giveup budget split, final_class ..."""
 import os
 import sys
 

@@ -1,45 +1,4 @@
-"""Fast path: deterministic detectors for common challenge patterns.
-
-Goal: "simple challenges solved in seconds, offline, no LLM".
-Each attempt is recorded so the trajectory store knows what was already
-tried before the deep path spends budget on it.
-
-Detectors implemented (all pure stdlib, all offline):
-  - base64 (std + urlsafe, with/without padding)
-  - base32, hex, url-encoding
-  - base-family chain layers (rsi-042, 2026-11-16): base92 (thenoviceoof
-    fixed-13bit protocol; NOT the basE91 variable 13/14-bit protocol despite
-    overlapping alphabets), ascii85 + base85 (RFC1924) via stdlib, base62
-    (0-9A-Za-z bigint), base58 (bitcoin bigint), base45 (RFC 9285,
-    3-chars->2-bytes groups). All charset-gated so ordinary prose never
-    enters the BFS queue; source: 2024-zjsdxs sign-in 7-layer chain
-    (base92>a85>b64>b62>b58>b45>b32) that the engine failed in 0.24s.
-  - caesar sweep (all 26 shifts), rot13, atbash
-  - reverse string
-  - zlib/gzip raw inflate
-  - single-byte XOR sweep (0..255)
-  - chained decoding: recursive unwrap up to depth 8
-  - token-key XOR: try words found inside the challenge files as XOR keys
-    (this is the bridge into the deep path: hint-driven, still offline)
-  - js-unicode-escape: JS string literals of >=6 consecutive \\uXXXX escapes
-    (source of 2026-11-16 attachments726 solve: a var assigned a long \\uXXXX run;
-    carries a lenient flag-shape fallback for `flag:{...}`-style contest
-    formats that the global flag_patterns do not match)
-  - mz-xor-key-recovery (2026-11-16, dfjk-resume round): multi-byte cyclic-
-    XOR-encrypted PE sample. key[0..3] leaks from the `MZ\x90\x00` known-
-    plaintext head; constant-plaintext runs (PE padding) leak the full cycle
-    as the stride between repeated V=C^key[0..3] patterns; MZ+PE-sig double
-    verify, then flag-scan the decrypted image. Self-reads files (the
-    _candidate_inputs 2MB cap excludes multi-MB malware samples; source:
-    2024-dfjk-Misc default.a, 7-byte key yyttddd).
-  - png-ihdr-crc (rsi-054, 2026-11-16): IHDR width/height tamper recovery.
-    Stored crc32 matches the REAL geometry (tampers rarely recompute the
-    chunk crc), so brute-force (w,h) against it, validate every row filter
-    byte is 0..5, then probe the residual stream / post-image bytes /
-    head+tail unfiltered rows for flag text. Tolerates a corrupted trailing
-    adler32 (source: 2025-jswa-misc2, stored 2048x864 real 1536x864, fake
-    checksum bytes keep all pixel data decompressable).
-"""
+"""Fast path: deterministic detectors for common challenge patterns."""
 import base64
 import binascii
 import gzip
@@ -55,15 +14,11 @@ from fastpath.rsa_numeric import rsa_numeric_scan
 MAX_CHAIN_DEPTH = 8
 PRINTABLE = set(bytes(string.printable, "ascii"))
 
-# [evolve-20261117-38 / rsi-109] per-line input marker produced by
-# _candidate_inputs ("%s #L%d"). Used by the caesar stage to recognize a
-# per-line sweep and skip it when the parent whole-file sweep is clean.
+# [evolve-20261117-38 / rsi-109] per-line input marker produced by _candidate_inputs ("%s #L%d").
 _CAESAR_LINE_RE = re.compile(r"^(?P<parent>.+) #L\d+$")
 
 # --- base-family alphabets (rsi-042) ---------------------------------------
-# base92 = thenoviceoof variant used by basecrack: '!' + '#'..'_' + 'a'..'}'
-# (91 chars, excludes " ` ~ and space). Decode protocol: fixed 13 bits per
-# char pair (x = d1*91 + d2); a lone tail char contributes 6 bits.
+# base92 = thenoviceoof variant used by basecrack: '!' + '#'..'_' + 'a'..'}' (91 chars, excludes " ` ~ and space).
 B92_CHARS = frozenset("!" +
                       "".join(chr(c) for c in range(ord("#"), ord("_") + 1)) +
                       "".join(chr(c) for c in range(ord("a"), ord("}") + 1)))
@@ -77,9 +32,7 @@ B85_CHARS = frozenset(string.digits + string.ascii_uppercase +
                       string.ascii_lowercase + "!#$%&()*+-;<=>?@^_`{|}~")
 
 # --- base-family alphabets (rsi-042) ---------------------------------------
-# base92 = thenoviceoof variant used by basecrack: '!' + '#'..'_' + 'a'..'}'
-# (91 chars, excludes " ` ~ and space). Decode protocol: fixed 13 bits per
-# char pair (x = d1*91 + d2); a lone tail char contributes 6 bits.
+# base92 = thenoviceoof variant used by basecrack: '!' + '#'..'_' + 'a'..'}' (91 chars, excludes " ` ~ and space).
 B92_CHARS = frozenset("!" +
                       "".join(chr(c) for c in range(ord("#"), ord("_") + 1)) +
                       "".join(chr(c) for c in range(ord("a"), ord("}") + 1)))
@@ -94,52 +47,20 @@ B85_CHARS = frozenset(string.digits + string.ascii_uppercase +
 
 # JS unicode-escape literals: '....' or "...." with >=6 consecutive \uXXXX (2026-11-16)
 JS_UE_RE = re.compile(r"['\"]((?:\\u[0-9a-fA-F]{4}){6,})['\"]")
-# Lenient contest flag shapes NOT covered by config.flag_patterns (scoped to
-# this detector only, e.g. jksn platform format `flag:{ErLaiSiWanBaQianSui}`
-# where a colon sits between `flag` and the braced payload)
+# Lenient contest flag shapes NOT covered by config.flag_patterns (scoped to this detector only, e.g. jksn platform format `flag:{ErLaiSiWanBaQianSui}` where a colon sits between `flag` and the braced payload)
 UE_FLAG_LENIENT = re.compile(r"(?i)\bflag\s*:\s*\{[A-Za-z0-9_\-]{4,128}\}")
 
-# [evolve-20261117-03] garbage-flag markers: U+FFFD (utf-8 decode replace
-# artifact = proof of corrupted/undecoded bytes) and C0/C1 control chars.
-# Their presence in a regex hit means the "flag" is decode garbage (wrong-key
-# XOR output), never a challenge-provided or derived real flag.
+# [evolve-20261117-03] garbage-flag markers: U+FFFD (utf-8 decode replace artifact = proof of corrupted/undecoded bytes) and C0/C1 control chars.
 _GARBAGE_FLAG_RE = re.compile("[\x00-\x1f\x7f-\x9f\ufffd]")
 
 # [evolve-20261118-17 / rsi-140] decode-family flag plausibility gate.
-# RED (live, round-99 pull n1ctf-2025-n1saml): xor-single brute key 0x11
-# over go.mod turned the Go dependency path 'crewjam/saml' (substring
-# 'rewjam/saml') into 'ctf{p|>bp|}', a regex hit on the generic ctf{...}
-# pattern the engine credited as a REAL solve (0.41s fake SOLVED, store
-# row 998, adjudicated unsolved the same round). Same family already in
-# the store: caesar shift+2 over '.card{background-color:hsl(var(--carp))}'
-# produced 'ctf{dcemitqwpf-eqnqt:jun(xct(--ectf))}' (challenge 'x' solved
-# row), and chain-decode surfaced C++/JS template fragments like
-# 'flag{"<<s<<number<<"}' plus author masks 'CTF{******}' / 'NCO26{.*}'.
-# Census (2026-11-18, all 46 solved flags): real brace bodies span
-# letters, digits and ONLY ~ - = @ # & _ . (colon-form bodies live
-# outside the braces); pipe/lt/gt/quote/paren/bracket/backslash/backtick/
-# semicolon/comma appear in ZERO real bodies and are exactly the
-# substance of the garbage specimens. Gate = one predicate applied at the
-# SAME decode-family acceptance points as _GARBAGE_FLAG_RE (never inside
-# FlagChecker: user-supplied --flag-regex and non-brace finds keep full
-# freedom). A brace-shaped find is implausible when (a) its body carries
-# no word character at all (Unicode-aware -- mask/placeholder; the v1
-# ASCII-only [A-Za-z0-9] test was caught by the round's own selftest:
-# evolve36-idna-arm's real flag{进化三十五} must pass, and the incumbent
-# rsi-097 garbage gate already promises non-ASCII flag text is admitted)
-# or (b) its body carries a census-zero metachar. Quiz answers ('C'),
-# colon forms 'flag:...:' and the lenient 'flag:{...}' bodies are
-# structurally untouched; every one of the 46 census flags passes
-# (selftest evolve62-flagplaus face (a)).
 _FLAG_BODY_BRACE_RE = re.compile(r"\{(.*)\}", re.S)
 _FLAG_BODY_WORD_RE = re.compile(r"\w")
 _FLAG_BODY_META_RE = re.compile(r"[|><\"'`\\()\[\];,]")
 
 
 def _implausible_flag(found):
-    """True when a brace-shaped flag find cannot be a real flag body
-    (mask without any Unicode word character, or census-zero code/CSS
-    metachar). Non-brace-shaped finds are never touched."""
+    """True when a brace-shaped flag find cannot be a real flag body (mask without any Unicode word character, or census-zero code/CSS metachar)."""
     if not found or "{" not in found or "}" not in found:
         return False
     m = _FLAG_BODY_BRACE_RE.search(found)
@@ -152,14 +73,6 @@ def _implausible_flag(found):
 
 # --- mz-xor-key-recovery (2026-11-16, dfjk-resume round) ----------------------
 # Multi-byte cyclic-XOR-encrypted PE sample (malware-style challenge).
-# key[0..3] leaks from the known plaintext head `MZ\x90\x00`; long constant-
-# plaintext runs (PE padding is one constant byte, usually 0x00) leak the full
-# cycle: inside such a run the ciphertext repeats the 4-byte pattern
-# V = C ^ key[0..3] every N bytes. Recover (key, N, phase) from the stride
-# between consecutive V hits, verify MZ + PE\x00\x00, decrypt, flag-scan.
-# Source: 2024-dfjk-Misc (7-byte key b"yyttddd", 4.6MB default.a) - engine
-# previously had zero MZ-derivation attempts and _candidate_inputs caps
-# files at 2MB, so the sample never even entered the fast path.
 MZ_KNOWN_HEAD = b"MZ\x90\x00"
 MZ_XOR_MIN_FILE = 0x200
 MZ_XOR_MAX_FILE = 16 * 1024 * 1024
@@ -176,14 +89,7 @@ class Attempt:
         self.flag = flag
 
 
-# [evolve-20261117-04] fastpath brute-stage time budget ----------------------
-# config budget.fastpath_time_limit_s (default 60) existed since day one but
-# had ZERO call sites (grep: only the definition in core/config.py). The brute
-# detectors ran unbounded: live-fire 2023-hgame-week3-pwn-large_note burned
-# 323s+ CPU on 40 stock-library blobs (401.5s fake-SOLVED before the evolve-03
-# credibility gate; 476.5s honest full-search after it). This helper resolves
-# the budget seconds for the brute stages; None = unbounded. An explicit
-# value (selftest injection) wins over config; <=0 disables the budget.
+# [evolve-20261117-04] fastpath brute-stage time budget ---------------------- config budget.fastpath_time_limit_s (default 60) existed since day one but had ZERO call sites (grep: only the definition in core/config.py).
 def _fastpath_budget_s(explicit=None):
     if explicit is not None:
         return explicit if explicit > 0 else None
@@ -206,13 +112,7 @@ def _flag_text(checker, data):
     else:
         text = data
     found = checker.find(text)
-    # [evolve-20261117-03] derived-flag credibility gate: wrong-key XOR over
-    # a stock binary (0x00-heavy) leaks the key into the padding, and the
-    # garbage utf-8 decode (errors="replace") splices U+FFFD runs that still
-    # match the generic FLAG{...} pattern (live: large_note key
-    # 'FLAG=no_FLAG' over stock libm-2.32.so, 401.5s fake SOLVED, RED replay
-    # 401.6s). A real flag never carries U+FFFD or C0/C1 control chars;
-    # legitimate non-ASCII flag text (rare) is still admitted.
+    # [evolve-20261117-03] derived-flag credibility gate: wrong-key XOR over a stock binary (0x00-heavy) leaks the key into the padding, and the garbage utf-8 decode (errors="replace") splices U+FFFD runs that still match ...
     if found and (_GARBAGE_FLAG_RE.search(found)
                   or _implausible_flag(found)):
         return None
@@ -220,11 +120,7 @@ def _flag_text(checker, data):
 
 
 def _candidate_inputs(chall_dir, files):
-    """Decoder inputs: whole-file text + each non-trivial line + raw bytes.
-    Per-line candidates matter: real challenges embed payloads in prose.
-    Same-content lines within one file dedup to the first occurrence
-    (rsi-104): every per-line consumer is a pure function of line content,
-    so duplicate lines only pay redundant miss scans."""
+    """Decoder inputs: whole-file text + each non-trivial line + raw bytes."""
     inputs = []
     for f in files:
         if f["size"] <= 0 or f["size"] > 2_000_000:
@@ -238,22 +134,7 @@ def _candidate_inputs(chall_dir, files):
             txt = raw.decode("utf-8", errors="replace").strip()
             if txt:
                 inputs.append((f["path"], txt))
-                # [evolve-20261117-34 / rsi-104] per-line same-file content
-                # dedup: every per-line input independently pays the full
-                # downstream battery (chain stage 1 + js-unicode-escape +
-                # caesar 25-shift sweep; chain_decode's seen set is
-                # call-local so identical lines re-pay everything), and
-                # pool-wide 26.5% of per-line inputs (93,396 / 352,750) are
-                # same-content duplicates within one file. Live RED walls
-                # on the incumbent functions: HuiXiang 13,861 lines -> 6
-                # distinct, chain per-line 5.05 -> 0.06 s (-98.8%); AECBS
-                # -88.2%; ISCC -63.6%; attachments726 -74.0%. All per-line
-                # consumers are pure functions of the line content, and
-                # stage-1.2 wrapped_tokens already dedups tokens
-                # cross-input by content, so dropping a duplicate keeps
-                # hit capability and hit position (the first occurrence
-                # stays at its original slot) and only removes redundant
-                # miss attempts.
+                # [evolve-20261117-34 / rsi-104] per-line same-file content dedup: every per-line input independently pays the full downstream battery (chain stage 1 + js-unicode-escape + caesar 25-shift sweep; chain_decode's seen set ...
                 _seen_lines = set()
                 for i, line in enumerate(txt.splitlines()):
                     line = line.strip()
@@ -265,27 +146,7 @@ def _candidate_inputs(chall_dir, files):
     return inputs
 
 
-# [evolve-20261117-27 / rsi-097] chain-decode per-node provable
-# preconditions. chain_decode pays the FULL decoder battery on every BFS
-# node (ISCC live: 230,095 nodes over 35,045 text inputs, 17.5 s wall;
-# hex 6.10 s / b64 9.11 s / gzip-zlib 4.25 s / b32 4.17 s / a85 3.40 s of
-# the cProfile pass). The gates below are NECESSARY conditions proven
-# against the runtime (preflight .temp/evolve27-profile): gate failure
-# means the decoder's own validation is guaranteed to reject the input,
-# so skipping it is byte-identical:
-#   - hex: every char must be a hex digit / \s / ',' (optional leading
-#     0x/0X) or the strict fullmatch below can never pass;
-#   - base32: b32decode raises for ANY char outside [A-Z2-7=];
-#   - a85: a85decode raises for ANY char outside \x21-\x75, 'z' and the
-#     ignorechars b' \t\n\r\v' (all 256 bytes verified);
-#   - zlib header: CMF&0x0f==8 and CINFO<=7 -> first byte 0x08/0x18/.../
-#     0x78 (exhaustive negative verified); gzip needs the \x1f\x8b magic.
-# The b64 redundancy cuts are proven too: urlsafe_b64decode(x) ==
-# b64decode(x) while x carries no '-'/'_' (it only translates those two
-# first), and the padded try repeats the unpadded one verbatim when the
-# computed pad is empty (len(raw) % 4 == 0). No search space is narrowed
-# that the decoder itself would not reject; validate=False semantics and
-# every meaningful-output filter are untouched.
+# [evolve-20261117-27 / rsi-097] chain-decode per-node provable preconditions.
 _HEX_GATE_RE = re.compile(r"(?:0[xX])?[0-9a-fA-F\s,]+")
 _HEX_PREFIX_SUB_RE = re.compile(r"^0x", re.IGNORECASE)
 _HEX_SEP_SUB_RE = re.compile(r"[\s,]")
@@ -299,29 +160,13 @@ _GZIP_MAGIC = b"\x1f\x8b"
 def _try_base64(data):
     if isinstance(data, str):
         s = data.strip()
-        # [evolve-20261117-42 / rsi-113] isascii pre-gate: strip() removes
-        # only Unicode whitespace and replace() removes only ASCII chars
-        # ('\n', ' '), never introducing new characters, so the post-replace
-        # string is all-ASCII iff the post-strip one is. s.isascii() is the
-        # EXACT same rejection predicate as encode('ascii') raising
-        # UnicodeEncodeError (both directions provable: a non-ASCII char
-        # survives both replaces so encode raises; an all-ASCII s0 yields an
-        # all-ASCII s1 so encode succeeds), but it stops at the first
-        # non-ASCII byte in C instead of paying two full replace scans +
-        # the partial encode scan + the exception. RED (live faces, entry-61
-        # incumbent, wrapper counting): the raise share is 33.4-100% of str
-        # calls (ISCC 41,704/94,671 = 44.1% avg 321 chars; DeadGame
-        # 226,549/335,842 = 67.5%; jksn-attachments726 96.5% avg 802
-        # chars), and the would-raise nodes are on average far longer than
-        # the ASCII ones (802 vs 41 on jksn, 321 vs 25 on ISCC).
+        # [evolve-20261117-42 / rsi-113] isascii pre-gate: strip() removes only Unicode whitespace and replace() removes only ASCII chars ('\\n', ' '), never introducing new characters, so the post-replace string is all-ASCII iff ...
         if not s.isascii():
             return None
         raw = s.replace("\n", "").replace(" ", "").encode("ascii")
     else:
         raw = data
-    # [evolve-20261117-27] proven-redundant combinations skipped: the
-    # padded try repeats the unpadded one when pad == b"" (len % 4 == 0),
-    # and urlsafe == standard while raw carries no '-'/'_'.
+    # [evolve-20261117-27] proven-redundant combinations skipped: the padded try repeats the unpadded one when pad == b"" (len % 4 == 0), and urlsafe == standard while raw carries no '-'/'_'.
     padb = b"=" * (-len(raw) % 4)
     pads = (b"",) if not padb else (b"", padb)
     alts = (False, True) if (b"-" in raw or b"_" in raw) else (False,)
@@ -362,9 +207,7 @@ def _try_hex(data):
     s = data.strip() if isinstance(data, str) else None
     if not s:
         return None
-    # [evolve-20261117-27] provable precondition (gate block above): a
-    # char outside hex/\s/,/--leading-0x survives both subs and fails the
-    # strict fullmatch, so a failed gate == guaranteed None.
+    # [evolve-20261117-27] provable precondition (gate block above): a char outside hex/\\s/,/--leading-0x survives both subs and fails the strict fullmatch, so a failed gate == guaranteed None.
     if not _HEX_GATE_RE.fullmatch(s):
         return None
     clean = _HEX_PREFIX_SUB_RE.sub("", s)
@@ -378,17 +221,7 @@ def _try_hex(data):
     return out if _looks_meaningful(out) else None
 
 
-# [evolve-20261117-35 / rsi-107] C-level charset gates for the base-N
-# decoders. RED (measured on the rsi-104 incumbent, real node streams):
-# set(data) built a Python set over EVERY node reaching the decoder, and
-# whole-file text nodes are huge (2025-jksn-quals-attachments726 SOLVED
-# carrier: 768,181 B x 61 giant nodes; 2023-ISCC-Analysis: 767,189 B x 40).
-# The four decoders paid 1.38 s of the 2.25 s fast wall on jksn / 1.42 s of
-# 8.84 s on ISCC. A compiled char-class fullmatch is the EXACT same
-# predicate (every char belongs to the charset) but scans in C and rejects
-# giant prose at the first out-of-set char, so the set() build only happens
-# on gate-passing nodes (short tokens). Identity pinned in selftest block
-# evolve35-basegates (boundary + fuzz + live corpus, output byte-identical).
+# [evolve-20261117-35 / rsi-107] C-level charset gates for the base-N decoders.
 def _charset_gate(chars):
     return re.compile("[" + "".join(re.escape(c) for c in sorted(chars)) + "]+")
 
@@ -529,9 +362,7 @@ def _try_ascii85(data):
         raw = data.encode("ascii")
     except UnicodeEncodeError:
         return None
-    # [evolve-20261117-27] provable precondition for the a85 attempt
-    # (gate block above): chars outside \x21-\x75/'z'/ignorechars make
-    # a85decode raise, so only gate-passing nodes pay the decode.
+    # [evolve-20261117-27] provable precondition for the a85 attempt (gate block above): chars outside \\x21-\\x75/'z'/ignorechars make a85decode raise, so only gate-passing nodes pay the decode.
     if _A85_GATE_RE.fullmatch(data):
         try:
             out = base64.a85decode(raw)
@@ -561,10 +392,7 @@ def _try_url(data):
 def _try_gzip_zlib(data):
     if not isinstance(data, bytes):
         return None
-    # [evolve-20261117-27] provable header precondition (gate block
-    # above): with neither a possible zlib CMF first byte nor the gzip
-    # magic, the first two tries are guaranteed exceptions; only the
-    # headerless raw-deflate try (wbits=-15) can still matter.
+    # [evolve-20261117-27] provable header precondition (gate block above): with neither a possible zlib CMF first byte nor the gzip magic, the first two tries are guaranteed exceptions; only the headerless raw-deflate try ...
     if (data and data[0] in _ZLIB_CMF_FIRST) or data[:2] == _GZIP_MAGIC:
         fns = (zlib.decompress, gzip.decompress,
                lambda b: zlib.decompress(b, -15))
@@ -580,35 +408,14 @@ def _try_gzip_zlib(data):
     return None
 
 
-# [evolve-20261117-39 / rsi-110] non-printable count table for the
-# meaningful filter: one 256-byte translate table built once at import.
-# Byte b maps to 1 iff NOT (32 <= b < 127 or b in (9, 10, 13)); every
-# printable byte maps to 0. sample.translate(table).count(1) is the EXACT
-# same non-printable count as the reference per-byte genexpr + sum, so
-# len(sample) - count reproduces the same integer printable count and the
-# identical float division/comparison keep the predicate bit-identical.
+# [evolve-20261117-39 / rsi-110] non-printable count table for the meaningful filter: one 256-byte translate table built once at import.
 _MEANINGFUL_COUNT_TABLE = bytes(
     0 if (32 <= b < 127 or b in (9, 10, 13)) else 1 for b in range(256)
 )
 
 
 def _looks_meaningful(data):
-    """Heuristic: enough printable ascii to be worth recursing into.
-
-    [evolve-20261117-39 / rsi-110] Table-driven predicate. The reference
-    body ran a Python-level per-byte genexpr + sum on every decoder
-    candidate -- it is the universal meaningful filter, so every
-    base-N/hex/gzip/xor candidate pays it once (live RED on the entry-60
-    incumbent, cProfile over full run_fast_path: 2023-StarCTF-DeadGame
-    190,034 calls cum 3.807 s of a 45.7 s profiled wall / 21.9 s real;
-    2023-ISCC-Analysis 61,166 calls 0.777 s of 12.4 s profiled / 6.0 s
-    real). The C-level translate+count evaluates the identical predicate;
-    output is byte-identical (pinned in selftest block
-    evolve39-meaningful-table over boundary lengths, all 256 byte values,
-    seeded fuzz, and live carrier candidate streams, including empty /
-    1-byte / 511 / 512 / 513, U+FFFD-heavy binary faces, and bytearray
-    inputs, which translate() handles with the same 256-byte table).
-    """
+    """Heuristic: enough printable ascii to be worth recursing into."""
     if not data:
         return False
     sample = data[:512]
@@ -617,12 +424,7 @@ def _looks_meaningful(data):
     return printable / len(sample) > 0.85
 
 
-# [evolve-20261117-25 / rsi-095] caesar shift tables: one 256-byte
-# bytes.translate table per shift, built once at import (26 x 256 B = 6.5 KB).
-# Only the ASCII letter bytes 65-90 / 97-122 move; every other byte --
-# including all >= 0x80 UTF-8 lead/continuation bytes -- maps to itself, so
-# encode("utf-8", "surrogatepass") -> translate -> decode(..., "surrogatepass")
-# round-trips ANY str exactly the way the reference char loop left it.
+# [evolve-20261117-25 / rsi-095] caesar shift tables: one 256-byte bytes.translate table per shift, built once at import (26 x 256 B = 6.5 KB).
 
 
 def _caesar_shift_table(shift):
@@ -638,22 +440,7 @@ _CAESAR_SHIFT_TABLES = tuple(_caesar_shift_table(s) for s in range(26))
 
 
 def caesar_sweep(text):
-    """Yield (shift, decoded) for all 26 shifts; caller checks flags.
-
-    [evolve-20261117-25 / rsi-095] Table-driven decode: the old body ran a
-    Python-level char loop (``for ch in text``) for all 25 shifts on every
-    text input, which after rsi-094 was the single largest fastpath cost on
-    text inputs (live RED: 2023-Bluehat-Quals-rank 412715 B -> 5.884 s over
-    781638 charged chars, whole-file 2.967 s + 105 per-line 2.917 s at ~133
-    k chars/s; the text stages stay budget-unbounded, so this is pure wall
-    clock, no budget/verdict change). The text is encoded once to UTF-8
-    with surrogatepass (any str round-trips, even lone surrogates) and each
-    shift is a C-level bytes.translate over a precomputed table plus one
-    C-level decode. Output is byte-identical to the reference loop (pinned
-    in selftest block evolve25-caesar-table, including empty/1-char/
-    511/512/513 chars, mixed case, digit/punctuation pass-through,
-    accents/CJK/U+FFFD and lone surrogates).
-    """
+    """Yield (shift, decoded) for all 26 shifts; caller checks flags."""
     raw = text.encode("utf-8", "surrogatepass")
     results = []
     for shift in range(1, 26):
@@ -662,12 +449,7 @@ def caesar_sweep(text):
     return results
 
 
-# [evolve-20261117-26 / rsi-096] atbash table: one 256-byte translation
-# table built once at import. Only ASCII letters move (a-z <-> z-a via
-# 219 - b, A-Z <-> Z-A via 155 - b); every other byte -- including all
-# >= 0x80 UTF-8 lead/continuation bytes -- maps to itself, so
-# encode("utf-8", "surrogatepass") -> translate -> decode(..., "surrogatepass")
-# round-trips ANY str exactly the way the reference char loop left it.
+# [evolve-20261117-26 / rsi-096] atbash table: one 256-byte translation table built once at import.
 def _atbash_table():
     t = bytearray(range(256))
     for i in range(65, 91):          # A-Z -> Z-A
@@ -681,97 +463,29 @@ _ATBASH_TABLE = _atbash_table()
 
 
 def atbash(text):
-    """Involutive ASCII-letter mirror, table-driven.
-
-    [evolve-20261117-26 / rsi-096] The reference body ran a Python-level
-    char loop over every chain_decode node; after rsi-094/095 fixed the xor
-    and caesar sweeps it was the largest remaining pure-Python per-element
-    loop inside chain decode (live RED: 2023-Bluehat-Quals-rank 56.6% of
-    chain time, 1.678 s over 848 calls / 6.25 M decode chars; 2023-ISCC-
-    Analysis 24.1%, 5.223 s over 230 k calls / 16.37 M chars, ~3.9 M
-    chars/s). The text is encoded once to UTF-8 with surrogatepass and
-    translated by a precomputed 256-byte table in C plus one C-level
-    decode. Output is byte-identical to the reference loop (pinned in
-    selftest block evolve26-atbash-table, including empty/1-char/511/512/
-    513, mixed case, digit/punctuation pass-through, accents/CJK/U+FFFD
-    and lone surrogates).
-    """
+    """Involutive ASCII-letter mirror, table-driven."""
     raw = text.encode("utf-8", "surrogatepass")
     return raw.translate(_ATBASH_TABLE).decode("utf-8", "surrogatepass")
 
 
-# [evolve-20261117-28 / rsi-098] rot13 table: shift-13 is exactly the
-# rsi-095 caesar shift table, so the proven bytes.translate mechanism
-# applies unchanged; only ASCII letter bytes move (a-m <-> n-z,
-# A-M <-> N-Z), every other byte -- including all >= 0x80 UTF-8
-# lead/continuation bytes -- maps to itself, so
-# encode("utf-8", "surrogatepass") -> translate -> decode(...,
-# "surrogatepass") round-trips ANY str exactly the way the previous
-# codecs.encode(cur, "rot13") call left it (equivalence pinned in selftest
-# block evolve28-rot13-table over boundary cases, non-ASCII, lone
-# surrogates and a 412 KB live-shape blob).
+# [evolve-20261117-28 / rsi-098] rot13 table: shift-13 is exactly the rsi-095 caesar shift table, so the proven bytes.translate mechanism applies unchanged; only ASCII letter bytes move (a-m <-> n-z, A-M <-> N-Z), every ...
 _ROT13_TABLE = _CAESAR_SHIFT_TABLES[13]
 
 
 def rot13(text):
-    """ASCII-letter rot13, table-driven.
-
-    [evolve-20261117-28 / rsi-098] chain_decode used to call
-    codecs.encode(cur, "rot13") on every BFS node: a per-call
-    codec-registry lookup plus a str.translate over a dict inside the
-    rot_13 codec (live RED, read-only cProfile on the incumbent:
-    2023-Bluehat-Quals-rank 0.429 s cumtime over 848 calls = 34.7% of the
-    1.239 s chain wall, 6.8x the already-table-driven atbash;
-    2023-ISCC-Analysis 1.902 s over 230,095 calls = 7.0% of chain). The
-    text is encoded once to UTF-8 with surrogatepass and translated by
-    the precomputed shift-13 table in C plus one C-level decode.
-    Output is byte-identical to codecs.encode (pinned in selftest block
-    evolve28-rot13-table, incl. empty/1-char/511/512/513, mixed case,
-    digit/punctuation pass-through, accents/CJK/U+FFFD, lone
-    surrogates). Text stages stay budget-unbounded, so this is pure
-    wall clock -- no budget/verdict change is claimed.
-    """
+    """ASCII-letter rot13, table-driven."""
     raw = text.encode("utf-8", "surrogatepass")
     return raw.translate(_ROT13_TABLE).decode("utf-8", "surrogatepass")
 
 
 # [evolve-20261117-40 / rsi-110] progressive-caesar anchor back-solve.
-# RED (live, engine-verified before this change): 2024-newstar__Strange_King
-# challenge.txt -- ciphertext "ksjr{EcxvpdErSvcDgdgEzxqjql}" where the
-# letter-shift per position follows an arithmetic progression delta_i =
-# a + b*i (mod 26) with a=5, b=2 ("some emperor progresses every day,
-# takes a mod and returns" -- NewStar 2024 W1); plaintext is
-# flag{PleaseDoNotStopLearing}. The incumbent caesar stage only sweeps
-# 25 CONSTANT shifts, so every progressive variant is out of reach.
-# Pool-wide carrier search (this round, 3,606 files, read-only anchor
-# back-solve scan): the a!=0/b!=0 family exists exactly once in the
-# current source distribution (Strange_King + its newstar-category /
-# newstar-week re-publish mirrors, same payload md5) -- the family is
-# single-point, so waiting for a "second live RED carrier" (rsi-109
-# next#3) would block indefinitely; this round adopts with the
-# rsi-105 evidence structure instead: one live RED + green-side scan
-# evidence + crafted hit-reachability fixtures.
-# Method: for every "letters-then-{" position, hypothesize the plaintext
-# prefix is one of the checker's flag anchors (flag{, ctf{, ... -- the
-# rsi-101 leading-literal set), back-solve (a, b) from the first two
-# prefix deltas and verify the remaining prefix letters agree; a
-# consistent back-solve decodes the brace payload with shift_i =
-# (a + b*i) % 26 (i = offset INSIDE the bracketed segment, matching the
-# Strange_King encoding where '{' occupies a slot) and the decode is
-# credited only when it passes the standard _flag_text + garbage gate.
-# b == 0 is skipped: a constant shift is the incumbent caesar stage's
-# domain (25 shifts, no per-position progression), so this stage never
-# duplicates it. O(candidate-positions x anchors) per input, no miss
-# notes by design (green faces keep the exact incumbent attempt count).
 _PROG_CAND_RE = re.compile(r"[A-Za-z]{3,12}\{")
 _PROG_MAX_POS = 2000
 _PROG_SEG_CAP = 160
 
 
 def progressive_caesar_sweep(checker, text):
-    """Back-solve arithmetic-progressing caesar shifts from flag anchors.
-
-    Returns (flag or None, note). Note is non-empty only on a hit."""
+    """Back-solve arithmetic-progressing caesar shifts from flag anchors."""
     if not isinstance(text, str) or len(text) < 12:
         return None, ""
     anchors = getattr(checker, "_anchors", None)
@@ -839,27 +553,12 @@ def progressive_caesar_sweep(checker, text):
     return None, ""
 
 
-# [evolve-20261117-24 / rsi-094] single-byte XOR tables: one 256-byte
-# translation table per key, built once at import (256 x 256 B = 64 KB).
-# bytes.translate() consumes a 256-entry table mapping each input byte to its
-# output byte, so table[k][i] == i ^ k reproduces the reference generator.
+# [evolve-20261117-24 / rsi-094] single-byte XOR tables: one 256-byte translation table per key, built once at import (256 x 256 B = 64 KB).
 _XOR_BYTE_TABLES = tuple(bytes(i ^ k for i in range(256)) for k in range(256))
 
 
 def xor_sweep_single(data):
-    """Yield (key_byte, decoded_bytes) for printable-key candidates.
-
-    [evolve-20261117-24 / rsi-094] Table-driven decode: the old body ran
-    `bytes(b ^ k for b in data)` -- a Python-level byte loop -- for all 255
-    keys on every byte input, which was the single largest fastpath cost on
-    large blobs (live RED: 2023-Bluehat-Quals-rank 412715 B -> 12.244 s of
-    the 24.67 s solve, 255 x 412 KB = 105 MB of interpreter-level XOR).
-    bytes.translate applies a precomputed 256-byte table in C, and the
-    printability sample only needs the first 512 bytes, so the full decode
-    now happens only for keys that can actually be credited. Semantics are
-    byte-identical to the reference loop (asserted in selftest block
-    evolve24-xor-table, including the 0/1/511/512/513-byte boundaries).
-    """
+    """Yield (key_byte, decoded_bytes) for printable-key candidates."""
     if not isinstance(data, bytes):
         data = bytes(data)
     head = data[:512]
@@ -870,23 +569,7 @@ def xor_sweep_single(data):
         yield k, data.translate(tab)
 
 
-
-# [evolve-20261118-16 / rsi-136] stage-4 xor-token pool tier bias. The
-# incumbent's raw lexicographic cut (sorted()[:64]) is a noise-first knife:
-# ASCII sorts punctuation (0x21-0x2f) and digits (0x30-0x39) before letters,
-# so whenever a tree yields more than 64 tokens the 64 key slots fill with
-# '!#p'-class junk drawn from magic-less binary blobs while the "hint words"
-# this bridge strategy exists for are starved. Live census on the trajectory
-# store: 123 cap-hit challenges / 202 "64 token keys tried" miss rows; the
-# kept-64 samples on MISC2 (126 tokens), easy_api (29122), DHRSA (1064),
-# 瓷砖计算机 (1004) and 简单的压缩包 (1234) are dominated by punctuation-
-# and digit-initial noise while dropped tails hold flask/atoi/flag_zip-class
-# real words. Fix = tier-BEFORE-cut, never a filter: tokens whose first char
-# is a letter or underscore take the 64 slots first (lexicographic order
-# inside each tier), leftover slots spill to the noise tier; pools of <= 64
-# return the full lexicographic list and stay byte-identical to the
-# incumbent, and every token the candidate drops is one the incumbent also
-# dropped -- only the tier boundary of the cut changed.
+# [evolve-20261118-16 / rsi-136] stage-4 xor-token pool tier bias.
 _TOK_LETTER_INIT = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_")
 
@@ -913,23 +596,7 @@ def extract_tokens(files, max_len=32):
     return (tier0 + tier1)[:64]
 
 
-# [evolve-20261117-30 / rsi-100] xor_with_key: the multi-byte cyclic XOR paid a
-# pure-Python per-element loop with a modular index on every byte (bytes(b ^
-# kb[i % len(kb)] for i, b in enumerate(data)), ~4.3 MB/s measured) -- the last
-# remaining per-element XOR loop after rsi-094 tableized the single-byte sweep.
-# Live RED (this feed round): the token stage burns 48.19 s = 76% of baby_re's
-# 63.7 s solve and 69.78 s = 86% of WAF-bypass's 81.1 s (60 s budget then
-# overruns to 80.8 s because an in-flight 2 MB input's 64-token pass cannot be
-# interrupted); pool-wide 288 dirs project 7.8 GB of token-stage Python XOR.
-# The rewrite is the proven rsi-094/095 table mechanism applied to the cyclic
-# case: position p is served by key byte kb[p % k], so the k strided slices
-# data[i::k] are each a SINGLE-byte XOR face -> one C-level bytes.translate
-# over the rsi-094 _XOR_BYTE_TABLES per slice, written back with strided
-# bytearray assignment. Output is byte-identical to the reference loop
-# (selftest evolve30-xorkey-slice pins the boundary battery + fuzz vs an
-# inline reference implementation). k == 1 is the rsi-094 single-table path
-# with zero copies; exotic non-bytes data falls back to the reference loop so
-# the input domain is unchanged.
+# [evolve-20261117-30 / rsi-100] xor_with_key: the multi-byte cyclic XOR paid a pure-Python per-element loop with a modular index on every byte (bytes(b ^ kb[i % len(kb)] for i, b in enumerate(data)), ~4.3 MB/s measured)
 def xor_with_key(data, key):
     kb = key.encode("utf-8", errors="replace") if isinstance(key, str) else key
     if not kb:
@@ -946,9 +613,7 @@ def xor_with_key(data, key):
 
 
 def js_unicode_escape(checker, text):
-    r"""Decode JS unicode-escape string literals (\uXXXX runs) and flag-check.
-    Returns (flag_or_None, note). Provenance stays derived: the decoded form
-    is not present verbatim in the source (source stores \u0066.. escapes)."""
+    """Decode JS unicode-escape string literals (\\uXXXX runs) and flag-check."""
     hits = 0
     for m in JS_UE_RE.finditer(text):
         raw = m.group(1)
@@ -967,12 +632,7 @@ def js_unicode_escape(checker, text):
 
 
 def _mz_xor_candidate(data):
-    """Recover (key_cycle, phase_anchor) for a cyclic-XOR'd PE, else None.
-
-    key_cycle[j] = data[anchor + j] ^ C for a constant-plaintext run at
-    `anchor`; decrypt byte i with key_cycle[(i - anchor) % N]. Phase is
-    carried by the anchor itself so alignment never needs modular guessing.
-    """
+    """Recover (key_cycle, phase_anchor) for a cyclic-XOR'd PE, else None."""
     if len(data) < MZ_XOR_MIN_FILE or data[:2] == b"MZ":
         return None
     k0 = bytes(a ^ b for a, b in zip(data[:4], MZ_KNOWN_HEAD))
@@ -1013,10 +673,7 @@ def _mz_xor_decrypt(data, key_cycle, anchor, limit=MZ_XOR_DECRYPT_LIMIT):
 
 
 def mz_xor_key_recovery(checker, files):
-    """Cyclic-XOR-encrypted PE detector. Self-reads files (bypasses the 2MB
-    _candidate_inputs cap; malware samples are multi-MB). Returns (flag|None,
-    note). A successfully recovered-but-flagless PE is reported in the note:
-    honest attempt trail for the deep path and for trajectory analysis."""
+    """Cyclic-XOR-encrypted PE detector."""
     for f in files:
         size = f.get("size") or 0
         if size < MZ_XOR_MIN_FILE or size > MZ_XOR_MAX_FILE:
@@ -1051,22 +708,7 @@ def mz_xor_key_recovery(checker, files):
     return None, "no cyclic-XOR-encrypted PE candidate"
 
 
-# [evolve-20261117-29 / rsi-099] wrapped-token extraction for the chain
-# stage. RED (live, this feed round): 2024-newstar-category crypto.md #L5
-# embeds the week-1 Base checkin payload as a BACKTICK-WRAPPED hex run
-# (`4C4A...3D3D3D3D` -> hex > b32 > b64 -> flag); _candidate_inputs emits
-# whole-file + per-line text and stage 1 chain-decodes each verbatim, so
-# the line candidate still carries the ` ` wrapper, every rsi-097 charset
-# gate rejects it at depth 0 and the 3-layer chain is never entered
-# (engine 1.75 s / 329 attempts honest NOT SOLVED; model channel solved
-# the unwrapped span in ~120 s, account-model row same round). Real
-# archive briefs wrap payloads in `...` / "..." / '...' spans
-# (CTF-Archives README convention), so stage 1.2 extracts those spans and
-# chain-decodes each as its own input. The four pure-run gates below are
-# the rsi-097 necessity conditions moved to the extraction boundary: a
-# span that is not a pure hex/b32/b64/a85 run can never pass the
-# decoder's own validation, so prose, URLs, braces-bearing format hints
-# and md links are dropped for zero chain cost.
+# [evolve-20261117-29 / rsi-099] wrapped-token extraction for the chain stage.
 _TOK_WRAP_RE = re.compile(
     r"`([^`\r\n]{16,512})`"
     r"|\"([^\"\r\n]{16,512})\""
@@ -1080,51 +722,16 @@ TOK_MAX_PER_FILE = 48
 TOK_MAX_TOTAL = 256
 
 
-# [evolve-20261118-10 / rsi-130] caesar stage total-attempt cap. The rsi-109
-# per-line subsumption only skips the line sweep of a whole-file CLEAN input;
-# a masked input (whole-file sweep hit a raw-echo or garbage-gated match)
-# falls back to the full per-line sweep with NO bound, and every swept input
-# appends 1 miss note + up to 25 provenance rows. Live-fire: 2023-ISCC-
-# Analysis 35045 caesar attempts per solve (x3 replays), 2024-CCB lwewl
-# 29974, 2025-jksn attachments726 16470+14576 -- attempts table 96%+ caesar
-# junk, fixation stats drowned (the 01:32:44 rsi-101..105 pseudo-batch
-# came from these inflated counts), single-solve fixture 6004 rows/20.7s.
-# Caesar has exactly 1 success in the whole 332k-attempt table (a suspect
-# CSS-fragment hit), so the cut search space is near-zero-yield by record.
-# Distribution check: median challenge spends 41 caesar+provenance rows,
-# p75=156, 86% of challenges stay under 500 -- the cap only bites the
-# explosion family. Charging semantics mirror rsi-099 TOK_MAX_TOTAL (count-
-# based, not wall-clock: rsi-095 already made the sweep itself fast, the
-# remaining cost IS the attempt-row flood). A credited find (non-raw-echo
-# flag) never consumes nor respects the budget -- it returns immediately.
+# [evolve-20261118-10 / rsi-130] caesar stage total-attempt cap.
 CAESAR_MAX_ATTEMPTS = 500
 
 
-# [evolve-20261118-13 / rsi-133] chain stage-1 total-row cap. Stage 1 chain-
-# unwraps every text input (whole file + each line) and a flag-shaped plain-
-# text line is found at depth 0 -- when the find is raw-echo (the bait sits
-# verbatim in the file) one provenance row is appended per line with NO
-# bound, the same unbounded-masked-fallback shape rsi-130 closed in the
-# caesar stage. Measured: the rsi-130 evolve55 face (600 plaintext bait
-# lines) drives 601 stage-1 rows per run_fast_path call, a 1500-line face
-# drives 1501; today's live-fire census is thin (222 stage-1-shaped
-# provenance rows across the 332k-attempt store, max 14 per challenge), so
-# this cap is defense-in-depth on the same family, not a live-fire rescue.
-# The cap charges every appended stage-1 row (chain-decode miss note or
-# raw-echo provenance; a credited find returns before any charge); a
-# legitimate many-file extraction stays safe -- 300 members spend ~300 #L1
-# notes, under the cap. Charging semantics mirror rsi-130 (count-based:
-# the row flood IS the remaining cost).
+# [evolve-20261118-13 / rsi-133] chain stage-1 total-row cap.
 CHAIN1_MAX_ATTEMPTS = 500
 
 
 def wrapped_tokens(text):
-    """Deduped encoder-charset tokens from `...`/"..."/'...' spans.
-
-    Only spans of TOK_MIN_LEN..512 chars that FULLMATCH one of the four
-    encoder charsets are returned (<= TOK_MAX_PER_FILE, first-come); the
-    len guard also drops sub-TOK_MIN_LEN spans the regex cannot match.
-    """
+    """Deduped encoder-charset tokens from `...`/"..."/'...' spans."""
     out, seen = [], set()
     for m in _TOK_WRAP_RE.finditer(text):
         tok = next(g for g in m.groups() if g is not None)
@@ -1140,50 +747,14 @@ def wrapped_tokens(text):
     return out
 
 
-# [evolve-20261118-14 / rsi-134] stage-1.2 consumption-order bias. Evidence
-# census (this round, read-only): the ONLY stage-1.2 success in the whole
-# 332k-attempt store is the newstar prose carrier (w1.md, 112-char hex token
-# -> depth-3 b64 chain, flag{B@sE_0f_CrYpt0_N0W}), while live bigfish shows
-# 185 tokens of which 84.9% come from .min.js/.min.css/.map/node_modules
-# shaped asset files (jquery.min.js 48 = per-file cap, bootstrap.min.js 48,
-# bootstrap.js 30, bootstrap.min.css.map 25 ...); source/prose files carry
-# 1-3 tokens each. The first-come order burns TOK_MAX_TOTAL=256 on asset
-# noise before prose/source tokens are ever seen. Length prefilter is
-# REJECTED by data: the sole real token is 112 chars (distribution tail;
-# bigfish p75=27 max=122) -- any semantic-free breadth cut risks the exact
-# payload class entry-71 warned about. The change is ORDER-ONLY: collection
-# keeps the incumbent first-come cross-input dedup verbatim (tok_seen
-# semantics unchanged, first occurrence keeps its slot), then consumption
-# visits non-asset groups first and asset-shaped groups last (stable sort,
-# first-come preserved within each tier). Nothing is dropped: trees with
-# <= TOK_MAX_TOTAL tokens consume every token exactly as before (only
-# per-file miss-note order can change); when the budget runs dry the
-# sacrifice is the ASSET-tier tail, never an unvisited source/prose file.
+# [evolve-20261118-14 / rsi-134] stage-1.2 consumption-order bias.
 _TOK_ASSET_RE = re.compile(
     r"(?:\.min\.(?:js|css)|\.map|\.css)(?:$|[/\\])"
     r"|(^|[/\\])node_modules([/\\])",
     re.IGNORECASE)
 
 
-# [evolve-20261117-36 / rsi-105] IDNA/punycode domain-label tokens. RED
-# (live, this feed round): 2024-ShuXinCup-sjaq-IDN的绘画 描述.txt embeds
-# xn--7nraaa738k9tnba223fba479qe42gda whose stdlib idna decode is
-# 叁柒叁柒比幺零比玖叁零叁 (3737:10:9303, the intended key-material step
-# before the netdisk image stage); the engine ran 24 attempts all-miss --
-# chain-decode covers b64/hex/b32/... but has NO idna arm, while the model
-# channel solved the decode in one line via the stdlib codec. Labels use
-# the extraction charset [A-Za-z0-9.-{}] (NOT the proposal's [^\s]+: the
-# live token is followed by a CJK 。 that would make .encode('ascii')
-# raise and drop the REAL label) in lower-case 'xn--' only (the stdlib
-# ToUnicode recognizes only that exact prefix, so an IGNORECASE regex
-# would only extract labels the decoder itself rejects). '{'/'}' stay in
-# the set because constructed carriers embed flag skeletons in the
-# punycode BASIC part ('flag{...}' ASCII frame survives the encode) and
-# the stdlib codec accepts such labels -- the extractor must not be
-# narrower than the decoder; the codec's round-trip check is the junk
-# filter. Pool-wide trigger face (read-only scan, 6822 files): 2 files /
-# 2 tokens, so the 'xn--' substring gate leaves the other 6820 files
-# untouched by construction.
+# [evolve-20261117-36 / rsi-105] IDNA/punycode domain-label tokens.
 _XN_TOKEN_RE = re.compile(r"xn--[A-Za-z0-9.\-{}]+")
 IDNA_MAX_PER_FILE = 8
 IDNA_MAX_TOTAL = 32
@@ -1204,9 +775,7 @@ def idna_tokens(text):
 
 
 def chain_decode(checker, text, max_depth=MAX_CHAIN_DEPTH):
-    """BFS unwrap of encoding chains
-    (b64/b32/hex/url/gunzip/reverse/rot13/atbash + base92/a85/b85/b62/b58/b45).
-    Returns (flag or None, tried_note). Flag-checked at every level."""
+    """BFS unwrap of encoding chains (b64/b32/hex/url/gunzip/reverse/rot13/atbash + base92/a85/b85/b62/b58/b45)."""
     seen = set()
     queue = [("direct", text)]
     for depth in range(max_depth):
@@ -1337,15 +906,7 @@ def _bits_to_bytes(bits):
 
 
 def _png_idat_tolerant(idat, need=None):
-    """Decompress the IDAT stream, tolerating a corrupted trailing adler32.
-
-    Tampered PNGs (rsi-054 source: 2025-jswa-misc2) keep every pixel byte
-    usable: zlib only reports `incorrect data check` when it verifies the
-    4 checksum bytes at the very end of the stream, after all output has
-    been produced. Chunked feed keeps earlier output alive; on error a
-    byte-by-byte re-run salvages the final chunk's output too (the check
-    fires on the last checksum byte, so nothing is lost before it).
-    """
+    """Decompress the IDAT stream, tolerating a corrupted trailing adler32. Tampered PNGs (rsi-054 source: 2025-jswa-misc2) keep every pixel byte usable: zlib only reports `incorrect data check` when it verifies the 4 ..."""
     d = zlib.decompressobj()
     out = bytearray()
     try:
@@ -1369,19 +930,7 @@ def _png_idat_tolerant(idat, need=None):
 
 
 def png_ihdr_crc_fix(checker, data):
-    """IHDR width/height tamper recovery (rsi-054, 2026-11-16).
-
-    Source: 2025-jswa-misc2 stored 2048x864 while the real geometry is
-    1536x864 -- the stored IHDR crc32 matches the REAL body (tamper tools
-    rarely recompute the chunk crc). Brute-force (w,h) against the stored
-    crc, then validate on the decoded scanlines (every row filter byte must
-    be 0..5) before trusting it.
-
-    Returns (flag, note). flag is only produced when the recovered stream
-    carries a flag pattern; otherwise the structural finding is still
-    reported through the note so the deep path / model channel can skip the
-    geometry brute-force step entirely.
-    """
+    """IHDR width/height tamper recovery (rsi-054, 2026-11-16)."""
     if data[:8] != b"\x89PNG\r\n\x1a\n" or len(data) < 8 + 29:
         return None, "not a png"
     ln = int.from_bytes(data[8:12], "big")
@@ -1445,8 +994,6 @@ def png_ihdr_crc_fix(checker, data):
         if found:
             return found, note + ", flag in post-image bytes"
     # Sampled unfilter (budget-bounded): head + tail rows, look for a flag.
-    # Reconstruction gaps between the two windows are acceptable: sampled rows
-    # are only a cheap probe for flag text, filter validation already passed.
     SAMPLE_N = 64
     sample_rows = sorted(set(list(range(min(h, SAMPLE_N))) +
                              list(range(max(0, h - SAMPLE_N), h))))
@@ -1502,37 +1049,6 @@ def png_lsb_scan(checker, data, max_bits=8000):
 
 
 # [evolve-20261117-44 / rsi-116] PDF FlateDecode text extraction.
-# RED (live, writeup-in-archive family): contest archives increasingly
-# ship writeup.pdf as the ONLY evidence object (2024-OMCTF: README.md
-# 19-challenge index + writeup.pdf 1.37MB, challenge bodies all outside
-# the tree; engine 1.87s / 15 attempts NOT SOLVED while the model channel
-# extracted 14,766 chars + 7 contest flags in ~60s via pypdf). This is
-# structural blindness, not a tuning miss: the flag rides a CID-encoded
-# hex-Tj operand inside a zlib FlateDecode stream (probe D: every flag
-# needle ABSENT from all 57 inflated spans; 3,012 hex-Tj ops, zero
-# literal-Tj, 9 ToUnicode CMaps), so no byte-level detector can see it
-# and _candidate_inputs emits only the opaque [bytes] node for a
-# magic!=None file. The detector reproduces the pypdf path in pure
-# stdlib, probe-verified end-to-end on the live carrier:
-#   1. true-stream census -- 'stream\r?\n' also matches the tail of
-#      every 'endstream\r\n' (probe F: exactly one phantom span per
-#      real span, head='endobj'); the 3 bytes before a match must not
-#      be 'end'. rsi-097 zlib necessary-condition gate on every span
-#      payload before inflate. zlib ONLY: raw deflate has no magic, so
-#      random-image spans 'successfully' inflate into garbage (probe A
-#      hung 90s on that decompression-bomb shape) -- no -15 fallback.
-#   2. decompression-bomb cap: decompressobj(max_length) +
-#      unconsumed_tail check drops any span inflating past the cap.
-#   3. pipeline A: direct flag scan on every inflated span
-#      (plain-ASCII content streams; C-level find).
-#   4. pipeline B: ToUnicode CMaps (bfchar pairs + bfrange triple /
-#      array forms, range width capped) -> hex-Tj / literal-Tj /
-#      TJ-array reassembly -> checker.find (garbage gate applies).
-# Self-reads files like the mz-xor detector (writeup carriers exceed
-# the 2MB _candidate_inputs cap in the other direction: they enter
-# [bytes] fine, but as opaque zlib noise). Non-PDF files pay one
-# 1024-byte magic probe; no PDF -> no attempt record, so non-PDF
-# challenges keep attempt streams byte-identical to the incumbent.
 PDF_MAX_FILE = 16 * 1024 * 1024
 PDF_MAX_SPANS = 512
 PDF_SPAN_DEC_CAP = 64 * 1024 * 1024
@@ -1553,9 +1069,7 @@ _PDF_CMAP_RANGE_ARR_RE = re.compile(
 
 
 def _pdf_cmap_table(data):
-    """ToUnicode CMap stream -> {cid: unicode char}. bfchar pairs +
-    bfrange (triple lo/hi/u0 and array forms). Malformed entries drop
-    harmlessly; bfrange width is capped (bomb guard)."""
+    """ToUnicode CMap stream -> {cid: unicode char}."""
     table = {}
     for m in _PDF_BFCHAR_RE.finditer(data):
         for pm in _PDF_CMAP_PAIR_RE.finditer(m.group(1)):
@@ -1593,9 +1107,7 @@ def _pdf_cmap_table(data):
 
 
 def _pdf_unescape_literal(lit):
-    """PDF literal-string unescape: \\( \\) \\\\ \\n \\r \\t \\b \\f
-    \\ooo (up to 3 octal digits), backslash-EOL continuation. latin-1
-    pass-through; operands here are short text strings, not payloads."""
+    """PDF literal-string unescape: \\( \\) \\\\ \\n \\r \\t \\b \\f \\ooo (up to 3 octal digits), backslash-EOL continuation."""
     out = []
     i, n = 0, len(lit)
     while i < n:
@@ -1633,9 +1145,7 @@ def _pdf_unescape_literal(lit):
 
 
 def _pdf_map_hex(bs, cmaps):
-    """Hex-string operand -> visible text: 2-byte CIDs through every
-    CMap (longest mapping wins); latin-1 fallback when nothing maps
-    (1-byte simple-font operands)."""
+    """Hex-string operand -> visible text: 2-byte CIDs through every CMap (longest mapping wins); latin-1 fallback when nothing maps (1-byte simple-font operands)."""
     if cmaps:
         best = ""
         for t in cmaps:
@@ -1649,9 +1159,7 @@ def _pdf_map_hex(bs, cmaps):
 
 
 def _pdf_cid_reassemble(text, cmaps):
-    """Content stream -> visible text: hex-Tj / literal-Tj / TJ-array
-    operands concatenated in stream order. Carrier evidence: 3,012 hex-Tj,
-    zero literal-Tj, zero TJ arrays -- hex-Tj alone carries the corpus."""
+    """Content stream -> visible text: hex-Tj / literal-Tj / TJ-array operands concatenated in stream order."""
     out = []
     for m in _PDF_HEX_TJ_RE.finditer(text):
         try:
@@ -1719,10 +1227,7 @@ def _pdf_text_scan_bytes(checker, data):
         if found:
             return found, "flag in inflated PDF stream (%d span(s))" \
                 % len(inflated)
-    # pipeline B: content-stream reassembly. ToUnicode CMaps (bfchar
-    # pairs + bfrange triple/array) map CID hex operands; literal-Tj
-    # operands unescape directly and work with NO CMap at all (escaped
-    # simple-font text); unmapped hex falls back to latin-1 harmlessly.
+    # pipeline B: content-stream reassembly.
     cmaps = []
     for out in inflated:
         if b"beginbfchar" in out or b"beginbfrange" in out:
@@ -1752,10 +1257,7 @@ def _pdf_text_scan_bytes(checker, data):
 
 
 def pdf_text_scan(checker, files):
-    """PDF FlateDecode text extraction (writeup-in-archive family face).
-    Self-reads files like mz_xor_key_recovery. Returns (flag|None, note):
-    the note carries per-file evidence (span/CMap/char census) so the
-    deep path and the model channel see exactly what was already tried."""
+    """PDF FlateDecode text extraction (writeup-in-archive family face)."""
     notes = []
     for f in files:
         size = f.get("size") or 0
@@ -1777,33 +1279,7 @@ def pdf_text_scan(checker, files):
     return None, "no PDF text-stream candidate"
 
 
-# [evolve-20261118-17 / rsi-139] Known-key symmetric decrypt stage -----------
-# RED (live specimens, read-only census): the engine had ZERO symmetric-
-# crypto capability -- every AES-family challenge with a derivable flag
-# ended NOT SOLVED on the engine and only the model channel solved it:
-# (1) 2025-jksn-quals 小学组 Crypto/AES: 题面.txt hands the 16-byte ASCII
-#     key ThatsASecretKeyO plus two hex segments (32B + 16B); AES-128-ECB
-#     decrypts to flag:{EncryptedMessages} (PKCS#7 8x\x08 valid, model
-#     channel ~1min; engine 3.1s honest miss, writeup logged the fix
-#     candidate "AES 已知密钥模式三分法" two rounds ago);
-# (2) 2026-ICSC-ICS-Champ GY10-工控网关密钥泄露: config.json inside the
-#     firmware squashfs carries "aes_key_hex": "A1B2C3D4E5F67890ABCDEF1234
-#     567890" and flag.enc (48B, 3 AES blocks) sits in-tree; AES-128-CBC
-#     with IV=first-16B decrypts to flag{ICS_Gateway_Crack_2026}
-#     (PKCS#7 4x\x04 valid) -- verified offline this round. The mode
-#     triage (ECB / CBC-zero-IV / CBC-IV-prefix) is exactly the three
-#     modes the two specimens plus the WQB2025-new_trick writeup used.
-# Stage contract mirrors rsa_numeric_scan: returns (flag|None, note);
-# note empty when no labeled key exists at all (challenges without key
-# material keep a byte-identical attempt stream). Pure stdlib AES
-# decrypt core (GF(2^8) tables built at import, ~ms); FIPS-197 KATs
-# live in the ctfpilot.py selftest block evolve61-aeskey. Bounded:
-# AES_MAX_KEYS labeled keys, AES_MAX_CT ciphertext candidates, first-
-# block printable prune kills wrong (key, ct, mode) combos at
-# one-block cost, AES_BUDGET_S shared wall guard emits ONE visible
-# `budget` attempt on cut (rsi-130 semantics). The 16-multiple blob
-# cap only admits 16..8192-byte candidates so the O(files x keys)
-# face stays closed; provenance gate identical to every other stage.
+# [evolve-20261118-17 / rsi-139] Known-key symmetric decrypt stage ----------- RED (live specimens, read-only census): the engine had ZERO symmetric- crypto capability -- every AES-family challenge with a derivable flag ...
 AES_MAX_KEYS = 8
 AES_MAX_CT = 8
 AES_BLOB_MAX_BYTES = 8192
@@ -1945,12 +1421,7 @@ def _printable_ratio(bs):
     return ok / len(bs)
 
 
-# keyword (key / aes / 密钥) within a short label window of a 16..64
-# printable run; post-filter keeps only hex-key (32/48/64 hex chars)
-# and exact ASCII-key (16/24/32 bytes) shapes. Greedy capture stops at
-# the first non-printable, so '密钥（ThatsASecretKeyO）' and
-# '"aes_key_hex": "A1B2..."' both land intact while 'key=abcdefghijklmnop'
-# style prose noise is bounded by the exact-length post-filter.
+# keyword (key / aes / 密钥) within a short label window of a 16..64 printable run; post-filter keeps only hex-key (32/48/64 hex chars) and exact ASCII-key (16/24/32 bytes) shapes.
 _AES_KEYCTX_RE = re.compile(r"(?:key|aes|密钥)[^\n]{0,12}?([!-~]{16,64})",
                             re.IGNORECASE)
 _AES_HEXCT_RE = re.compile(r"(?<![0-9A-Fa-f])([0-9A-Fa-f]{32,4096})(?![0-9A-Fa-f])")
@@ -1962,9 +1433,7 @@ _AES_BIN_MAGIC_SKIP = (b"\x89PNG", b"PK\x03\x04", b"PK\x05\x06",
 def _aes_extract_keys(text):
     keys = []
     for m in _AES_KEYCTX_RE.finditer(text):
-        # greedy capture stops at the first non-printable, so a quoted
-        # value lands with its closing quote absorbed ("A1B2...\" = 33);
-        # strip the quote chars before the exact-shape filter.
+        # greedy capture stops at the first non-printable, so a quoted value lands with its closing quote absorbed ("A1B2...\\" = 33); strip the quote chars before the exact-shape filter.
         cand = m.group(1).strip("\"'")
         k = None
         if len(cand) in (32, 48, 64):
@@ -1982,10 +1451,7 @@ def _aes_extract_keys(text):
 
 
 def _aes_ct_candidates(inputs):
-    """(src, bytes) ciphertext candidates: 16..8192B 16-multiples.
-    Text hex blobs (whole-file text only; per-line inputs are line
-    slices of the same text) plus raw [bytes] files with no known
-    container magic. Dedup by content across both faces."""
+    """(src, bytes) ciphertext candidates: 16..8192B 16-multiples."""
     cts = []
     seen = set()
     for src, data in inputs:
@@ -2015,10 +1481,7 @@ def _aes_ct_candidates(inputs):
 
 
 def aes_known_key_scan(checker, inputs):
-    """Known-key AES triage: ECB / CBC-zero-IV / CBC-IV-prefix.
-
-    Returns (flag|None, note). Empty note when no labeled key exists
-    (attempt-stream parity for every non-AES challenge)."""
+    """Known-key AES triage: ECB / CBC-zero-IV / CBC-IV-prefix."""
     keys = []
     for src, data in inputs:
         if not isinstance(data, str) or "#L" in src or "[bytes]" in src:
@@ -2080,35 +1543,7 @@ def aes_known_key_scan(checker, inputs):
                   % (cts[0][0], len(keys)))
 
 
-# Stage 7.6 hprof-literal-triage -----------------------------------------------
-# [evolve-20261118-19 / rsi-142] NEW fastpath stage 7.6 hprof-literal-triage:
-# Java heap dump (hprof) string-literal extraction. Origin specimen:
-# 2024-ShuXinCup-sjaq-easyjava (ledger 114, engine honest NOT SOLVED
-# 2.81s/18 attempts -- the store's FIRST hprof-family specimen): the
-# 1.9MB "JAVA PROFILE 1.0.1" dump carried the flag inside heap char[]
-# arrays, and the hand-crafted dump stored them BIG-ENDIAN, so every
-# naive UTF-16LE read produced shifted CJK junk (the real ASCII lived
-# on the hi-byte lane, proven live by JVM messages 'Stream closed' /
-# 'malformed input: partial character at end' in the same dump).
-# This stage parses the HPROF record stream directly (no strings-mode
-# collateral): STRING records (0x01) and primitive-array records (0x23)
-# inside HEAP_DUMP segments, emitting FOUR decode lanes per char[]
-# (UTF-16BE / UTF-16LE / hi-byte stream / lo-byte stream) plus one
-# UTF-8 lane per byte[]; every lane runs the SAME _flag_text acceptance
-# chain as every other stage (printable gate + _GARBAGE_FLAG_RE +
-# rsi-140 _implausible_flag + checker.find), and the run_fast_path
-# call site applies the identical raw-echo provenance gate. Sub-record
-# walking skips CLASS DUMP (id + u4 + 6*id + u4 header, cp/static
-# value-size map), INSTANCE / OBJECT-ARRAY / root records via the
-# layouts verified on the live specimen (4 honest resyncs there);
-# unknown tags resync to the next 0x23 candidate. Bounded:
-# HPROF_MAX_BYTES file cap, HPROF_MAX_ARRAYS array cap,
-# HPROF_ARRAY_MAX_BYTES per-array cap, HPROF_BUDGET_S shared wall guard
-# emitting ONE visible budget attempt on cut (rsi-130 semantics).
-# Stage QUIET (empty note, zero attempts) when no file starts with the
-# b"JAVA PROFILE 1.0" magic, so non-hprof trees keep a byte-identical
-# attempt stream. No other stage, collection regex, provenance rule or
-# the ledger keyspace is touched (single-variable change).
+# Stage 7.6 hprof-literal-triage ----------------------------------------------- [evolve-20261118-19 / rsi-142] NEW fastpath stage 7.6 hprof-literal-triage: Java heap dump (hprof) string-literal extraction.
 HPROF_MAGIC = b"JAVA PROFILE 1.0"
 HPROF_MAX_BYTES = 8 * 1024 * 1024
 HPROF_MAX_ARRAYS = 4096
@@ -2132,9 +1567,7 @@ def _hprof_skip_class_dump(body, q):
 
 
 def _hprof_iter_arrays(body):
-    """Yield (tc, raw) for each primitive-array record inside a heap
-    segment body. Self-describing sub-records advance exactly; unknown
-    tags resync to the next 0x23 byte (the live specimen needed 4)."""
+    """Yield (tc, raw) for each primitive-array record inside a heap segment body."""
     q = 0
     L = len(body)
     while q < L:
@@ -2174,11 +1607,7 @@ def _hprof_iter_arrays(body):
 
 
 def hprof_literal_scan(checker, files):
-    """hprof string-literal triage: STRING records + heap char[]/byte[]
-    lanes (BE / LE / hi-byte / lo-byte) -> _flag_text.
-
-    Returns (flag|None, note). Empty note when no hprof file exists
-    (attempt-stream parity for every non-hprof challenge)."""
+    """hprof string-literal triage: STRING records + heap char[]/byte[] lanes (BE / LE / hi-byte / lo-byte) -> _flag_text."""
     t0 = time.perf_counter()
     hp = None
     for f in files:
@@ -2257,32 +1686,7 @@ def hprof_literal_scan(checker, files):
                   " no flag" % (src, n_str, n_arr))
 
 
-# [evolve-20261118-20 / rsi-143] NEW fastpath stage 7.7 baijiaxing-codec:
-# Baijiaxing 64-surname custom-base64 codec triage. Origin specimen:
-# 2024-ShuXinCup-sjaq-easyjava (ledger 114, engine honest NOT SOLVED
-# 2.81s/18 attempts): the challenge prose says a developer "versed in
-# the Hundred Family Surnames" modified the base64 code table to the
-# classic's first 64 surnames (赵钱孙李..酆鲍史唐) -- a 2^6 alphabet --
-# and a 56-char surname ciphertext carries 336 bits = 42 bytes
-# flag{UUID} (the model channel proved the codec in 2370s; this stage
-# encodes that face for plain-text surfaces). Input surface = the
-# text-decodable files the chain-decode stage-1 already consumes
-# (magic None, <= 2MB, UTF-8 best-effort): any CJK run of >= 16 chars
-# whose EVERY char belongs to the fixed 64-surname table decodes
-# n*6 bits -> n*6//8 bytes (trailing bits dropped, so every flag
-# length is covered -- the live payload's 56 chars are an exact
-# 42-byte fit) and runs through the SAME _flag_text acceptance chain
-# as every other stage (printable gate + _GARBAGE_FLAG_RE + rsi-140
-# _implausible_flag + checker.find); the run_fast_path call site
-# applies the identical raw-echo provenance gate. Bounded:
-# BAIJIAXING_MAX_RUNS qualifying-run cap + BAIJIAXING_BUDGET_S wall
-# guard emitting ONE visible budget attempt on cut (rsi-130
-# semantics). Stage QUIET (empty note, zero attempts) when no
-# qualifying run exists, so the common real-world Chinese-prose tree
-# keeps a byte-identical attempt stream (this round's live control:
-# 2025-gyxxaqjnds-Finals-投毒检测靶场, zero qualifying runs). No other
-# stage, collection regex, provenance rule or the ledger keyspace is
-# touched (single-variable change).
+# [evolve-20261118-20 / rsi-143] NEW fastpath stage 7.7 baijiaxing-codec: Baijiaxing 64-surname custom-base64 codec triage.
 BAIJIAXING_TABLE = ("赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张"
                     "孔曹严华金魏陶姜戚谢邹喻柏水窦章云苏潘葛奚范彭郎"
                     "鲁韦昌马苗凤花方俞任袁柳酆鲍史唐")
@@ -2295,12 +1699,7 @@ _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
 
 
 def baijiaxing_codec_scan(checker, files):
-    """Baijiaxing 64-surname custom-base64 codec triage: CJK runs
-    composed solely of the standard first-64 surnames decode 6 bits
-    per char -> bytes -> _flag_text.
-
-    Returns (flag|None, note). Empty note when no qualifying run
-    exists (attempt-stream parity for every non-Baijiaxing tree)."""
+    """Baijiaxing 64-surname custom-base64 codec triage: CJK runs composed solely of the standard first-64 surnames decode 6 bits per char -> bytes -> _flag_text."""
     t0 = time.perf_counter()
     n_run = 0
     for f in files:
@@ -2351,32 +1750,10 @@ def baijiaxing_codec_scan(checker, files):
 
 
 def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
-    """Run all fast detectors. Returns flag or None. Appends Attempt records.
-
-    rsi-049 (2026-11-16): raw-echo provenance moved INTO the fast path.
-    A flag found verbatim in the original challenge files is a challenge-
-    provided placeholder, not a derived solve -- previously such a hit
-    short-circuited run_fast_path before later candidates were scanned
-    (2024-zjsdxs sign-in: the whole-README placeholder masked the per-line
-    base92 payload). Now raw-echo hits are logged as `provenance` attempts
-    and scanning continues; do_solve's own provenance gate is unchanged.
-
-    [evolve-20261117-04] The O(files x keys) brute stages (xor-single,
-    mz-xor, xor-token, png-ihdr, png-lsb) share one wall-clock budget
-    (budget.fastpath_time_limit_s, default 60s, previously never read).
-    When the deadline passes, the remaining files of a brute stage are
-    skipped and a visible `budget` attempt is recorded per cut stage.
-    The check is per-file so an in-flight file always completes (normal
-    1-3-file challenges keep their full search space); text stages
-    (chain / caesar / js-unicode) stay unbounded this round.
-    """
+    """Run all fast detectors."""
     from core.flagcheck import flag_in_raw   # lazy: keep import cycle impossible
 
-    # [evolve-20261117-04] perf_counter, NOT monotonic: on Windows
-    # time.monotonic() ticks at 15.625ms, so every check inside one tick
-    # reads elapsed == 0.0 and a tight budget never fires. perf_counter is
-    # the high-resolution duration clock (~100ns on Windows) and is what
-    # budget deadlines must use.
+    # [evolve-20261117-04] perf_counter, NOT monotonic: on Windows time.monotonic() ticks at 15.625ms, so every check inside one tick reads elapsed == 0.0 and a tight budget never fires.
     budget_s = _fastpath_budget_s(time_budget_s)
     t_fast0 = time.perf_counter()
 
@@ -2397,11 +1774,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
     flag = None
     inputs = _candidate_inputs(chall_dir, files)
 
-    # 1) Chain unwrap on every text input (whole file + each line)
-    # [evolve-20261118-13 / rsi-133] every appended stage-1 row (miss note
-    # or raw-echo provenance) charges 1; when dry the stage stops and ONE
-    # visible `budget` attempt records the cut, so the deep path and the
-    # ledger see an honest cut line instead of a silent truncation.
+    # 1) Chain unwrap on every text input (whole file + each line) [evolve-20261118-13 / rsi-133] every appended stage-1 row (miss note or raw-echo provenance) charges 1; when dry the stage stops and ONE visible `budget` ...
     _chain1_budget = CHAIN1_MAX_ATTEMPTS
     _chain1_cut = False
     for src, data in inputs:
@@ -2433,22 +1806,10 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
             % (CHAIN1_MAX_ATTEMPTS, CHAIN1_MAX_ATTEMPTS - _chain1_budget),
             False))
 
-    # 1.2) Chain unwrap on wrapped encoder tokens
-    # [evolve-20261117-29 / rsi-099] backtick/quote spans carry payloads
-    # in prose briefs; whole-file text only (spans never cross lines, so
-    # per-line inputs would re-extract the same tokens). Budget-capped:
-    # TOK_MAX_TOTAL bounds the whole stage, TOK_MAX_PER_FILE bounds each
-    # file; provenance gate identical to stage 1 (a token that decodes
-    # to a raw-echo flag is retracted and scanning continues).
+    # 1.2) Chain unwrap on wrapped encoder tokens [evolve-20261117-29 / rsi-099] backtick/quote spans carry payloads in prose briefs; whole-file text only (spans never cross lines, so per-line inputs would re-extract the ...
     tok_budget = TOK_MAX_TOTAL
     tok_seen = set()
-    # [evolve-20261118-14 / rsi-134] two-pass stage 1.2: collect exactly as
-    # the incumbent did (first-come cross-input dedup, per-file cap kept by
-    # wrapped_tokens itself), then consume non-asset groups before
-    # asset-shaped groups (stable sort). Order-only: nothing is dropped, a
-    # credited find returns exactly as before, and a tree whose token total
-    # stays under TOK_MAX_TOTAL is consumed in full -- only the per-file
-    # miss-note order can differ from the incumbent walk order.
+    # [evolve-20261118-14 / rsi-134] two-pass stage 1.2: collect exactly as the incumbent did (first-come cross-input dedup, per-file cap kept by wrapped_tokens itself), then consume non-asset groups before asset-shaped ...
     tok_groups = []
     for src, data in inputs:
         if not isinstance(data, str) or "#L" in src:
@@ -2483,15 +1844,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
             "%s #tok: no flag in %d wrapped token(s)" % (src, len(toks)),
             False))
 
-    # 1.3) IDNA/punycode domain labels
-    # [evolve-20261117-36 / rsi-105] xn-- labels carry punycode-decodable
-    # evidence. Whole-file text only (labels never cross lines); strict
-    # stdlib idna codec, decode failures and pure-ASCII results drop
-    # harmlessly (the codec round-trip-checks, so a pure-ASCII label like
-    # xn--flag{abc}- raises UnicodeError by itself); a non-ASCII decode
-    # without a flag is reported as a decoded-value evidence note so the
-    # deep path / model channel gets the value without re-decoding.
-    # Provenance gate identical to stages 1/1.2.
+    # 1.3) IDNA/punycode domain labels [evolve-20261117-36 / rsi-105] xn-- labels carry punycode-decodable evidence.
     idna_budget = IDNA_MAX_TOTAL
     idna_seen = set()
     for src, data in inputs:
@@ -2546,19 +1899,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
             return ue_found
     attempts.append(Attempt("js-unicode-escape", "all text inputs: no escape literals or no flag", False))
 
-    # [evolve-20261117-38 / rsi-109] per-line caesar subsumption: _candidate_inputs
-    # emits "<path> #L<n>" lines right after their whole-file text, and the
-    # caesar sweep used to pay all 25 shifts on every one of them. A shift is a
-    # byte-wise translation, so shifted(L) is a literal substring of shifted(F)
-    # for every line L of file F: with F's whole-file sweep present, a per-line
-    # sweep can only add a hit when the whole-file sweep found a match it did
-    # NOT credit -- a RAW-ECHO hit (first match masks a later line's derived
-    # flag at the same shift) or a garbage-gated match (_flag_text returns None
-    # on U+FFFD/control chars, again masking a later clean line match). Files
-    # whose whole sweep is clean in both senses have provably all-miss per-line
-    # passes; those passes are skipped. Raw/garbage-masked files fall back to
-    # the exact incumbent behavior. Verdict/flag semantics unchanged; the only
-    # observable diff is fewer per-line caesar miss notes.
+    # [evolve-20261117-38 / rsi-109] per-line caesar subsumption: _candidate_inputs emits "<path> #L<n>" lines right after their whole-file text, and the caesar sweep used to pay all 25 shifts on every one of them.
     _caesar_whole_srcs = set()
     for _s38, _d38 in inputs:
         if isinstance(_d38, str) and not _CAESAR_LINE_RE.match(_s38):
@@ -2566,11 +1907,6 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
     _caesar_last_whole = None
     _caesar_last_clean = False
     # [evolve-20261118-10 / rsi-130] total-attempt budget for this stage.
-    # Every appended caesar/provenance miss row charges 1; a credited find
-    # returns before any charge. When the budget runs dry the stage stops
-    # and ONE visible `budget` attempt is recorded (evolve-20261117-04
-    # semantics), so the deep path and the ledger see an honest cut line
-    # instead of a silent truncation.
     _caesar_budget = CAESAR_MAX_ATTEMPTS
     _caesar_cut = False
     for src, data in inputs:
@@ -2587,10 +1923,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
         _mask38 = False
         for shift, dec in caesar_sweep(data):
             if _parent38 is None:
-                # whole-file probe: exact str-branch replica of _flag_text
-                # (checker.find + garbage gate) that also reports a masked
-                # match, so the clean/masked distinction is observable
-                # without paying the regex twice.
+                # whole-file probe: exact str-branch replica of _flag_text (checker.find + garbage gate) that also reports a masked match, so the clean/masked distinction is observable without paying the regex twice.
                 found = checker.find(dec) if dec else None
                 if found and (_GARBAGE_FLAG_RE.search(found)
                               or _implausible_flag(found)):
@@ -2628,13 +1961,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
             % (CAESAR_MAX_ATTEMPTS, CAESAR_MAX_ATTEMPTS - _caesar_budget),
             False))
 
-    # 2.5) Progressive/affine caesar (per-position arithmetic shifts,
-    # delta_i = a + b*i mod 26, b != 0) via flag-anchor back-solve.
-    # [evolve-20261117-40 / rsi-110] constant shifts above stay the
-    # incumbent caesar stage's domain; this arm only covers shifts the
-    # 25-shift sweep provably cannot reach. Zero miss notes by design
-    # (the green side keeps the exact incumbent attempt count); the
-    # provenance gate is identical to every other text stage.
+    # 2.5) Progressive/affine caesar (per-position arithmetic shifts, delta_i = a + b*i mod 26, b != 0) via flag-anchor back-solve.
     for src, data in inputs:
         if not isinstance(data, str):
             continue
@@ -2673,10 +2000,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
                 return found
         attempts.append(Attempt("xor-single", "%s: 255 keys no flag" % src, False))
 
-    # 3.5) Multi-byte cyclic XOR over MZ-encrypted PE samples (self-reads
-    # files: _candidate_inputs caps at 2MB and malware-sample challenges
-    # exceed it; source 2024-dfjk-Misc default.a 4.6MB)
-    # [evolve-20261117-04] one-shot brute stage: budget check before the call.
+    # 3.5) Multi-byte cyclic XOR over MZ-encrypted PE samples (self-reads files: _candidate_inputs caps at 2MB and malware-sample challenges exceed it; source 2024-dfjk-Misc default.a 4.6MB) [evolve-20261117-04] one-shot ...
     if _budget_left():
         mz_found, mz_note = mz_xor_key_recovery(checker, files)
         if mz_found:
@@ -2733,11 +2057,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
                 return found
         attempts.append(Attempt("decompress", "%s: no" % src, False))
 
-    # 5.5) PNG IHDR width/height tamper recovery (rsi-054): recover the real
-    # geometry from the stored crc, validate on row filters, probe for flags.
-    # Reads files directly: large PNGs exceed _candidate_inputs' 2 MB cap
-    # (2025-jswa-misc2 is 2.5 MB and would otherwise never be seen here).
-    # [evolve-20261117-04] per-file budget check.
+    # 5.5) PNG IHDR width/height tamper recovery (rsi-054): recover the real geometry from the stored crc, validate on row filters, probe for flags.
     scanned_png = 0
     for f in files:
         if not _budget_left():
@@ -2762,12 +2082,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
         if note and note != "ihdr crc ok (no tamper)":
             attempts.append(Attempt("png-ihdr-crc", "%s: %s" % (f["path"], note), False))
 
-    # 5.6) PDF FlateDecode text extraction (writeup-in-archive family:
-    # 2024-OMCTF writeup.pdf, RED 1.87s NOT SOLVED -> GREEN via CID CMap
-    # reassembly, [evolve-20261117-44 / rsi-116]). One-shot brute-stage
-    # shape: budget check before the call. Non-PDF files never reach an
-    # attempt record, so non-PDF challenges keep attempt streams
-    # byte-identical to the incumbent.
+    # 5.6) PDF FlateDecode text extraction (writeup-in-archive family: 2024-OMCTF writeup.pdf, RED 1.87s NOT SOLVED -> GREEN via CID CMap reassembly, [evolve-20261117-44 / rsi-116]).
     if _budget_left():
         pdf_found, pdf_note = pdf_text_scan(checker, files)
         if pdf_found:
@@ -2816,11 +2131,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
     if note:
         attempts.append(Attempt("rsa-numeric", note, False))
 
-    # 7.5) Known-key symmetric decrypt (AES ECB / CBC0 / CBC-IV-prefix)
-    # [evolve-20261118-17 / rsi-139] one-shot brute-stage shape: budget
-    # check before the call, ONE row per outcome, empty note when no
-    # labeled key exists so non-AES trees keep a byte-identical
-    # attempt stream. Provenance gate identical to every other stage.
+    # 7.5) Known-key symmetric decrypt (AES ECB / CBC0 / CBC-IV-prefix) [evolve-20261118-17 / rsi-139] one-shot brute-stage shape: budget check before the call, ONE row per outcome, empty note when no labeled key exists so ...
     if _budget_left():
         aes_found, aes_note = aes_known_key_scan(checker, inputs)
         if aes_found:
@@ -2837,12 +2148,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
     else:
         _budget_cut("aes-known-key", 0, len(inputs))
 
-    # 7.6) Java heap dump (hprof) string-literal triage
-    # [evolve-20261118-19 / rsi-142] one-shot brute-stage shape: budget
-    # check before the call, ONE row per outcome, empty note when no
-    # b"JAVA PROFILE 1.0" file exists so non-hprof trees keep a
-    # byte-identical attempt stream. Provenance gate identical to every
-    # other stage.
+    # 7.6) Java heap dump (hprof) string-literal triage [evolve-20261118-19 / rsi-142] one-shot brute-stage shape: budget check before the call, ONE row per outcome, empty note when no b"JAVA PROFILE 1.0" file exists so ...
     if _budget_left():
         hprof_found, hprof_note = hprof_literal_scan(checker, files)
         if hprof_found:
@@ -2859,12 +2165,7 @@ def run_fast_path(chall_dir, files, checker, attempts, time_budget_s=None):
     else:
         _budget_cut("hprof-literal", 0, len(files))
 
-    # 7.7) Baijiaxing 64-surname custom-base64 codec
-    # [evolve-20261118-20 / rsi-143] one-shot brute-stage shape: budget
-    # check before the call, ONE row per outcome, empty note when no
-    # qualifying CJK run exists so non-Baijiaxing trees keep a
-    # byte-identical attempt stream. Provenance gate identical to every
-    # other stage.
+    # 7.7) Baijiaxing 64-surname custom-base64 codec [evolve-20261118-20 / rsi-143] one-shot brute-stage shape: budget check before the call, ONE row per outcome, empty note when no qualifying CJK run exists so ...
     if _budget_left():
         bjx_found, bjx_note = baijiaxing_codec_scan(checker, files)
         if bjx_found:

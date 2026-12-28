@@ -1,9 +1,4 @@
-"""LLM backend adapter with graceful degradation.
-
-Priority: local Ollama -> intranet OpenAI-compatible gateway -> mock planner.
-No third-party deps: uses urllib only. All calls carry short timeouts so a
-dead backend never stalls a solve.
-"""
+"""LLM backend adapter with graceful degradation."""
 import json
 import urllib.request
 import urllib.error

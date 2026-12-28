@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
-"""ab_solve.py -- parameterized dual-engine-root A/B solve harness.
-
-[evolve-20261118-02 / rsi-121] arena-reusable-ab-harness-v1 (entry-69
-next_candidates #4, open since rsi-119): promote the per-round hand-rolled
-dual-root ab_run.py one-offs (rsi-117 proof driver, rsi-118 twin-pool
-workaround, rsi-119 runner A/B, rsi-121 rsi121_rg_solve.py) into one
-engine-side tool so perf rounds stop re-deriving isolation discipline in
-.temp scratch scripts.
-
-What it does: for every challenge in the pool it runs ONE solve on the
-incumbent engine root and ONE on the candidate engine root, under the
-same isolation discipline run_ablation.py adopted in rsi-119
-(per-run task copies that never carry engine byproducts, per-(side,
-challenge) scratch sqlite, no in-place fallback -- copy failures are
-honest crash rows), then emits a per-challenge semantic comparison and a
-pooled summary (match rate, mean walls, adversarial clock on both sides
-using the ctf-lab formula with --timeout as the miss penalty).
-
-Unlike arena/run_ablation.py (harness VARIANTS over one engine), this
-tool compares two ENGINE ROOTS -- the shape every RSI differential /
-determinism proof actually needs. The engine bytes under both roots are
-never touched; only <state> is written.
-
-Exit code: 0 if every comparison row was produced (crash/timeout rows
-are results, not failures); 2 on usage/structural errors.
-"""
+"""ab_solve.py -- parameterized dual-engine-root A/B solve harness."""
 
 import argparse
 import json
@@ -34,9 +9,7 @@ import subprocess
 import sys
 import time
 
-# Same boundary as arena/run_ablation.py [evolve-20261117-47]: engine-authored
-# artifacts are not challenge material. '.solve*' covers the feed wrapper's
-# stdout/stderr captures.
+# Same boundary as arena/run_ablation.py [evolve-20261117-47]: engine-authored artifacts are not challenge material.
 _TASK_COPY_IGNORE = shutil.ignore_patterns(
     "_ctfpilot*", "_extracted", "__pycache__", ".git", ".temp", ".solve*")
 
@@ -85,11 +58,7 @@ def _list_challenges(pool):
 
 
 def _run_one(side, root, chall_src, name, state, args, python):
-    """One (side, challenge) solve inside a per-run copy + scratch db.
-
-    Returns a result row. Never falls back to solving in place: a copy
-    failure or a missing result file is an honest crash/timeout row.
-    """
+    """One (side, challenge) solve inside a per-run copy + scratch db."""
     tasks_root = os.path.join(state, "tasks")
     run_dir = os.path.join(tasks_root, side, name)
     db = os.path.join(state, "db", "%s__%s.sqlite" % (side, name))

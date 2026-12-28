@@ -1,35 +1,4 @@
-"""Dup-5th-hole regression set -- run with the project python:
-
-    python -X utf8 tests/test_dedup_year.py
-
-Covers (evolve-20261116-11: year-in-identity + whole-repo exact-only).
-
-Live misfire this set reproduces (backlog evidence, 2026-11-16):
-    skip=duplicate(fuzzy(lanqiao/0x100cupfinals ~ cupfinals))
-    key=CTF-Archives/2025-LanqiaoCup-Finals::.
-A whole-repo 2025 contest candidate was fuzzy-matched against the 2024
-single challenge 0x100 -- its writeup row
-'writeup:0x100-LanqiaoCup2024Finals' (challenges table, id=692) folds to
-core '0x100cupfinals' with the year stripped, so 'cupfinals' (the 2025
-contest-root core) is a substring of it and the containment rule killed
-the pick; the bad key then sat permanently in the ledger keys.
-
-Post-fix semantics asserted here:
-  - year participates in identity: exact and fuzzy only match same-year
-    entries when both sides carry a year (cross-year same-name contests /
-    challenges are NOT dups); yearless legacy entries keep the old
-    any-year match so nothing already deduped re-pulls;
-  - whole-repo candidates ('owner/repo::.') never run the fuzzy
-    containment layer (exact only): a contest-root core is by
-    construction a substring of many single-challenge cores, containment
-    there can only misfire;
-  - every same-year / yearless / whole-repo-vs-whole-repo behavior that
-    previously deduped still dedups (no over-narrowing).
-
-Pre-fix runs print FAIL lines that show the exact misfire reasons; the
-is_dup wrapper falls back to the 2-arg call when whole_repo= is not
-accepted (pre-fix signature), so the set is the RED/GREEN carrier.
-"""
+"""Dup-5th-hole regression set -- run with the project python: python -X utf8 tests/test_dedup_year.py Covers (evolve-20261116-11: year-in-identity + whole-repo exact-only)."""
 import os
 import sys
 
@@ -39,10 +8,7 @@ from core import dedup as D  # noqa: E402
 
 FAILURES = []
 
-# Seeds mirror real production index entries (challenges-table rows,
-# materialized dirs, writeup rows). Pairs are built through _pair_keys +
-# SEP_KEY.join so this set runs unchanged on pre-fix (2-part) and
-# post-fix (3-part) key formats.
+# Seeds mirror real production index entries (challenges-table rows, materialized dirs, writeup rows).
 SEEDS = [
     "2024-LanqiaoCup-Finals__0x100",            # 2024 single (dir form)
     "writeup:0x100-LanqiaoCup2024Finals",        # 2024 writeup row -> 0x100cupfinals
@@ -87,9 +53,7 @@ def main():
     # --- the live misfire, whole-repo 2025 vs 2024 singles (RED pre-fix)
     h, r = is_dup(idx, WHOLE_REPO_2025, whole=True)
     check("A whole-repo-2025 not killed by 2024 singles", not h, r)
-    # same structural case with matching years: the 2025 writeup embedder
-    # proves the year gate alone cannot save this -- whole-repo must skip
-    # fuzzy outright
+    # same structural case with matching years: the 2025 writeup embedder proves the year gate alone cannot save this -- whole-repo must skip fuzzy outright
     h, r = is_dup(idx, WHOLE_REPO_2025, whole=True)
     check("G whole-repo-2025 not killed by 2025 writeup embeds", not h, r)
 
@@ -131,16 +95,7 @@ def main():
     # --- production index live known-answers (real entries, zero API)
     prod, _ip = D.load_index()
     h, r = is_dup(prod, WHOLE_REPO_2025, whole=True)
-    # [flipped 2026-11-17 with cause, rsi-078 precedent] this live
-    # known-answer encoded the pre-03:01 unseen state: the 2025-
-    # LanqiaoCup-Finals whole repo was NOT in the corpus when the set was
-    # authored (this file's mtime predates the pull). The 03:01 feed
-    # round pulled it (challenges row), every index rebuild since 05:34
-    # carries lanqiao/2025/cupfinals, and the name layer now CORRECTLY
-    # exact-hits a re-pull of the same contest. The no-false-kill
-    # semantics this assertion used to guard stay guarded by A/G on the
-    # seeded index (2024 singles / 2025 writeup embeds) and by B
-    # (cross-year single).
+    # [flipped 2026-11-17 with cause, rsi-078 precedent] this live known-answer encoded the pre-03:01 unseen state: the 2025- LanqiaoCup-Finals whole repo was NOT in the corpus when the set was authored (this file's mtime ...
     check("P live prod index: whole-repo-2025 correctly exact-hits "
           "(pulled 03:01)", h and "cupfinals" in r, r)
     h, r = is_dup(prod, "CTF-Archives/2024-LanqiaoCup-Finals::0x100")

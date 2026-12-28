@@ -1,50 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ablation: 消融测试引擎——题库精炼与系统演进的共用底座 (2026-12-01)。
-
-一个统一的心智模型：**所有精炼/演进都是一次消融实验 (trial)**——
-把候选变体放进与现役 (incumbent) 完全相同的运行环境里跑同样的测试集，
-只让"要比较的那个因素"变化，物理采集指标后判优。
-
-  refine  (题库精炼): 候选 = 同一题解的多个知识描述变体
-                      测试环境 = ctf-quick agent 预设（会话口径）+ 引擎物理复核
-  evolve  (系统演进): 候选 = harness/预设/插件自身的文件级变更
-                      测试环境 = ctf-quick agent 预设（会话口径）+ 引擎 eval-suite（机器口径）
-
-判优公理（用户口径的直接翻译，权重与阈值都是引擎自有数据，可调）：
-  1) 准确率一票否决：correct < incumbent 或未全对（含演进产物功能不达标）
-     的变体不可能胜出——"解出的答案不要为错误答案，演进的功能不要为 bug 功能"。
-  2) 评价指标：快 > 准确率（在 1) 通过的前提下）。综合分 =
-       0.35·归一(端到端耗时) + 0.30·归一(token消耗) + 0.20·归一(步数)
-       + 0.15·归一(复杂度评级)
-  3) 评价 (ctf-evaluate 预设) 的 verdict=fail 一票否决；score 只做 5% 的并列破平。
-
-指标全部机器采集、agent 不可虚报（机制优先于纪律）：
-  - duration_ms : 引擎在 ablate begin 记 dispatch_ts、report 记到账时的墙钟差（每变体每轮）。
-  - cost_tokens / steps : solve 全程经 CTFPILOT_TRIAL_TAG 环境变量把轨迹
-    attempts 打上 `trial:variant:round` 标记，report 时按标记聚合
-    SUM(cost_tokens) 与 COUNT(*)（trajstore.trial_tag 列，evolve-20261201-01）。
-  - correct : 引擎取该标记下最新 attempt 的 flag 与台账正解比对，agent 自报值
-    一律被物理复核覆盖（伪造在 run 里被拒记为 correct=0 且 note 标注 REJECTED）。
-
-持久化: <memory>/ablation.sqlite (WAL, 四表: trials/variants/runs/evals；
-  聚合判优走单条 GROUP BY，无应用层全表扫)。
-Staging（refine 的变体检索层 / evolve 的候选文件）: <memory>/ablation/<trial>/
-  （引擎私有，agent 只经由工具协议访问）。
-备选库: engine/skills/knowledge/alternates.jsonl（思路不同向的落选变体）。
-
-外部协议面（ctfpilot.py 主 CLI 分发，见 do_refine/do_evolve）：
-  refine plan|submit|ablate-begin|report|eval-submit|verdict|finalize|status|list|abort
-  evolve targets|plan|submit|ablate|eval-submit|verdict|adopt|revert|status|list|abort
-
-设计溯源:
-  - A/B 消融与固定执行环境: 同环境配对实验（本文件"相同运行环境"约束）
-  - 证据守门物理化: SWE-Bench Pro V2 hardened protocol（判分在 agent 不可及处重做）
-  - 快优先标尺: token/步数/复杂度多维归一加权（cost axis 已是引擎一等公民）
-  - ADAS (arXiv:2408.08435) / AFlow (arXiv:2410.10762): 候选、固定环境、
-    重复评测、验证/测试分离与增长档案；小样本只作探索证据。
-  - Darwin Gödel Machine (arXiv:2505.22954): 多分支档案、分阶段评测、沙箱与人审。
-  - SWE-rebench (arXiv:2505.20411): 固定 scaffold、重复运行、区间与污染显形。
-"""
+"""ablation: 消融测试引擎——题库精炼与系统演进的共用底座 (2026-12-01)。"""
 import copy
 import functools
 import hashlib
@@ -62,9 +17,6 @@ MEMORY_DIR = None  # selftest 隔离钩子（redrill 同款）
 
 # ---------------------------------------------------------------------------
 # 权重与阈值（引擎自有注册表数据，不进编排代码）：判优全在这组常数上。
-# W_* 四轴权重和为 1；COMPLEXITY_SCORE 越小越好（O(1)=1 最优）。
-# WIN_MARGIN: champion 相对 incumbent 综合分须低（更好）至少该比例。
-# EVAL_FAIL_GATE: 评价预设 fail 一票否决；EVAL_TIE_WEIGHT 仅并列破平。
 # ---------------------------------------------------------------------------
 W_DURATION, W_TOKENS, W_STEPS, W_COMPLEXITY = 0.35, 0.30, 0.20, 0.15
 WIN_MARGIN = 0.03
@@ -140,10 +92,6 @@ REFINE_FIELDS = ("signals", "chain", "pitfalls", "transferable", "variants",
 
 # ---------------------------------------------------------------------------
 # 演进目标注册表（万物皆可演进的数据面）。
-#   files: 变更面白名单（生产位的严格匹配路径，应用/快照只允许命中它）。
-#   warm  : True = 变更落盘后需重启 DSH 才对宿主生效（cordis/UI 层）；
-#           False = hot，引擎侧，下一次 spawn 即生效。
-#   bench : 消融机器口径的评测面（'eval-suite' 六维门禁；'retrieval' 检索回归）。
 # ---------------------------------------------------------------------------
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENGINE_ROOT = os.path.dirname(os.path.abspath(__file__))
@@ -242,9 +190,7 @@ def _stage_root(tid):
 
 
 def _kb_path(tid, vid):
-    """变体检索影子库路径（sqlite，非 jsonl）：recall 的检索面是 lessons 表
-    而非 cases.jsonl，影子库与生产同一 schema 同一行格式，do_recall --db
-    直接消费——打分与生产完全同构，不引入第二套排序代码。"""
+    """变体检索影子库路径（sqlite，非 jsonl）：recall 的检索面是 lessons 表 而非 cases.jsonl，影子库与生产同一 schema 同一行格式，do_recall --db 直接消费——打分与生产完全同构，不引入第二套排序代码。"""
     return os.path.join(_stage_root(tid), "kb-%s.sqlite" % vid)
 
 
@@ -257,7 +203,6 @@ def _tag(tid, vid, rnd):
 
 
 _TAG_RE = re.compile(r"^(\S+):(\S+):r(\d+)$")
-
 
 
 def _production_lock_path():
@@ -481,7 +426,6 @@ class AblationStore(object):
                 for r in rows}
 
 
-
 def _run_db_path(tid, vid, rnd):
     return os.path.join(_stage_root(tid), "runs", "%s-r%d.sqlite" % (vid, int(rnd)))
 
@@ -630,11 +574,7 @@ def metrics_of(trial, variants, runs, evals):
 
 
 def score_variants(metrics, inc_vid):
-    """综合分（以 incumbent 为基准的比率归一，越低越好；1 = 与现役持平）。
-    准确率/评价门在 verdict_trial 做否决，这里只算快轴。
-    【为何不用 min-max】：组内 min-max 会把 9900ms vs 10000ms 的 1% 真实
-    差异归一成 0 vs 1（放大 100 倍），“优势门限”就变成假门。比率归一下
-    WIN_MARGIN=3% 即真实综合成本下降 3%，语义可直接验收。"""
+    """综合分（以 incumbent 为基准的比率归一，越低越好；1 = 与现役持平）。"""
     inc = metrics.get(inc_vid) or {}
     out = {}
     for k, m in metrics.items():
@@ -658,7 +598,6 @@ def score_variants(metrics, inc_vid):
             s += EVAL_TIE_WEIGHT * (1.0 - min(max(m["eval_score"], 0), 1))
         out[k] = round(s, 6)
     return out
-
 
 
 def _bootstrap_ci(values, seed=42, iterations=1000):
@@ -707,17 +646,7 @@ def paired_evidence(variants, runs, inc_vid):
     return out
 
 def verdict_trial(store, tid, save=True):
-    """汇总判优。失败显形：任何变体 0 runs 抛 ValueError（消融未跑不能判）。
-
-    判定规则（严格顺序）：
-      1. 准确率门: correct_rate < 1.0 → rejected（错误答案/bug 功能物理出局）。
-      2. 评价门: eval_verdict == 'fail' → rejected（评审官否决）。
-      3. incumbent (v0) 自身必须全对——否则基线失效，trial 整体 rejected_baseline。
-      4. 候选中 score 最低且比 incumbent 低 ≥ WIN_MARGIN → champion；
-         其余候选按 direction 与 champion 分组：
-           direction 不同 → alternate（备选库价值：另一条思路）；
-           direction 相同（纯表达差异，且已输给 champion）→ dropped（删除）。
-      5. 无候选过 margin → 全部 hold（champion_missing），finalize 不入库。"""
+    """汇总判优。失败显形：任何变体 0 runs 抛 ValueError（消融未跑不能判）。"""
     trial = store.trial_get(tid)
     if not trial:
         raise ValueError("no such trial: %s" % tid)
@@ -1011,13 +940,8 @@ def refine_plan(cfg=None, store=None, name="", rounds=2, user_prompt=""):
     return tid
 
 
-
 def refine_material(cfg=None, traj=None, store=None, tid=""):
-    """给 Host 的只读生成材料面：不含正解、题目录、历史尝试或其他题数据。
-
-    旧 trial 没有 scope.summary 时从目标题的当前台账摘要补取；没有任何可靠
-    材料就失败，绝不靠生成 agent 搜索生产知识库或借用其他题内容。
-    """
+    """给 Host 的只读生成材料面：不含正解、题目录、历史尝试或其他题数据。"""
     ab = store or AblationStore()
     trial = ab.trial_get(tid)
     if not trial or trial["kind"] != "refine":
@@ -1156,7 +1080,6 @@ def refine_ablate_begin(cfg=None, traj=None, store=None, tid="", rnd=1, vid=""):
             "note": "冻结知识 + 独立轨迹；旧档案无快照时标为 legacy-live。"}
 
 
-
 def _dispatch_ts(traj_ab, tid, vid, rnd):
     r = traj_ab.conn.execute(
         "SELECT note FROM runs WHERE trial_id=? AND variant_id=? AND round=?"
@@ -1227,7 +1150,6 @@ def refine_report(cfg=None, traj=None, store=None, tid="", vid="", rnd=1,
             "rejected": physics_correct != claimed}
 
 
-
 def refine_eval_submit(store=None, tid="", vid="", payload_json=""):
     try:
         ev = json.loads(payload_json)
@@ -1258,9 +1180,7 @@ def refine_eval_submit(store=None, tid="", vid="", payload_json=""):
 
 
 def refine_finalize(cfg=None, store=None, tid="", confirm=False):
-    """结算：champion 覆盖生产 case 行（curation overlay 同字段集）并重建
-    lessons 影子；alternate → skills/knowledge/alternates.jsonl；dropped 仅留档。
-    不 confirm 只出预览（diff 文本），零写入。"""
+    """结算：champion 覆盖生产 case 行（curation overlay 同字段集）并重建 lessons 影子；alternate → skills/knowledge/alternates.jsonl；dropped 仅留档。"""
     ab = store or AblationStore()
     trial = ab.trial_get(tid)
     if not trial or trial["kind"] != "refine":
@@ -1525,9 +1445,7 @@ def _rollback_production(rb):
 
 @_production_exclusive
 def evolve_ablate(cfg=None, store=None, tid="", rnd=1):
-    """evolve 的机器口径消融：逐候选 apply → bench → 记 run → rollback。
-    bench='eval-suite' 跑引擎六维门禁（self 类目标）；'none' 只做语法/结构
-    冒烟（py_compile / node --check，物理可运行门）。全部指标引擎自采。"""
+    """evolve 的机器口径消融：逐候选 apply → bench → 记 run → rollback。"""
     ab = store or AblationStore()
     trial = ab.trial_get(tid)
     if not trial or trial["kind"] != "evolve":
@@ -1568,9 +1486,7 @@ def evolve_ablate(cfg=None, store=None, tid="", rnd=1):
                         "duration_ms": dur, "summary": summary[:200]})
         finally:
             _rollback_production(rb)
-    # 会话口径（ctf-quick 冻结题集）由 Host 派发，agent 经 refine_report 同款
-    # 通道上报 —— 但 evolve 的物理裁判是 eval-suite 本身，会话口径只采集
-    # 快轴。此处不派发（见 lib/index.js ctf-evolve-ablate）。
+    # 会话口径（ctf-quick 冻结题集）由 Host 派发，agent 经 refine_report 同款 通道上报 —— 但 evolve 的物理裁判是 eval-suite 本身，会话口径只采集 快轴。此处不派发（见 lib/index.js ctf-evolve-ablate）。
     ab.trial_set_status(tid, "ablate")
     return {"trial": tid, "round": rnd, "machine": out,
             "note": "机器口径完成（apply→bench→rollback 全自动）；"
@@ -1597,12 +1513,7 @@ def _run_eval_suite(cfg=None):
 
 
 def _smoke_check(trial, variant):
-    """bench='none' 的物理可运行门：py_compile / node --check。
-
-    incumbent 的历史 payload 只有 rel/bytes；从注册目标反解生产路径。
-    candidate 必须带显式 target。两种角色都重新核对注册表白名单，且
-    Python 与 Node 一样以子进程 returncode 判定，缺文件/缺路径均失败。
-    """
+    """bench='none' 的物理可运行门：py_compile / node --check。"""
     import subprocess
     bad = []
     spec = EVOLVE_TARGETS.get(trial.get("target")) or {}
@@ -1775,7 +1686,6 @@ def evolve_apply_hold(cfg=None, store=None, tid="", vid="", rnd=1):
             "hint": "变体已生效；结束后 evolve release 还原"}
 
 
-
 def evolve_release(cfg=None, store=None, tid=""):
     """会话口径消融锚点②：还原 hold 中的变体（无 hold = no-op 报告）。"""
     ab = store or AblationStore()
@@ -1823,7 +1733,6 @@ def evolve_revert(store=None, tid=""):
     _release_production_lock(tid)
     log("[evolve] %s 生产面已还原 incumbent（%d 文件）" % (tid, n))
     return {"trial": tid, "reverted": n}
-
 
 
 # ---------------------------------------------------------------------------

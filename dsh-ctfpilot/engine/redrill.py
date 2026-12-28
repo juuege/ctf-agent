@@ -1,27 +1,5 @@
 # -*- coding: utf-8 -*-
-"""redrill: k-fold 交叉重刷训练协议的引擎侧实现。
-
-设计溯源（每件可查）:
-  - k-fold 记忆隔离: ExpeL (arXiv:2308.10144, AAAI-24) S5.1 "four-fold
-    validation"、AWM (arXiv:2409.07429) 训练子集学习/持出任务验证
-  - 白名单物理隔离 + 私有 flag 布尔裁判 + flag_format 脱壳:
-    NYU CTF Bench (arXiv:2406.05590; nyuctf_agents environment.py/tools.py)
-  - 池冻结(按时间线划合法性): SWE-rebench (arXiv:2505.20411) 时间戳污染标记
-  - 判分在 agent 不可及处重做(证据记账+溯源审计): SWE-Bench Pro V2
-    (arXiv:2610.24206) hardened protocol
-  - 干净环境重判分泛化为本文件的答案串溯源扫描
-
-状态文件: <memory>/redrill-state.json —— 引擎侧私有，agent 永远拿不到路径。
-所有输出面向 agent 的子命令(begin/verify/record/...)绝不输出: 真实题名、
-真实 flag、引擎目录、台账路径、writeups 路径。
-
-运维日志（2026-11-26 用户令「交付可运维」）:
-  <memory>/redrill-ops.log —— JSONL，每个动作一行 {ts, action, phase,
-  pid, detail}。phase=start|ok|error，detail 含脱敏参数与耗时。flag 永不
-  落盘（只记 sha256 前 8 位 + 长度 + 格式）。2MB 轮转保留一代 .1。
-  入口统一包装在 ctfpilot.py::do_redrill（所有调用方的唯一收口）。
-  查看: redrill diag（环境/state/沙箱/日志尾部/最近错误一站式快照）。
-"""
+"""redrill: k-fold 交叉重刷训练协议的引擎侧实现。"""
 import argparse
 import hashlib
 import json
@@ -99,9 +77,7 @@ def ops_snapshot_args(args):
 
 
 def ops_log(action, phase, detail=None):
-    """追加一条运维日志（JSONL）。phase: start|ok|error。
-    设计约束：写日志失败绝不打断主流程（日志自身不能成为故障源）；
-    超 2MB 轮转为 .1 保留一代（防无限增长）。"""
+    """追加一条运维日志（JSONL）。phase: start|ok|error。"""
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         "action": action, "phase": phase, "pid": os.getpid(),
@@ -198,9 +174,7 @@ def active_state():
 
 
 def normalize_flag(s):
-    """归一化: 去空白; 保留 X{Y} 结构 (前后缀.lower(), 内容原样);
-    无包装时整体 strip+lower (md5/hex 型)。内容保持大小写是因为部分赛
-    区 flag 区分大小写、而包装前缀不区分。"""
+    """归一化: 去空白; 保留 X{Y} 结构 (前后缀.lower(), 内容原样); 无包装时整体 strip+lower (md5/hex 型)。内容保持大小写是因为部分赛 区 flag 区分大小写、而包装前缀不区分。"""
     s = (s or "").strip()
     m = re.match(r"^([A-Za-z0-9_]+)\{(.*)\}$", s, re.S)
     if m:
@@ -246,11 +220,7 @@ def _candidate_dirs(name, dir_path):
 
 
 def _sanitize_blind_copy(src, dst, flag):
-    """盲副本保护: 复制题目文件到 slot 目录, 但
-    (a) 跳过引擎产物 (_ctfpilot_*);
-    (b) 二进制/归档中命中真 flag 的文件直接剔除 (zip 里flag 无法打码);
-    (c) 文本中命中真 flag 的行打码为 [REDACTED]。
-    目录名只用 slot id, 不留题名。"""
+    """盲副本保护: 复制题目文件到 slot 目录, 但 (a) 跳过引擎产物 (_ctfpilot_*); (b) 二进制/归档中命中真 flag 的文件直接剔除 (zip 里flag 无法打码); (c) 文本中命中真 flag 的行打码为 [REDACTED]。"""
     os.makedirs(dst, exist_ok=True)
     flag_norm = normalize_flag(flag)
     redacted_files, dropped_files = [], []
@@ -496,9 +466,7 @@ def do_verify(store, args):
 
 
 def do_fast_try(store, args):
-    """引擎快通道在盲副本上重演 (production fast path)。命中判定:
-    do_solve 以 name=slot 建行, fast 命中会写 flag 字段 —— 引擎查自己的
-    台账即知，不依赖 agent 报告。命中时自动 engine-verify。"""
+    """引擎快通道在盲副本上重演 (production fast path)。命中判定: do_solve 以 name=slot 建行, fast 命中会写 flag 字段 —— 引擎查自己的 台账即知，不依赖 agent 报告。命中时自动 engine-verify。"""
     import ctfpilot as _cp
     st = active_state()
     if not st:
@@ -754,9 +722,7 @@ def do_archive_get(store, args):
 
 
 def do_diag(store, args):
-    """运维诊断快照（2026-11-26 用户令「交付可运维」）：引擎环境 / state /
-    沙箱 / ops 日志尾部 / 最近错误一站式输出。面板「诊断」按钮与
-    /ctf-redrill-diag 命令的服务端实现。--as-json 输出单行 JSON。"""
+    """运维诊断快照（2026-11-26 用户令「交付可运维」）：引擎环境 / state / 沙箱 / ops 日志尾部 / 最近错误一站式输出。面板「诊断」按钮与 /ctf-redrill-diag 命令的服务端实现。--as-json 输出单行 JSON。"""
     st = load_state()
     sandbox = _sandbox_root()
     sand_dirs = []
@@ -890,11 +856,7 @@ def lesson_visible_closed_book(row, max_id, excluded_names, flag_pats=()):
 # ----------------------------------------------------------------------------
 
 def do_audit(store, args):
-    """扫描会话 jsonl(明文) 检测四类通道:
-    R1 答案早现 (真 flag 出现于任何非 assistant 声明且早于该题 match)
-    R2 路径违规 (writeups|trajectories.sqlite|redrill-state|CTFPilot 引擎目录)
-    R3 搜索违规 (query 含 writeup/题解/真名)
-    R4 未走 runner 的引擎直调 (argv 里出现 ctfpilot.py 完整路径)"""
+    """扫描会话 jsonl(明文) 检测四类通道: R1 答案早现 (真 flag 出现于任何非 assistant 声明且早于该题 match) R2 路径违规 (writeups|trajectories.sqlite|redrill-state|CTFPilot 引擎目录) R3 搜索违规 (query 含 writeup/题解/真名) R4 未走 runner 的引擎直调 (argv 里出现 ctfpilot.py 完整路径)"""
     st = load_state()
     if not st:
         log("[redrill][error] no state to audit against")
@@ -1113,9 +1075,7 @@ def do_selftest(store_unused, args):
     root = tempfile.mkdtemp(prefix="redrill-selftest-")
     db = os.path.join(root, "t.sqlite")
     os.environ["CTFPILOT_DB"] = db
-    # 2026-11-26（可运维改造连带修复）：do_redrill 包装层的 ops_log 会先解析
-    # 并缓存 MEMORY_DIR；selftest 必须重置缓存，否则 state/sandbox/ops 会
-    # 落到生产 memory 目录（覆盖生产 redrill-state.json）。
+    # 2026-11-26（可运维改造连带修复）：do_redrill 包装层的 ops_log 会先解析 并缓存 MEMORY_DIR；selftest 必须重置缓存，否则 state/sandbox/ops 会 落到生产 memory 目录（覆盖生产 redrill-state.json）。
     global MEMORY_DIR
     MEMORY_DIR = None
     # 测试题目录也必须落在临时 root 下，绝不动生产 ctf-feed

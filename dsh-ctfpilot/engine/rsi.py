@@ -1,15 +1,4 @@
-"""RSI: recursive self-improvement over the trajectory store (自改进环).
-
-Signal sources (all offline):
-  1. fixation candidates -> detector proposals (经验第二次出现就该是工具)
-  2. failure-taxonomy hot spots -> prompt-fix proposals (deep channel blind spots)
-  3. zero-rate categories       -> card-thicken proposals (技能卡薄弱)
-  4. raw-echo retraction rate   -> flagcheck-tighten proposals (回声污染口径)
-  5. skill-card technique gap   -> detector proposals (卡里有、检测器没有);
-     scans skills/<cat>.md「常见打法」bullets against the detector registry,
-     excluding interactive/live-service families (their knowledge lives in
-     the deep-channel playbook, NOT in fast-path detectors)
-"""
+"""RSI: recursive self-improvement over the trajectory store (自改进环)."""
 import json
 import os
 import re
@@ -18,10 +7,7 @@ import time
 
 LEDGER_DIR = "skills/rsi"
 CHAIN_REL = os.path.join("skills", "arena", "state", "version-chain.jsonl")
-# [evolve-20261117-16] durable adoption snapshots live under the ledger dir
-# (skills/rsi/snapshots/<pid>/), NEVER under .temp/ -- a temp area is a
-# cleaning policy, not a retention policy (rsi-078/079 snapshots under
-# engine .temp/evolve17/ are already gone).
+# [evolve-20261117-16] durable adoption snapshots live under the ledger dir (skills/rsi/snapshots/<pid>/), NEVER under .temp/ -- a temp area is a cleaning policy, not a retention policy (rsi-078/079 snapshots under ...
 SNAPSHOTS_REL = os.path.join(LEDGER_DIR, "snapshots")
 _SHA256_RE = re.compile(r"[0-9a-fA-F]{64}")
 PROPOSAL_TYPES = ("detector", "prompt-fix", "card-thicken",
@@ -34,9 +20,7 @@ CARD_RATE_MAX = 0.15    # category solve rate below this (with N>=4 solves)
 CARD_TOTAL_MIN = 4
 ECHO_RATE_MIN = 0.02    # raw-echo share of error-classified attempts
 
-# Techniques already implemented by fastpath/detectors.py. A fixation
-# proposal for these is redundant noise (e.g. chain-decode had 262
-# successes precisely because it is already a detector).
+# Techniques already implemented by fastpath/detectors.py.
 FASTPATH_DETECTORS = {
     "chain-decode", "caesar", "xor-single", "xor-token", "decompress",
     "decompress+chain", "png-lsb",
@@ -47,10 +31,7 @@ FASTPATH_DETECTORS = {
 BASE_CARDS = ("crypto", "web", "reverse", "pwn", "misc",
               "forensics", "osint")
 
-# Card bullets that are already covered by a fast-path detector, mapped by
-# the technique family keyword found in the bullet text. Kept as engine-
-# owned registry data (same pattern as FASTPATH_DETECTORS above), not
-# distilled into orchestration code.
+# Card bullets that are already covered by a fast-path detector, mapped by the technique family keyword found in the bullet text.
 CARD_COVERED = {
     "chain-decode": ("编码链", "链解码", "chained"),
     "caesar": ("caesar", "凯撒"),
@@ -66,11 +47,7 @@ EXCLUDE_BULLET_TOKENS = (
     "默认离线", "输出搜索关键词", "由人执行", "本机工具",
 )
 
-# Live-service / networked / runtime-dependent technique families. Their
-# knowledge ALREADY lives in the deep channel as model-executed playbook --
-# they are NOT fast-path detector candidates (no server = no SSTI, no ELF
-# runtime = no ROP, offline = no osint). A gap scan must not propose them as
-# detectors: that would confuse memory with capability.
+# Live-service / networked / runtime-dependent technique families.
 INTERACTIVE_KEYWORDS = (
     "sql", "union select", "information_schema", "宽字节",
     "ssti", "jinja2", "erb",
@@ -87,34 +64,23 @@ INTERACTIVE_KEYWORDS = (
     "天气预报", "社交平台", "车牌",
 )
 
-# [fix-20261216] Meta channel labels and bookkeeping artifacts recorded in
-# lessons.technique. They accumulate real solve counts (the model channel
-# solves a lot) but they name a CHANNEL, not a technique -- compiling one
-# into a detector is meaningless.
+# [fix-20261216] Meta channel labels and bookkeeping artifacts recorded in lessons.technique.
 META_TECHNIQUES = {
     "model-channel", "confirm-gate", "fast-path", "fastpath",
     "deep-channel", "manual", "human-channel",
 }
 
-# [fix-20261216] Categories whose low solve rate is primarily an
-# ENVIRONMENT limitation (no binary runtime / live service), not missing
-# card techniques. card-thicken skips them: "add 3 writeups" cannot fix an
-# absent runtime. They are surfaced in the proposal evidence instead.
+# [fix-20261216] Categories whose low solve rate is primarily an ENVIRONMENT limitation (no binary runtime / live service), not missing card techniques.
 RUNTIME_BOUND_CATS = {"pwn"}
 
-# [fix-20261216] Narrative-fragment markers: a lessons.technique carrying
-# these describes ONE challenge's note/log, not a reusable technique name
-# (real stream rows: '无任何附件补传', 'md5 与「file3.7z」全网检索无镜像',
-# '引擎 1.1s/24 attempts NOT SOLVED...').
+# [fix-20261216] Narrative-fragment markers: a lessons.technique carrying these describes ONE challenge's note/log, not a reusable technique name (real stream rows: '无任何附件补传', 'md5 与「file3.7z」全网检索无镜像', '引擎 1.1s/24 ...
 FRAGMENT_TOKENS = (
     "「", "」", "→", "http://", "https://", ".zip", ".7z",
     "无镜像", "无任何附件", "附件补传", "全网检索", "not solved",
     "比盲猜", "原仓库", "fork",
 )
 
-# [fix-20261216] raw-echo classes (v2 + legacy bare) form a provenance
-# surface owned by flagcheck-tighten alone: excluded from prompt-fix so one
-# surface never yields two proposals, and merged in the echo numerator.
+# [fix-20261216] raw-echo classes (v2 + legacy bare) form a provenance surface owned by flagcheck-tighten alone: excluded from prompt-fix so one surface never yields two proposals, and merged in the echo numerator.
 ECHO_CLASSES = ("semantic:raw-echo", "raw-echo")
 
 
@@ -126,13 +92,7 @@ def _is_interactive(label):
 
 
 def _technique_name_ok(label):
-    """Does a fixation technique look like a reusable technique NAME?
-    [fix-20261216] The 2026-12-16 audit found the proposal stream filling
-    with narrative scraps ('无任何附件补传', single-challenge notes with
-    arrows/quotes/file names) and meta channel labels ('model-channel').
-    The length bound is generous -- real names like 'AES CBC decryption
-    with extracted hardcoded key (ECB/CBC0/CBC-IV-prefix triage)' are
-    long; the fragment tokens do the actual separating."""
+    """Does a fixation technique look like a reusable technique NAME?"""
     low = str(label or "").strip().lower()
     if len(low) < 3 or len(low) > 100:
         return False
@@ -167,13 +127,7 @@ def _redundant_detector(p):
 
 
 def _pick_balanced(props, k):
-    """Keep proposal diversity: at most 2 detectors, at most 1 of each other
-    type, then fill remaining slots from the leftover pool. A global top-k
-    sorted with detectors first would always hide card-thicken/prompt-fix.
-    [fix-20261216] the two detector slots are split by SOURCE -- one
-    card-gap (authored knowledge) and one fixation (observed solves) --
-    before any leftover fill, so high-hit fixation rows can no longer
-    starve the authored card gaps out of every cycle."""
+    """Keep proposal diversity: at most 2 detectors, at most 1 of each other type, then fill remaining slots from the leftover pool."""
     quotas = {"detector": 2, "prompt-fix": 1, "card-thicken": 1,
               "flagcheck-tighten": 1}
     src_used = {}
@@ -277,9 +231,7 @@ def load_chain(path):
 
 
 def chain_has_pid(path, pid):
-    """Does the chain already carry a line for this proposal id? Chain pid
-    fields carry a parenthetical suffix ("rsi-074 (2026-11-17 04:03 ...)"),
-    so match on the leading id token only."""
+    """Does the chain already carry a line for this proposal id?"""
     tok = str(pid).strip()
     for row in load_chain(path):
         if str(row.get("pid") or "").split(" ", 1)[0] == tok:
@@ -320,15 +272,7 @@ def _sha256_file(path):
 
 
 def candidate_snapshot(root, pid, role, files):
-    """[evolve-20261117-16] Snapshot the adoption's real files into the
-    durable ledger area and compute their sha256 -- replacing the
-    hand-computed rollback hash that produced the rsi-083 first-pass
-    errata (an uncomputed placeholder sha256 was committed into a chain
-    row's rollback text and the whole adoption had to be rolled back and
-    re-run). `role` is "candidate" or "incumbent". Returns a list of
-    {"path", "sha256", "snapshot"} (snapshot = path relative to `root`);
-    raises ValueError on a missing file, a basename collision, or a
-    same-pid snapshot whose bytes drifted (pid reuse protection)."""
+    """[evolve-20261117-16] Snapshot the adoption's real files into the durable ledger area and compute their sha256 -- replacing the hand-computed rollback hash that produced the rsi-083 first-pass errata (an uncomputed ..."""
     if role not in ("candidate", "incumbent"):
         raise ValueError("role must be candidate|incumbent")
     base = root or _project_root()
@@ -368,12 +312,7 @@ def candidate_snapshot(root, pid, role, files):
 
 
 def rollback_hash_guard(rollback_text, real_hashes):
-    """[evolve-20261117-16] Every sha256 the human rollback text CLAIMS must
-    be a hash of a file the CLI actually snapshotted. This is the structural
-    fix for the rsi-083 failure mode (placeholder hash committed unseen):
-    a claim that matches nothing real raises before any ledger/chain write.
-    Claim-less rollback texts pass (early chain rows pre-date this guard);
-    an empty real-hash set means the caller did not opt in -- do not guard."""
+    """[evolve-20261117-16] Every sha256 the human rollback text CLAIMS must be a hash of a file the CLI actually snapshotted."""
     real = {h.lower() for h in (real_hashes or [])}
     if not real:
         return
@@ -416,10 +355,7 @@ def _append_chain_entry(cpath, hit, note, chain_fields):
 
 
 def skill_card_gaps(root=None):
-    """Scan the seven base skill cards' 常见打法 bullets for techniques that
-    have NO fast-path detector yet. The cards are authored expert knowledge,
-    so their bullet list is the highest-trust candidate registry a proposal
-    can draw from. Returns [{"category", "bullet", "path"}]; stdlib only."""
+    """Scan the seven base skill cards' 常见打法 bullets for techniques that have NO fast-path detector yet."""
     base = _project_root() if root is None else root
     out = []
     try:
@@ -435,18 +371,14 @@ def skill_card_gaps(root=None):
                 text = fh.read()
         except OSError:
             continue
-        # bullets inside the 常见打法 section only (a ## heading ends it;
-        # headers may carry parentheticals like "常见打法（离线）"). Wrapped
-        # bullets continue on indent-free next lines -- merge them back.
+        # bullets inside the 常见打法 section only (a ## heading ends it; headers may carry parentheticals like "常见打法（离线）").
         m = re.search(r"^##\s*常见打法[^#\n]*$(.*?)(?=^##|\Z)",
                       text, re.MULTILINE | re.DOTALL)
         if not m:
             continue
 
         def _push(b):
-            """Normalize one bullet (bold markers stripped) and append it if
-            it survives every gate: covered-detector, boundary-token, and
-            interactive-service families all kill the WHOLE bullet."""
+            """Normalize one bullet (bold markers stripped) and append it if it survives every gate: covered-detector, boundary-token, and interactive-service families all kill the WHOLE bullet."""
             label = b.strip().strip("*").strip().replace("**", "")
             if len(label) < 8 or _covered_by_detector(label):
                 return
@@ -474,15 +406,7 @@ def skill_card_gaps(root=None):
 
 
 def signal_gather(store, root=None):
-    """Pull the raw signal set from the live trajectory connection plus
-    the skill-card technique gap scan (`root` scopes both reads).
-
-    [fix-20261216] attach concrete evidence samples so a proposal is
-    reviewable without re-querying the store: up to 3 recent failing
-    attempts per non-ok error class, up to 3 lesson rows for the top
-    fixation candidates, and up to 3 unsolved challenge ids/names per weak
-    category. Best-effort: a missing table/column just leaves the sample
-    list empty (selftest scratch stores stay valid)."""
+    """Pull the raw signal set from the live trajectory connection plus the skill-card technique gap scan (`root` scopes both reads)."""
     sig = {"fixations": [], "errors": {}, "bycat": [], "echoes": 0,
            "card_gaps": []}
     try:
@@ -556,38 +480,11 @@ def signal_gather(store, root=None):
 
 
 def propose_signals(sig, k=5, seq=0, existing=None):
-    """Rank and shape proposals from gathered signals. Pure function:
-    same signals + same seq -> same proposal set (idempotent re-runs).
-    `seq` seeds the stable proposal ids; `existing` is the set of
-    (type, target) keys already in the proposal stream, so repeated cycles
-    never append the same proposal again.
-
-    [fix-20261216] signal-quality gates after the 2026-12-16 audit found
-    the stream filling with zero-success fixations and narrative scraps:
-      - a detector now requires >=1 observed solve (a fast path compiles a
-        PROVEN behaviour; 115 recalls with 0 solves is a failing route,
-        not a tool), plus a technique-shaped name that is neither a meta
-        channel label nor an interactive/live-service family (the same
-        boundary the card-gap scan already enforced);
-      - zero-success fixations are re-typed as prompt-fix (deep-channel
-        blind spot) instead of detectors;
-      - raw-echo classes are owned by flagcheck-tighten alone (no duplicate
-        prompt-fix for the same surface), and the echo ratio's denominator
-        excludes 'ok' rows (success-exec bookkeeping, not an error);
-      - card-thicken skips RUNTIME_BOUND_CATS (pwn's low rate is an
-        environment limitation the "add writeups" prescription cannot
-        fix) and categories already in the stream, walking to the next
-        weak one instead of going silent;
-      - every proposal carries a `source` tag and any failure/unsolved
-        samples the gather attached, so human review starts from concrete
-        cases instead of bare counters."""
+    """Rank and shape proposals from gathered signals."""
     existing = existing or set()
     props = []
 
-    # 1) detectors from skill-card technique gaps FIRST: the cards' 常见打法
-    # bullets are authored expert knowledge, the highest-trust source.
-    # Card-authored candidates get an explicit card pointer; nothing is
-    # implemented here.
+    # 1) detectors from skill-card technique gaps FIRST: the cards' 常见打法 bullets are authored expert knowledge, the highest-trust source.
     for gap in sig.get("card_gaps") or []:
         props.append({
             "type": "detector", "source": "card-gap",
@@ -613,9 +510,7 @@ def propose_signals(sig, k=5, seq=0, existing=None):
             zero_fx.append(fx)
             continue
         if _is_interactive(label):
-            # Live-service family WITH solves: the deep-channel playbook
-            # already works; a fast path is the wrong home (same boundary
-            # as the card-gap scan).
+            # Live-service family WITH solves: the deep-channel playbook already works; a fast path is the wrong home (same boundary as the card-gap scan).
             continue
         props.append({
             "type": "detector", "source": "fixation",
@@ -654,9 +549,7 @@ def propose_signals(sig, k=5, seq=0, existing=None):
                 "gate": "eval-suite + 3-challenge spot check",
             })
 
-    # 3b) zero-success fixations: recalled often, NEVER solved -- the deep
-    # channel keeps retrying a failing route. That is a strategy blind spot
-    # (prompt-fix), explicitly NOT a detector candidate.
+    # 3b) zero-success fixations: recalled often, NEVER solved -- the deep channel keeps retrying a failing route.
     for fx in sorted(zero_fx, key=lambda f: -f["hits"]):
         props.append({
             "type": "prompt-fix", "source": "fixation-zero",
@@ -672,10 +565,7 @@ def propose_signals(sig, k=5, seq=0, existing=None):
             "gate": "eval-suite + 3-challenge spot check",
         })
 
-    # 4) card-thicken: weakest qualifying category (lowest rate first, not
-    # the first one in total-order -- crypto 3.8% must beat forensics 7.9%).
-    # Runtime-bound categories are skipped (environment, not cards) and so
-    # are categories already proposed -- walk to the next weak one.
+    # 4) card-thicken: weakest qualifying category (lowest rate first, not the first one in total-order -- crypto 3.8% must beat forensics 7.9%).
     runtime_limited = []
     weak = None
     ranked = sorted(sig.get("bycat") or [],
@@ -715,10 +605,7 @@ def propose_signals(sig, k=5, seq=0, existing=None):
             "gate": "eval-retrieval + 3 new writeups",
         })
 
-    # 5) flagcheck-tighten: raw-echo ratio above threshold. Denominator is
-    # NON-ok attempts only ('ok' is success-exec bookkeeping; counting it
-    # diluted the real rate in the 2026-12-16 audit), and the numerator
-    # merges the legacy bare 'raw-echo' class with the v2 one.
+    # 5) flagcheck-tighten: raw-echo ratio above threshold.
     att = sum(v["count"] for cls, v in (sig.get("errors") or {}).items()
               if cls != "ok" and not cls.startswith("exec:ok"))
     if att and sig.get("echoes", 0) > 0:
@@ -752,9 +639,7 @@ def propose_signals(sig, k=5, seq=0, existing=None):
 
 
 def cycle(cfg=None, store=None, k=5, log=print, root=None):
-    """One RSI cycle: gather -> propose -> append to proposals.jsonl.
-    Never touches detectors/cards/prompts. Returns the proposal list.
-    `root` redirects the ledger under a scratch dir (selftest isolation)."""
+    """One RSI cycle: gather -> propose -> append to proposals.jsonl."""
     paths = ledger_paths(root)
     if store is None:
         from memory.trajstore import TrajStore
@@ -784,29 +669,7 @@ def cycle(cfg=None, store=None, k=5, log=print, root=None):
 
 def transition(pid, action, note="", root=None, chain_fields=None,
                candidate_files=None, incumbent_files=None):
-    """Ledger state machine: approve / reject / adopt. Writes ONE row in
-    ledger.json with history; proposals.jsonl stays append-only forever.
-
-    [evolve-20261117-10] adoption is a guarded dual-file write: the
-    version-chain line and the ledger row commit together (all-or-nothing,
-    byte-faithful rollback snapshots, verified by re-parsing both files
-    after commit). rsi-067..073 lost seven chain entries to an unguarded
-    hand append; this is the only adoption write path now. Re-adopting a
-    pid that already carries a chain line appends ledger history only,
-    never a duplicate chain entry.
-    [evolve-20261117-15] the ledger row commits WITH its chain_entry
-    annotation (previously set only after the save, so it never persisted
-    -- the rsi-081 audit chased a phantom 'ledger bypass' partly because
-    of this gap), and the post-commit verify re-parses the DISK row to
-    require it. Single book: the canonical version-chain.jsonl is the one
-    adoption chain; no mirror copy is written or maintained by code.
-    [evolve-20261117-16] adoption can carry the round's REAL files: they
-    are snapshotted durably under skills/rsi/snapshots/<pid>/ (never
-    .temp/ -- rsi-078/079 snapshots there are already gone) and every
-    sha256 the rollback text CLAIMS must match one of them (the rsi-083
-    first pass committed an uncomputed placeholder hash and the adoption
-    had to be rolled back and re-run). Opt-in: passing no files keeps
-    the incumbent semantics byte-for-byte."""
+    """Ledger state machine: approve / reject / adopt."""
     if action not in ("approved", "rejected", "adopted"):
         raise ValueError("action must be approved|rejected|adopted")
     paths = ledger_paths(root)
@@ -829,10 +692,7 @@ def transition(pid, action, note="", root=None, chain_fields=None,
         # already on disk must not duplicate it (history only).
         save_ledger(data, paths["ledger"])
         return hit
-    # -- [evolve-20261117-16] pre-commit face: durable snapshots first,
-    # hash guard second; BOTH run before any ledger/chain byte is
-    # touched, so a guard refusal leaves the books untouched (snapshot
-    # files may persist from a refused attempt -- idempotent, harmless).
+    # -- [evolve-20261117-16] pre-commit face: durable snapshots first, hash guard second; BOTH run before any ledger/chain byte is touched, so a guard refusal leaves the books untouched (snapshot files may persist from a ...
     base = root or _project_root()
     snap_spec = {}
     if candidate_files:
@@ -854,9 +714,7 @@ def transition(pid, action, note="", root=None, chain_fields=None,
     snap_l = _snap(paths["ledger"])
     try:
         entry_num = _append_chain_entry(cpath, hit, note, chain_fields)
-        # [evolve-20261117-15] the annotation commits WITH the ledger row:
-        # set it before the save so the disk row carries its chain_entry
-        # (incumbent set it only after save_ledger, so it never persisted)
+        # [evolve-20261117-15] the annotation commits WITH the ledger row: set it before the save so the disk row carries its chain_entry (incumbent set it only after save_ledger, so it never persisted)
         hit["chain_entry"] = entry_num
         save_ledger(data, paths["ledger"])
     except Exception:

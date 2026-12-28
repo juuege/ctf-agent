@@ -1,17 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""jsdelivr 免配额选题探测脚本（API 限流降级通道）。
-
-用法:
-  python jsdelivr_repo_probe.py <repo1> [repo2 ...]   # 探测指定仓库（CTF-Archives 下）
-  python jsdelivr_repo_probe.py --batch                # 探测内置候选批次
-
-走 data.jsdelivr.com（独立 CDN 配额），列 <repo>@attachments 分支文件树，
-输出含 zip/tar.gz 的路径与大小；done.json 里已做的题自动跳过。
-排障经验（2026-11-11 本轮）：api.github.com 60/h 配额是刷题循环脆弱单点，
-此脚本在限流时提供选题能力，但 jsdelivr 同步有延迟与盲区（新仓库仅 README、
-部分仓库 404），结果为空时应回退 API 通道而非盲试。
-"""
+"""jsdelivr 免配额选题探测脚本（API 限流降级通道）。"""
 import json
 import os
 import sys
