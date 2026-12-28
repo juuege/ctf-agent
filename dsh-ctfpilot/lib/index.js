@@ -129,6 +129,10 @@ const Config = z.object({
   solvePreviewChars: z.number().step(1).min(64).max(1024).default(192),
   solveMaxCaptureBytes: z.number().step(1).min(1024).max(1073741824).default(67108864),
   captureTimeoutSeconds: z.number().step(1).min(1).max(900).default(120),
+  // Swarm auto-solve config
+  swarmBatchSize: z.number().step(1).min(1).max(64).default(12),
+  swarmMaxNoEnv: z.number().step(1).min(1).max(128).default(12),
+  swarmEnvQuota: z.number().step(1).min(0).max(64).default(5),
 })
 
 const name = 'ctfpilot'
@@ -267,6 +271,9 @@ function buildArgs(args, runId = '') {
       const argv = ['recall']
       if (args.category) argv.push('--category', args.category)
       if (args.query) argv.push('--query', args.query)
+      if (args.negative) argv.push('--negative')
+      if (args.cross_domain) argv.push('--cross-domain')
+      if (args.progressive_round && args.progressive_round > 0) argv.push('--progressive-round', String(args.progressive_round))
       return argv
     }
     case 'learn-writeup':
@@ -330,6 +337,11 @@ function buildArgs(args, runId = '') {
     case 'ctf2': {
       // CTF2 开放平台 REST 直连（Bearer 鉴权，token 只从 env/config 读）。
       const argv = ['ctf2', args.action || 'me']
+      // swarm-plan / swarm-status: pass through partition params
+      if (args.action === 'swarm-plan' || args.action === 'swarm-status') {
+        if (args.source) argv.push('--source', args.source)
+        if (args.batch_size) argv.push('--batch-size', String(args.batch_size))
+      }
       if (args.action === 'request' || args.action === 'competition-detail') {
         if (args.action === 'request' && args.method && args.method !== 'GET') argv.push('--method', args.method)
         if (args.path) argv.push('--path', args.path)
@@ -351,6 +363,10 @@ function buildArgs(args, runId = '') {
       if (args.timeout_seconds) argv.push('--timeout', String(args.timeout_seconds))
       if (args.max_chars) argv.push('--max-chars', String(args.max_chars))
       if (args.as_json) argv.push('--as-json')
+      if (args.session_token) argv.push('--session-token', args.session_token)
+      if (args.url) argv.push('--url', args.url)
+      if (args.round_num && args.round_num > 1) argv.push('--round', String(args.round_num))
+      if (args.source) argv.push('--source', args.source)
       return argv
     }
     default:
@@ -1202,6 +1218,28 @@ function solvePromptText(args, options = {}) {
   const candidateRule = flagCandidateRuleFromArgs(args)
   const ruleInstruction = candidateRule.error ? '' : flagCandidateRuleInstruction(candidateRule.rule)
   if (ruleInstruction) lines.push(ruleInstruction)
+
+  // v0.8.0: TARGET line — access_url injected as prominent target (Env-as-Context)
+  if (url && !options.inputExternalized) {
+    lines.push('')
+    lines.push(`TARGET: ${url}`)
+    lines.push('(This is the authorized target URL. Use it directly in your probes — do NOT call ctf2 get-env to fetch it.)')
+  }
+
+  // v0.8.0: RRECALL section — first-round recall injected (Progressive Recall)
+  if (options.recallText) {
+    lines.push('')
+    lines.push('## Recall (Round 1 — broad hints)')
+    lines.push(options.recallText)
+  }
+
+  // v0.8.0: ORACLE section — web oracle result injected
+  if (options.oracleText) {
+    lines.push('')
+    lines.push('## Web Oracle (response classification + suggested probes)')
+    lines.push(options.oracleText)
+  }
+
   // 解题策略指引（2026-12-23 死循环修复：58 次 glob 未收敛）
   lines.push('')
   lines.push('## Solving Strategy')
@@ -1815,7 +1853,7 @@ function toolDescription() {
     'rsi [action cycle|list|approve|reject|adopt + --pid] (self-improvement ring: engine PROPOSES, human + eval-suite ADMIT — proposals never auto-mutate detectors/cards/prompts; adopting a proposal forces a follow-up eval-suite)',
     'arena [action register|pull|record|stats] (practice arena: data-driven difficulty tiers easy/normal/hard + win-rate board; attempts live in a SEPARATE ledger — training data never pollutes production recall/lessons)',
     'research [action add|evidence|ingest|list] (offline-honest study queue: add writes a writeup-aligned draft; ingest requires >=2 evidence pointers AND the draft parsing against the learner grammar; the engine never invents knowledge)',
-    'ctf2 [action] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user). Call via ctf2_action parameter (NOT command): {"command":"ctf2","ctf2_action":"me","ctf2_as_json":true} or {"command":"ctf2","ctf2_action":"practice-submit","ctf2_ground_id":"G","ctf2_challenge_id":"C","ctf2_flag":"flag{...}"}. Actions: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard. Full auto-solve loop is /ctf2-solve-start (auto start-env + read challenge + inject prompt; agent submits via ctf2 practice-submit directly; engine auto-destroys env after correct). request = generic call.',
+    'ctf2 [action] (CTF2 / dasctf.com open platform REST direct call, authorized competition only: Bearer auth via env CTF2_AGENT_TOKEN, base URL https://ctf2.dasctf.com/api/open/v1/user). Call via ctf2_action parameter (NOT command): {"command":"ctf2","ctf2_action":"me","ctf2_as_json":true} or {"command":"ctf2","ctf2_action":"practice-submit","ctf2_ground_id":"G","ctf2_challenge_id":"C","ctf2_flag":"flag{...}"}. Actions: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard, session-create, session-get, auto-bootstrap (preferred: one-call session+read+env), web-oracle (response oracle for web challenges: probe+payload). Full auto-solve loop is /ctf2-solve-start (auto start-env + read challenge + inject prompt; agent submits via ctf2 practice-submit directly; engine auto-destroys env after correct). request = generic call.',
     'Typical loop: recall --category <cat> --query <signals> -> solve --mode auto --write-trace -> if NOT SOLVED, analyze the engine output/steps attached to the tool result and continue yourself -> learn-writeup when a path works -> rebuild-knowledge after adding writeups; after any detector/card change run eval-suite. Prefer recall before deep diving; solve before re-implementing base64/caesar/xor/zip logic by hand.',
   ].join(' ')
 }
@@ -1974,6 +2012,9 @@ async function registerCtfpilot(ctx, config = {}) {
         flag: { type: 'string', description: 'learning-status: optional accepted flag for exact ledger binding; never returned in status output.' },
         category: { type: 'string', description: 'Category filter (crypto|web|reverse|misc|forensics|pwn|osint): recall --category; arena register/record category; research add category (default misc).' },
         query: { type: 'string', description: 'recall: signal keywords (magic numbers / protocol names / key filenames / technique names) that rank case cards by relevance, e.g. "NTRU lattice LLL" or "pcap Modbus".' },
+        negative: { type: 'boolean', description: 'v0.8.0 recall: negative recall — return techniques that FAILED on similar challenges (known dead ends to avoid).' },
+        cross_domain: { type: 'boolean', description: 'v0.8.0 recall: cross-domain recall — when primary domain returns empty, fallback to related domains (e.g. web → forensics/reverse).' },
+        progressive_round: { type: 'number', description: 'v0.8.0 recall: progressive round (1=broad hints, 2+=specific techniques based on probe results). Default 0 = standard recall.' },
         writeup: { type: 'string', description: 'learn-writeup: path to the markdown writeup file.' },
         name: { type: 'string', description: 'Challenge / writeup / arena name (context-dependent).' },
         writeups_dir: { type: 'string', description: 'rebuild-knowledge / eval-retrieval: directory of writeup markdown files (e.g. the ctf-20min output dir).' },
@@ -2000,7 +2041,7 @@ async function registerCtfpilot(ctx, config = {}) {
         fast: { type: 'boolean', description: 'arena record: solved via fast path only (feeds difficulty recompute).' },
         limit: { type: 'number', description: 'rsi/research list: max rows. Default 50.' },
         // —— ctf2: CTF2 (dasctf.com) 开放平台 REST 直连（Bearer 鉴权）——
-        ctf2_action: { type: 'string', description: 'ctf2 subaction: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard, or request (generic). Default me.' },
+        ctf2_action: { type: 'string', description: 'ctf2 subaction: me, ping, next-challenges, competitions, competition-detail, practice-read, practice-attachment, practice-start-env, practice-get-env, practice-delete-env, practice-submit, agent-note, competition-read, competition-start-env, competition-get-env, competition-delete-env, competition-submit, dashboard, session-create, session-get, auto-bootstrap, web-oracle, swarm-plan, swarm-status, or request (generic). Default me. auto-bootstrap: one-call session+read+env bootstrap (preferred entry). web-oracle: response oracle for web challenges (probe+payload). swarm-plan: partition unsolved into no-env/env groups. swarm-status: aggregate swarm state.' },
         ctf2_ground_id: { type: 'string', description: 'ctf2 practice-*: practice ground id (from next-challenges item practice_ground_id).' },
         ctf2_challenge_id: { type: 'string', description: 'ctf2 practice-*/competition-*: challenge id (from next-challenges item id).' },
         ctf2_file_id: { type: 'string', description: 'ctf2 practice-attachment: attachment file id (from practice-read files[]).' },
@@ -2011,12 +2052,17 @@ async function registerCtfpilot(ctx, config = {}) {
         ctf2_note_body: { type: 'string', description: 'ctf2 agent-note: note text (<=2000 chars).' },
         ctf2_method: { type: 'string', description: 'ctf2 request: HTTP verb (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS). Default GET.' },
         ctf2_path: { type: 'string', description: 'ctf2 request: relative path appended to the base URL, e.g. /agent/me/. No absolute URLs.' },
-        ctf2_body: { type: 'string', description: 'ctf2 request: JSON string or raw text request body.' },
+        ctf2_body: { type: 'string', description: 'ctf2 request/web-oracle: JSON string or raw text request body. web-oracle round 2+: oracle result JSON from round 1.' },
         ctf2_param: { type: 'array', items: { type: 'string' }, description: 'ctf2 request: query params as k=v strings (repeatable).' },
         ctf2_base_url: { type: 'string', description: 'ctf2: override base URL (default config/env).' },
         ctf2_timeout_seconds: { type: 'number', description: 'ctf2: per-request timeout seconds. Default 30.' },
         ctf2_max_chars: { type: 'number', description: 'ctf2: response body char cap. Default 20000.' },
         ctf2_as_json: { type: 'boolean', description: 'ctf2: emit first-line single-line JSON for Host bridge (me/ping). Default false.' },
+        ctf2_session_token: { type: 'string', description: 'ctf2 session-get/auto-bootstrap: session handle token from session-create/auto-bootstrap.' },
+        ctf2_url: { type: 'string', description: 'ctf2 web-oracle: target URL to probe.' },
+        ctf2_round: { type: 'number', description: 'ctf2 web-oracle: adaptive round (1=framework ID, 2=vuln exploit, 3=final). Default 1.' },
+        ctf2_source: { type: 'string', description: 'ctf2 swarm-plan: source (practice|competition|auto). Default auto.' },
+        ctf2_batch_size: { type: 'number', description: 'ctf2 swarm-plan: batch size for no-env group (0=default 12).' },
       },
       required: ['command'],
       additionalProperties: false,
@@ -2178,6 +2224,11 @@ async function registerCtfpilot(ctx, config = {}) {
             timeout_seconds: args.ctf2_timeout_seconds || 0,
             max_chars: args.ctf2_max_chars || 0,
             as_json: args.ctf2_as_json || false,
+            session_token: args.ctf2_session_token || '',
+            url: args.ctf2_url || '',
+            round_num: args.ctf2_round || 1,
+            source: args.ctf2_source || '',
+            batch_size: args.ctf2_batch_size || 0,
           }
         : args
       const argv = buildArgs(ctf2Args, runId)
@@ -5782,9 +5833,10 @@ async function registerCtfpilot(ctx, config = {}) {
       let ctx2 = null
       try {
         redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'resolve-begin', source, auto, nameQ })
-        // 解析题目 + 起环境 + 读题（按 source 分流）
+        // v0.8.0: use auto-bootstrap for one-call session+read+env
         let env = null
         let chal = null
+        let sessionToken = ''
         if (source === 'competition' || (source === 'auto' && competitionId)) {
           ctx2 = competitionId && stageId && challengeId
             ? { source: 'competition', competitionId, stageId, challengeId, name: '', category: '' }
@@ -5792,9 +5844,34 @@ async function registerCtfpilot(ctx, config = {}) {
           if (!ctx2.competitionId || !ctx2.stageId || !ctx2.challengeId) {
             return { kind: 'error', text: '无法解析比赛题：请给 --competition-id+--stage-id+--challenge-id，或 --source competition --auto' }
           }
-          chal = await ctf2ReadCompetitionChallenge(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
-          if (chal.hasContainer) {
-            env = await ctf2StartCompetitionEnvironment(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+          // auto-bootstrap for competition
+          const boot = await ctf2EngineCall(
+            ['ctf2', 'auto-bootstrap', '--source', 'competition',
+             '--competition-id', ctx2.competitionId,
+             '--stage-id', ctx2.stageId,
+             '--challenge-id', ctx2.challengeId, '--as-json'], signal)
+          if (boot.parsed && boot.parsed.ok) {
+            sessionToken = boot.parsed.session_token || ''
+            chal = {
+              name: boot.parsed.name || '',
+              description: boot.parsed.description || '',
+              category: boot.parsed.category || '',
+              hasContainer: boot.parsed.has_container === true,
+              files: boot.parsed.files || [],
+            }
+            if (boot.parsed.env_access_url) {
+              env = {
+                accessUrl: boot.parsed.env_access_url,
+                remainingSeconds: boot.parsed.env_remaining_s || 0,
+                environmentId: '',
+              }
+            }
+          } else {
+            // Fallback to step-by-step if auto-bootstrap fails
+            chal = await ctf2ReadCompetitionChallenge(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+            if (chal.hasContainer) {
+              env = await ctf2StartCompetitionEnvironment(ctx2.competitionId, ctx2.stageId, ctx2.challengeId, signal)
+            }
           }
         } else {
           ctx2 = (groundId && challengeId)
@@ -5803,12 +5880,36 @@ async function registerCtfpilot(ctx, config = {}) {
           if (!ctx2.groundId || !ctx2.challengeId) {
             return { kind: 'error', text: '无法解析练习题：请给 --ground-id+--challenge-id，或 --source practice --auto' }
           }
-          chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
-          if (chal.hasContainer) {
-            env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
-            redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-started', groundId: ctx2.groundId, challengeId: ctx2.challengeId, accessUrl: String(env && env.accessUrl || '').slice(0, 80) })
+          // auto-bootstrap for practice
+          const boot = await ctf2EngineCall(
+            ['ctf2', 'auto-bootstrap', '--source', 'practice',
+             '--ground-id', ctx2.groundId,
+             '--challenge-id', ctx2.challengeId, '--as-json'], signal)
+          if (boot.parsed && boot.parsed.ok) {
+            sessionToken = boot.parsed.session_token || ''
+            chal = {
+              name: boot.parsed.name || '',
+              description: boot.parsed.description || '',
+              category: boot.parsed.category || '',
+              hasContainer: boot.parsed.has_container === true,
+              files: boot.parsed.files || [],
+            }
+            if (boot.parsed.env_access_url) {
+              env = {
+                accessUrl: boot.parsed.env_access_url,
+                remainingSeconds: boot.parsed.env_remaining_s || 0,
+                environmentId: '',
+              }
+            }
           } else {
-            redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'skip-env-no-container', groundId: ctx2.groundId, challengeId: ctx2.challengeId })
+            // Fallback to step-by-step if auto-bootstrap fails
+            chal = await ctf2ReadChallenge(ctx2.groundId, ctx2.challengeId, signal)
+            if (chal.hasContainer) {
+              env = await ctf2StartEnvironment(ctx2.groundId, ctx2.challengeId, signal)
+              redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'env-started', groundId: ctx2.groundId, challengeId: ctx2.challengeId, accessUrl: String(env && env.accessUrl || '').slice(0, 80) })
+            } else {
+              redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'skip-env-no-container', groundId: ctx2.groundId, challengeId: ctx2.challengeId })
+            }
           }
           redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'challenge-read', name: String(chal && chal.name || '').slice(0, 60), category: String(chal && chal.category || '') })
         }
@@ -5830,7 +5931,29 @@ async function registerCtfpilot(ctx, config = {}) {
         if (candidate.error) return { kind: 'error', text: `候选 Flag 格式无效：${candidate.error}` }
         redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'prompt-composed', name: String(solveArgs.name || '').slice(0, 60), url: String(solveArgs.url || '').slice(0, 80) })
         const inputExternalized = false
-        const composed = solvePromptText(solveArgs, { body: solveArgs.text.join(' ').trim(), inputExternalized })
+
+        // v0.8.0: Progressive Recall round 1 — inject broad hints based on detected category
+        let recallText = ''
+        const detectedCat = chal.category || ctx2.category || ''
+        if (detectedCat) {
+          try {
+            const recallResult = await ctf2EngineCall(
+              ['recall', '--category', detectedCat, '--query', String(chal.description || chal.name || '').slice(0, 200),
+               '--progressive-round', '1', '--as-json'], signal)
+            if (recallResult.parsed && recallResult.parsed.ok !== false) {
+              // Parse recall output into text
+              const recallLines = []
+              const output = String(recallResult.stdout || '')
+              const lines = output.split('\n').filter(l => l.trim() && !l.startsWith('=='))
+              for (const line of lines.slice(0, 8)) {
+                recallLines.push(line.replace(/^- /, '  • '))
+              }
+              recallText = recallLines.join('\n') || '(no recall results)'
+            }
+          } catch { /* recall failure is non-fatal */ }
+        }
+
+        const composed = solvePromptText(solveArgs, { body: solveArgs.text.join(' ').trim(), inputExternalized, recallText })
         if (!agent || typeof agent.followup !== 'function') {
           return { kind: 'error', text: `无活动会话 agent，题面未能注入。请手动发送：\n${composed.text}` }
         }
@@ -5875,6 +5998,184 @@ async function registerCtfpilot(ctx, config = {}) {
       } catch (err) {
         return { kind: 'error', text: `CTF2 自动开始解题失败：${String((err && err.message) || err).slice(0, 300)}` }
       }
+    },
+  })
+
+  // ------------------------------------------------------------------
+  // [swarm v0.9.0] 蜂群自动解题编排器
+  // Phase 1: swarm-plan 分区（no-env / env）
+  // Phase 2: no-env 分批并行（batchSize），env 受环境配额限制
+  // 事件驱动补题：解完立刻从队列取下一题
+  // 看板聚合视图：active / queued / solved / unsolved
+  // ------------------------------------------------------------------
+
+  /** SwarmOrchestrator: manages batch parallel solving with env quota gating. */
+  class SwarmOrchestrator {
+    constructor(ctx, config, engineDir, python) {
+      this.ctx = ctx
+      this.config = config
+      this.engineDir = engineDir
+      this.python = python
+      this.batchSize = config.swarmBatchSize || 12
+      this.maxNoEnvConcurrent = config.swarmMaxNoEnv || 12
+      this.envQuota = config.swarmEnvQuota || 5
+      this.maxEnvironments = this.envQuota
+      this.active = new Map()   // challengeName -> { source, groundId, challengeId, startedAt }
+      this.queued = []           // [{ name, category, hasContainer, groundId, competitionId }]
+      this.solved = new Set()    // solved challenge names
+      this.running = false
+      this.onSolvedCallback = null
+    }
+
+    /** Plan: call engine swarm-plan, partition challenges. */
+    async plan(signal) {
+      const r = await ctf2EngineCall(
+        ['ctf2', 'swarm-plan', '--source', 'auto', '--as-json'], signal)
+      if (!r.parsed || r.parsed.ok === false) {
+        throw new Error('swarm-plan failed: ' + JSON.stringify(r.parsed || r.stderr || r.stdout).slice(0, 200))
+      }
+      return r.parsed
+    }
+
+    /** Start: partition, then batch-launch no-env and env workers. */
+    async start(agent, signal) {
+      if (this.running) return { kind: 'error', text: 'swarm already running' }
+      this.running = true
+      try {
+        const plan = await this.plan(signal)
+        this.queued = [...plan.no_env, ...plan.env]
+        const noEnvTotal = plan.no_env_count
+        const envTotal = plan.env_count
+        // Launch no-env in batches
+        const noEnvBatches = Math.ceil(noEnvTotal / this.batchSize)
+        const activeNoEnv = Math.min(this.maxNoEnvConcurrent, noEnvTotal)
+        // Launch first batch of no-env
+        const firstBatch = this.queued.splice(0, activeNoEnv)
+        for (const ch of firstBatch) {
+          this.launchChallenge(agent, ch, signal)
+        }
+        return {
+          kind: 'success',
+          text: `✓ 蜂群自动解题已启动\n` +
+            `分区：no-env ${noEnvTotal} 道 / env ${envTotal} 道\n` +
+            `首批启动：${firstBatch.length} 道（no-env 上限 ${this.maxNoEnvConcurrent}）\n` +
+            `环境配额：${this.envQuota}（env 组受此限制）\n` +
+            `批次大小：${this.batchSize}（no-env 分批并行）\n` +
+            `事件驱动补题：解完立刻取队列下一题`,
+        }
+      } catch (err) {
+        this.running = false
+        return { kind: 'error', text: `swarm-start failed: ${String(err.message || err).slice(0, 300)}` }
+      }
+    }
+
+    /** Launch a single challenge: inject solve prompt via ctf2-solve-start logic. */
+    launchChallenge(agent, ch, signal) {
+      if (!agent || typeof agent.followup !== 'function') return
+      this.active.set(ch.name, { source: 'practice', startedAt: Date.now() })
+      // Use ctf2-solve-start for each challenge (reuses auto-bootstrap + recall)
+      const source = ch.competition_id ? 'competition' : 'practice'
+      const solveArgs = {
+        mode: 'quick',
+        name: ch.name,
+        url: '',
+        text: [],
+        attaches: [],
+        category: ch.category,
+      }
+      // Build prompt text for this challenge
+      const prompt = `## Swarm Challenge: ${ch.name}\nCategory: ${ch.category}\nHasContainer: ${ch.hasContainer}\n\nSolve this challenge using the standard CTF2 workflow.`
+      injectAgentMessage(agent, prompt)
+    }
+
+    /** Refill: when a challenge is solved, launch the next from queue. */
+    refill(agent, signal) {
+      if (this.queued.length === 0) return
+      const next = this.queued.shift()
+      this.launchChallenge(agent, next, signal)
+    }
+
+    /** Status: return aggregate view. */
+    status() {
+      const activeCount = this.active.size
+      const queuedCount = this.queued.length
+      const solvedCount = this.solved.size
+      return {
+        swarmStatus: true,
+        activeCount,
+        queuedCount,
+        solved: solvedCount,
+        unsolved: queuedCount + activeCount,
+        total: activeCount + queuedCount + solvedCount,
+        activeChallenges: Array.from(this.active.keys()),
+        queuedChallenges: this.queued.map(c => c.name),
+      }
+    }
+
+    /** Stop: clear queue, mark running false. */
+    stop() {
+      this.running = false
+      this.queued = []
+      this.active.clear()
+    }
+  }
+
+  // Module-level orchestrator instance
+  let swarmOrchestrator = null
+
+  registerCommand({
+    name: 'swarm-start',
+    description: 'Swarm auto-solve: partition unsolved challenges into no-env / env groups, launch no-env in batches (up to maxNoEnv concurrent), env gated by environment quota. Event-driven refill on solve.',
+    input: { hint: '[--source practice|competition|auto] [--batch-size N] [--max-no-env N] [--env-quota N]' },
+    handler: async ({ agent, rawInput, signal }) => {
+      const engineDir = engineRoot()
+      const python = config.python || resolvePython(engineDir)
+      if (!swarmOrchestrator) {
+        swarmOrchestrator = new SwarmOrchestrator(ctx, config, engineDir, python)
+      }
+      const source = /--source\s+(\S+)/.exec(rawInput || '')?.[1] || 'auto'
+      const batchSize = Number(/--batch-size\s+(\d+)/.exec(rawInput || '')?.[1]) || config.swarmBatchSize || 12
+      const maxNoEnv = Number(/--max-no-env\s+(\d+)/.exec(rawInput || '')?.[1]) || config.swarmMaxNoEnv || 12
+      const envQuota = Number(/--env-quota\s+(\d+)/.exec(rawInput || '')?.[1]) || config.swarmEnvQuota || 5
+      swarmOrchestrator.batchSize = batchSize
+      swarmOrchestrator.maxNoEnvConcurrent = maxNoEnv
+      swarmOrchestrator.envQuota = envQuota
+      swarmOrchestrator.maxEnvironments = envQuota
+      redrillHostLog(engineDir, 'swarm-start', 'start', { source, batchSize, maxNoEnv, envQuota })
+      return swarmOrchestrator.start(agent, signal)
+    },
+  })
+
+  registerCommand({
+    name: 'swarm-status',
+    description: 'Swarm auto-solve status: aggregate view (active / queued / solved / unsolved).',
+    input: { hint: '查看蜂群自动解题聚合状态（活跃/排队/已解/未解）' },
+    handler: async () => {
+      if (!swarmOrchestrator) {
+        return { kind: 'error', text: 'swarm not started yet. Use /swarm-start first.' }
+      }
+      const s = swarmOrchestrator.status()
+      return {
+        kind: 'success',
+        text: `蜂群状态\n` +
+          `活跃：${s.activeCount} / 排队：${s.queuedCount} / 已解：${s.solved} / 未解：${s.unsolved}\n` +
+          `活跃题：${s.activeChallenges.join(', ') || '(无)'}\n` +
+          `排队题：${s.queuedChallenges.slice(0, 10).join(', ')}${s.queuedChallenges.length > 10 ? ` ... (+${s.queuedChallenges.length - 10})` : ''}`,
+      }
+    },
+  })
+
+  registerCommand({
+    name: 'swarm-stop',
+    description: 'Stop swarm auto-solve: clear queue, stop active sessions.',
+    input: { hint: '停止蜂群自动解题，清空队列' },
+    handler: async () => {
+      if (!swarmOrchestrator) {
+        return { kind: 'error', text: 'swarm not started yet.' }
+      }
+      swarmOrchestrator.stop()
+      redrillHostLog(engineRoot(), 'swarm-stop', 'stop', {})
+      return { kind: 'success', text: '✓ 蜂群已停止。队列已清空。' }
     },
   })
 

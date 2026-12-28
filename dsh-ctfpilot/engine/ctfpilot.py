@@ -1,4 +1,4 @@
-﻿"""CTFPilot CLI.
+"""CTFPilot CLI.
 
 Usage (run with the project python, UTF-8 mode):
   python -X utf8 ctfpilot.py solve <challenge_dir> [--mode auto|fast|deep] [--brain auto|llm|mock]
@@ -789,8 +789,14 @@ def do_learn_writeup(args, cfg):
     log("[learn] checkpoints stored: %d" % len(steps[:15]))
     log("[learn] tags: %s" % (", ".join("%s=%s" % kv for kv in tags.items()) or "(none)"))
     log("[learn] skill cards: %s" % ", ".join(os.path.basename(c) for c in cards))
-    _dedup.note_learned(_index, _ipath, name, _md5)
-    log("[learn] noted in dedup index: future identical writeups skip")
+    # 只在 lesson 真建了（techniques 非空）才记 dedup md5：否则首跑解析抽不出技术、
+    # 没建卡却记了 md5 → 再跑 skip=duplicate，卡永远建不了（learned 永卡 false）。
+    if parsed["techniques"]:
+        _dedup.note_learned(_index, _ipath, name, _md5)
+        log("[learn] noted in dedup index: future identical writeups skip")
+    else:
+        log("[learn] no techniques extracted -- NOT marked learned; "
+            "fix writeup structure (声明 - 题型/核心技术链) and re-run to create the lesson")
     _rebuild_knowledge_after_learn(cfg, text_path)
     return 0
 
@@ -864,28 +870,110 @@ def do_recall(args, cfg):
         lessons = store.recall_lessons_multi(recall_cats, 20, query_tokens=qtokens)
     else:
         lessons = store.recall_lessons(cat, 20, query_tokens=qtokens)
-    # 界面给人看，数据给 AI 看：id 主导 + 中文标签括注（孤儿/未注册 id 无括注）。
-    _zh_rc = ""
-    if _td.get("tax"):
-        for _d in _td["tax"]["domains"].values():
-            _c = (_d.get("categories") or {}).get(cat)
-            if _c:
-                _l = _c.get("label") or {}
-                if _l.get("zh") or _l.get("en"):
-                    _zh_rc = " [%s]" % (_l.get("zh") or _l.get("en"))
-                break
-    print("== lessons for %s%s%s ==" %
-          (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else "", _zh_rc))
-    if not lessons:
-        print("  (no writeup-quality lessons yet; bare auto solve records are "
-              "excluded from recall -- count them with `fixations`)")
-    for l in lessons:
-        extra = ""
-        if l.get("snippet"):
-            extra += " | evidence: %s" % l["snippet"][:120]
-        if l.get("tags"):
-            extra += " | tags: %s" % str(l["tags"])[:120]
-        print("- %s | %s%s" % (l["technique"], l["when_to_use"], extra))
+
+    # v0.8.0: enhanced recall flags
+    negative = getattr(args, "negative", False)
+    cross_domain = getattr(args, "cross_domain", False)
+    prog_round = getattr(args, "progressive_round", 0)
+
+    if negative or cross_domain or prog_round:
+        enhanced = {"primary": lessons, "negative": [], "cross_domain": [],
+                    "progressive": lessons}
+        if negative:
+            enhanced["negative"] = store.recall_negative(cat, top_k=5)
+        if cross_domain:
+            # Cross-domain: if primary is empty, fallback to related domains
+            if not lessons and dom_arg:
+                dom = (_td["tax"] or {}).get("domains", {}).get(dom_id, {})
+                all_cats = list((dom.get("categories") or {}).keys())
+                # Fallback: web → forensics/reverse, crypto → reverse
+                fallback_map = {
+                    "web": ["forensics", "reverse"],
+                    "forensics": ["web", "reverse"],
+                    "reverse": ["web", "forensics"],
+                    "crypto": ["reverse", "forensics"],
+                    "pwn": ["reverse", "forensics"],
+                }
+                fb_cats = []
+                for c in all_cats:
+                    fb = fallback_map.get(c, [])
+                    fb_cats.extend(fb)
+                fb_cats = list(set(fb_cats))
+                if fb_cats:
+                    enhanced["cross_domain"] = store.recall_cross_domain(fb_cats, top_k=5)
+            elif not lessons and not dom_arg:
+                # No domain specified: try cross-domain from the category
+                fallback_map = {
+                    "web": ["forensics", "reverse"],
+                    "forensics": ["web", "reverse"],
+                    "reverse": ["web", "forensics"],
+                    "crypto": ["reverse", "forensics"],
+                    "pwn": ["reverse", "forensics"],
+                }
+                fb = fallback_map.get(cat, [])
+                if fb:
+                    enhanced["cross_domain"] = store.recall_cross_domain(fb, top_k=5)
+        if prog_round and prog_round > 0:
+            qtokens_prog = None
+            if getattr(args, "query", None):
+                try:
+                    from knowledge import tokenize
+                    qtokens_prog = tokenize(args.query)
+                except ImportError:
+                    pass
+            enhanced["progressive"] = store.recall_progressive(
+                cat, query_tokens=qtokens_prog, round_num=prog_round, top_k=5)
+        lessons = enhanced
+        # Print enhanced output
+        print("== lessons for %s%s ==" %
+              (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else ""))
+        if isinstance(lessons, dict):
+            if lessons.get("primary"):
+                print("-- primary recall --")
+                for l in lessons["primary"]:
+                    extra = ""
+                    if l.get("snippet"):
+                        extra += " | evidence: %s" % l["snippet"][:120]
+                    if l.get("tags"):
+                        extra += " | tags: %s" % str(l["tags"])[:120]
+                    print("- %s | %s%s" % (l["technique"], l["when_to_use"], extra))
+            if lessons.get("negative"):
+                print("-- negative recall (known dead ends) --")
+                for l in lessons["negative"]:
+                    print("- %s | error: %s | %s" % (l["technique"], l["error_class"], l["detail"][:100]))
+            if lessons.get("cross_domain"):
+                print("-- cross-domain recall --")
+                for l in lessons["cross_domain"]:
+                    print("- [%s] %s | %s" % (l["category"], l["technique"], l["when_to_use"][:100]))
+            if lessons.get("progressive") and prog_round > 1:
+                print("-- progressive recall (round %d) --" % prog_round)
+                for l in lessons["progressive"]:
+                    print("- %s | %s" % (l["technique"], l["when_to_use"][:100]))
+        else:
+            print("  (no writeup-quality lessons yet)")
+    else:
+        # 界面给人看，数据给 AI 看：id 主导 + 中文标签括注（孤儿/未注册 id 无括注）。
+        _zh_rc = ""
+        if _td.get("tax"):
+            for _d in _td["tax"]["domains"].values():
+                _c = (_d.get("categories") or {}).get(cat)
+                if _c:
+                    _l = _c.get("label") or {}
+                    if _l.get("zh") or _l.get("en"):
+                        _zh_rc = " [%s]" % (_l.get("zh") or _l.get("en"))
+                    break
+        print("== lessons for %s%s%s ==" %
+              (cat, (" (query: %s)" % args.query) if getattr(args, "query", None) else "", _zh_rc))
+        if not lessons:
+            print("  (no writeup-quality lessons yet; bare auto solve records are "
+                  "excluded from recall -- count them with `fixations`)")
+        for l in lessons:
+            extra = ""
+            if l.get("snippet"):
+                extra += " | evidence: %s" % l["snippet"][:120]
+            if l.get("tags"):
+                extra += " | tags: %s" % str(l["tags"])[:120]
+            print("- %s | %s%s" % (l["technique"], l["when_to_use"], extra))
     rows = store.conn.execute(
         "SELECT id,name,category,solved FROM challenges ORDER BY id DESC LIMIT 20").fetchall()
     print("== recent challenges ==")
@@ -10156,6 +10244,12 @@ def main():
     p.add_argument("--db", dest="db", default="",
                    help="[ablation] 变体检索影子库路径（消融隔离检索面）；"
                         "默认不启用＝生产库")
+    p.add_argument("--negative", action="store_true",
+                   help="v0.8.0: 负向召回——返回类似题上失败过的模式")
+    p.add_argument("--cross-domain", action="store_true",
+                   help="v0.8.0: 跨域召回——主域为空时 fallback 到相关域")
+    p.add_argument("--progressive-round", dest="progressive_round", type=int, default=0,
+                   help="v0.8.0: 渐进式召回轮次（1=宽泛提示 2+=精准技术）")
 
     p = sub.add_parser("taxonomy")
     p.add_argument("action", nargs="?", default="list",
@@ -10416,15 +10510,36 @@ def main():
     # 实现收口 core/ctf2api.py；本 CLI 只透传动作 + 通用请求面。
     p = sub.add_parser("ctf2")
     p.add_argument("action", nargs="?", default="me",
-                   choices=["me", "request", "ping"])
+                   choices=["me", "ping", "request",
+                           "next-challenges", "competitions",
+                           "competition-detail",
+                           "practice-read", "practice-attachment",
+                           "practice-start-env", "practice-get-env",
+                           "practice-delete-env",
+                           "practice-submit", "agent-note",
+                           "competition-read", "competition-start-env",
+                           "competition-get-env", "competition-delete-env",
+                           "competition-submit", "dashboard",
+                           "session-create", "session-get",
+                           "auto-bootstrap", "web-oracle",
+                           "swarm-plan", "swarm-status"])
     p.add_argument("--method", default="GET",
                    help="request: HTTP 动词（GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS）")
     p.add_argument("--path", default="",
-                   help="request: 相对路径，如 /agent/me/（拼在 base_url 之后）")
+                   help="request/competition-detail: 相对路径，如 /agent/me/ 或比赛 id")
     p.add_argument("--body", default="",
                    help="request: JSON 字符串或原始文本请求体")
     p.add_argument("--param", action="append", default=[],
                    help="request: 查询参数 k=v（可重复）")
+    p.add_argument("--ground-id", default="", help="practice-*: 练习题库 id")
+    p.add_argument("--challenge-id", default="", help="practice-*: 题目 id")
+    p.add_argument("--file-id", default="", help="practice-attachment: 附件文件 id")
+    p.add_argument("--competition-id", default="", help="competition-*: 比赛 id")
+    p.add_argument("--stage-id", default="", help="competition-*: 阶段 id")
+    p.add_argument("--flag", default="", help="practice-submit/competition-submit: 确认 flag")
+    p.add_argument("--kind", default="result", help="agent-note: plan|finding|result")
+    p.add_argument("--note-body", default="", help="agent-note: 笔记正文（≤2000 字）")
+    p.add_argument("--out", default="", help="dashboard: 输出 HTML 文件路径")
     p.add_argument("--base-url", default="",
                    help="覆盖 base_url（默认 config ctf2.base_url / env CTF2_API_BASE）")
     p.add_argument("--timeout", type=int, default=0,
@@ -10433,6 +10548,16 @@ def main():
                    help="覆盖响应体截断字符数")
     p.add_argument("--as-json", dest="as_json", action="store_true",
                    help="me/ping: 首行单行 JSON（Host 桥用）")
+    p.add_argument("--session-token", default="",
+                   help="session-create/get/auto-bootstrap: 会话句柄")
+    p.add_argument("--url", default="",
+                   help="web-oracle: 靶机 URL")
+    p.add_argument("--round", dest="round_num", type=int, default=1,
+                   help="web-oracle: 自适应轮次（1=框架识别 2=漏洞利用 3=最终利用）")
+    p.add_argument("--batch-size", dest="batch_size", type=int, default=0,
+                   help="swarm-plan: no-env 批次大小（0=默认 12）")
+    p.add_argument("--source", default="practice",
+                   help="swarm-plan: practice / competition / auto")
 
     # [ablation 2026-12-01] 消融测试引擎的两族 CLI 入口：
     #   refine = 题库知识描述精炼（生成预设产候选 → ctf-quick 消融 →
@@ -10598,6 +10723,402 @@ def do_ctf2(args, cfg):
                     "email", "created", "score", "rank")
             slim = {k: data.get(k) for k in keys if k in data} if isinstance(data, dict) else data
             return _emit({"ok": True, "action": "ping", "data": slim})
+        if action == "next-challenges":
+            data = C2.next_challenges(cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "next-challenges", "data": data})
+        if action == "competitions":
+            data = C2.competitions(cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "competitions", "data": data})
+        if action == "competition-detail":
+            cid = (getattr(args, "path", "") or "").strip()
+            if not cid:
+                log("[ctf2][error] competition-detail requires the competition id "
+                    "(pass as --path /<competition-id>)")
+                return 2
+            data = C2.competition_detail(cid, cfg=ctf2_cfg)
+            return _emit({"ok": True, "action": "competition-detail",
+                         "competition_id": cid, "data": data})
+        if action == "practice-read":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not g or not c:
+                log("[ctf2][error] practice-read requires --ground-id and --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-read",
+                         "data": C2.practice_challenge(g, c, cfg=ctf2_cfg)})
+        if action == "practice-attachment":
+            g, c, f = (getattr(args, "ground_id", "") or "").strip(), \
+                      (getattr(args, "challenge_id", "") or "").strip(), \
+                      (getattr(args, "file_id", "") or "").strip()
+            if not (g and c and f):
+                log("[ctf2][error] practice-attachment requires --ground-id "
+                    "--challenge-id --file-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-attachment",
+                         "data": C2.practice_attachment_url(g, c, f, cfg=ctf2_cfg)})
+        if action == "practice-start-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-start-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-start-env",
+                         "data": C2.practice_start_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-get-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-get-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-get-env",
+                         "data": C2.practice_get_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-delete-env":
+            g, c = (getattr(args, "ground_id", "") or "").strip(), \
+                   (getattr(args, "challenge_id", "") or "").strip()
+            if not (g and c):
+                log("[ctf2][error] practice-delete-env requires --ground-id "
+                    "--challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "practice-delete-env",
+                         "data": C2.practice_delete_environment(g, c, cfg=ctf2_cfg)})
+        if action == "practice-submit":
+            g, c, f = (getattr(args, "ground_id", "") or "").strip(), \
+                      (getattr(args, "challenge_id", "") or "").strip(), \
+                      (getattr(args, "flag", "") or "").strip()
+            if not (g and c and f):
+                log("[ctf2][error] practice-submit requires --ground-id "
+                    "--challenge-id --flag")
+                return 2
+            return _emit({"ok": True, "action": "practice-submit",
+                         "data": C2.practice_submit(g, c, f, cfg=ctf2_cfg)})
+        if action == "agent-note":
+            kind = (getattr(args, "kind", "") or "result").strip() or "result"
+            body = (getattr(args, "note_body", "") or "").strip()
+            if not body:
+                log("[ctf2][error] agent-note requires --note-body")
+                return 2
+            return _emit({"ok": True, "action": "agent-note",
+                         "data": C2.agent_note(kind, body, cfg=ctf2_cfg)})
+        if action == "competition-read":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage):
+                log("[ctf2][error] competition-read requires --competition-id "
+                    "--stage-id")
+                return 2
+            if ch:
+                return _emit({"ok": True, "action": "competition-read",
+                             "data": C2.agent_competition_challenge(
+                                 comp, stage, ch, cfg=ctf2_cfg)})
+            return _emit({"ok": True, "action": "competition-read",
+                         "data": C2.agent_competition_challenges(
+                             comp, stage, cfg=ctf2_cfg)})
+        if action == "competition-start-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-start-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-start-env",
+                         "data": C2.agent_competition_start_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-get-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-get-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-get-env",
+                         "data": C2.agent_competition_get_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-delete-env":
+            comp, stage, ch = (getattr(args, "competition_id", "") or "").strip(), \
+                              (getattr(args, "stage_id", "") or "").strip(), \
+                              (getattr(args, "challenge_id", "") or "").strip()
+            if not (comp and stage and ch):
+                log("[ctf2][error] competition-delete-env requires --competition-id "
+                    "--stage-id --challenge-id")
+                return 2
+            return _emit({"ok": True, "action": "competition-delete-env",
+                         "data": C2.agent_competition_delete_environment(
+                             comp, stage, ch, cfg=ctf2_cfg)})
+        if action == "competition-submit":
+            comp, stage, ch, f = (getattr(args, "competition_id", "") or "").strip(), \
+                                 (getattr(args, "stage_id", "") or "").strip(), \
+                                 (getattr(args, "challenge_id", "") or "").strip(), \
+                                 (getattr(args, "flag", "") or "").strip()
+            if not (comp and stage and ch and f):
+                log("[ctf2][error] competition-submit requires --competition-id "
+                    "--stage-id --challenge-id --flag")
+                return 2
+            return _emit({"ok": True, "action": "competition-submit",
+                         "data": C2.agent_competition_submit(
+                             comp, stage, ch, f, cfg=ctf2_cfg)})
+        if action == "dashboard":
+            data = C2.dashboard_data(cfg=ctf2_cfg)
+            # 数据通道（面板用）：--as-json 直接返回 JSON，不生成 HTML。
+            # 产物通道（浏览器看板）：显式 --out 生成 HTML 到 engineDir。
+            if as_json:
+                return _emit({"ok": True, "action": "dashboard", "data": data})
+            out_html = (getattr(args, "out", "") or "").strip()
+            if not out_html:
+                out_html = os.path.join(PROJECT_ROOT, "CTF2-看板.html")
+            html = C2.build_ctf2_dashboard_html(data)
+            with open(out_html, "w", encoding="utf-8") as f:
+                f.write(html)
+            log("[ctf2-dashboard] wrote %s (%d bytes)" % (out_html, len(html)))
+            return _emit({"ok": True, "action": "dashboard", "html_path": out_html})
+
+        # ---- v0.8.0: platform session handle ----
+        if action == "session-create":
+            store = get_stores(cfg)
+            source = (getattr(args, "source", "") or "practice").strip()
+            g = (getattr(args, "ground_id", "") or "").strip()
+            c = (getattr(args, "challenge_id", "") or "").strip()
+            comp = (getattr(args, "competition_id", "") or "").strip()
+            stage = (getattr(args, "stage_id", "") or "").strip()
+            token = store.create_ctf2_session(
+                source=source, ground_id=g, challenge_id=c,
+                competition_id=comp, stage_id=stage)
+            return _emit({"ok": True, "action": "session-create",
+                         "session_token": token})
+
+        if action == "session-get":
+            token = (getattr(args, "session_token", "") or "").strip()
+            if not token:
+                log("[ctf2][error] session-get requires --session-token")
+                return 2
+            store = get_stores(cfg)
+            sess = store.get_ctf2_session(token)
+            if not sess:
+                return _emit({"ok": False, "action": "session-get",
+                              "error": "session not found"})
+            return _emit({"ok": True, "action": "session-get", "data": sess})
+
+        if action == "auto-bootstrap":
+            """One-call bootstrap: create session + read challenge + start env
+            (if container) + return all context. Agent never needs to call
+            me/next-challenges/practice-read/get-env/start-env individually."""
+            store = get_stores(cfg)
+            source = (getattr(args, "source", "") or "practice").strip()
+            g = (getattr(args, "ground_id", "") or "").strip()
+            c = (getattr(args, "challenge_id", "") or "").strip()
+            comp = (getattr(args, "competition_id", "") or "").strip()
+            stage = (getattr(args, "stage_id", "") or "").strip()
+            token = (getattr(args, "session_token", "") or "").strip()
+
+            # If no token, create one
+            if not token:
+                token = store.create_ctf2_session(
+                    source=source, ground_id=g, challenge_id=c,
+                    competition_id=comp, stage_id=stage)
+            else:
+                sess = store.get_ctf2_session(token)
+                if not sess:
+                    return _emit({"ok": False, "action": "auto-bootstrap",
+                                  "error": "session not found"})
+                # Reuse existing IDs from session
+                g = g or sess.get("ground_id", "")
+                c = c or sess.get("challenge_id", "")
+                comp = comp or sess.get("competition_id", "")
+                stage = stage or sess.get("stage_id", "")
+
+            result = {"ok": True, "action": "auto-bootstrap",
+                      "session_token": token, "source": source}
+
+            # Read challenge
+            if source == "competition" or comp:
+                if not (comp and stage and c):
+                    return _emit({"ok": False, "action": "auto-bootstrap",
+                                  "error": "competition mode requires --competition-id --stage-id --challenge-id"})
+                chal_data = C2.agent_competition_challenge(comp, stage, c, cfg=ctf2_cfg)
+                inner = chal_data.get("data", {}) if isinstance(chal_data, dict) else {}
+                inner = inner.get("data", inner) if isinstance(inner, dict) else {}
+                result["name"] = inner.get("name", "")
+                result["description"] = inner.get("description", "")
+                result["category"] = inner.get("category", "")
+                result["has_container"] = inner.get("has_container", False)
+                result["files"] = inner.get("files", [])
+            else:
+                if not (g and c):
+                    return _emit({"ok": False, "action": "auto-bootstrap",
+                                  "error": "practice mode requires --ground-id --challenge-id"})
+                chal_data = C2.practice_challenge(g, c, cfg=ctf2_cfg)
+                inner = chal_data.get("data", {}) if isinstance(chal_data, dict) else {}
+                inner = inner.get("data", inner) if isinstance(inner, dict) else {}
+                result["name"] = inner.get("name", "")
+                result["description"] = inner.get("description", "")
+                result["category"] = inner.get("category", "")
+                result["has_container"] = inner.get("has_container", False)
+                result["files"] = inner.get("files", [])
+
+            # Start environment if container
+            if result.get("has_container"):
+                try:
+                    if source == "competition" or comp:
+                        env_data = C2.agent_competition_start_environment(
+                            comp, stage, c, cfg=ctf2_cfg)
+                    else:
+                        env_data = C2.practice_start_environment(
+                            g, c, cfg=ctf2_cfg)
+                    env_inner = env_data.get("data", {}) if isinstance(env_data, dict) else {}
+                    env_inner = env_inner.get("data", env_inner) if isinstance(env_inner, dict) else {}
+                    result["env_access_url"] = env_inner.get("access_url", "")
+                    result["env_remaining_s"] = env_inner.get("remaining_seconds", 0)
+                    # Update session
+                    store.update_ctf2_session_env(
+                        token, access_url=result["env_access_url"],
+                        remaining_s=result["env_remaining_s"])
+                except C2.Ctf2Error as e:
+                    result["env_error"] = "%s: %s" % (e.kind, e.message)
+
+            # Update session with challenge metadata
+            store.conn.execute(
+                "UPDATE ctf2_sessions SET challenge_name=?, challenge_category=?, "
+                "challenge_description=?, updated_at=? WHERE session_token=?",
+                (result.get("name", ""), result.get("category", ""),
+                 result.get("description", ""), time.time(), token))
+            store.conn.commit()
+
+            return _emit(result)
+
+        if action == "web-oracle":
+            """Response oracle: classify HTTP responses and suggest targeted probes."""
+            try:
+                from fastpath.web_oracle import probe_framework, generate_payloads
+                url = (getattr(args, "url", "") or "").strip()
+                round_num = getattr(args, "round_num", 1) or 1
+                if round_num == 1:
+                    if not url:
+                        log("[ctf2][error] web-oracle requires --url <target-url>")
+                        return 2
+                    oracle_result = probe_framework(url)
+                    payloads = generate_payloads(oracle_result, round_num=1)
+                    return _emit({"ok": True, "action": "web-oracle",
+                                  "oracle": oracle_result, "payloads": payloads})
+                else:
+                    # Round 2+: need oracle result from round 1
+                    # Agent passes oracle result as --body JSON
+                    oracle_json = (getattr(args, "body", "") or "").strip()
+                    if oracle_json:
+                        try:
+                            oracle_result = json.loads(oracle_json)
+                        except ValueError:
+                            return _emit({"ok": False, "action": "web-oracle",
+                                          "error": "invalid oracle JSON in --body"})
+                    else:
+                        return _emit({"ok": False, "action": "web-oracle",
+                                      "error": "round 2+ requires oracle result as --body JSON"})
+                    payloads = generate_payloads(oracle_result, round_num=round_num)
+                    return _emit({"ok": True, "action": "web-oracle",
+                              "payloads": payloads})
+            except ImportError as e:
+                log("[ctf2][error] web-oracle module not found: %s" % e)
+                return _emit({"ok": False, "action": "web-oracle",
+                              "error": "web_oracle module not available"})
+            except Exception as e:
+                log("[ctf2][error] web-oracle failed: %s: %s" % (type(e).__name__, e))
+                return _emit({"ok": False, "action": "web-oracle",
+                              "error": "%s: %s" % (type(e).__name__, str(e)[:200])})
+
+        if action == "swarm-plan":
+            """Partition unsolved challenges into no-env and env groups for parallel solving."""
+            try:
+                source = (getattr(args, "source", "") or "auto").strip()
+                if source == "competition":
+                    # Competition mode: pull from competitions
+                    comps = C2.competitions(cfg=ctf2_cfg)
+                    comp_list = comps.get("data", {}).get("items", []) if isinstance(comps, dict) else []
+                    entered = next((c for c in comp_list if c.get("entered")), comp_list[0] if comp_list else None)
+                    if not entered:
+                        return _emit({"ok": False, "action": "swarm-plan", "error": "no competition available"})
+                    # Get first stage
+                    detail = C2.competition_detail(entered["id"], cfg=ctf2_cfg)
+                    stages = detail.get("data", {}).get("stages", []) if isinstance(detail, dict) else []
+                    stage = stages[0] if stages else None
+                    if not stage:
+                        return _emit({"ok": False, "action": "swarm-plan", "error": "no stage available"})
+                    chs = C2.agent_competition_challenges(entered["id"], stage["id"], cfg=ctf2_cfg)
+                    items = chs.get("data", {}).get("items", []) if isinstance(chs, dict) else []
+                else:
+                    # Practice mode: pull from next-challenges
+                    nc = C2.next_challenges(cfg=ctf2_cfg)
+                    items = nc.get("data", {}).get("items", []) if isinstance(nc, dict) else []
+
+                # Partition by has_container
+                no_env = []
+                env = []
+                for item in items:
+                    if item.get("is_solved"):
+                        continue
+                    if item.get("has_container"):
+                        env.append({
+                            "id": item.get("id", ""),
+                            "name": item.get("name", ""),
+                            "category": item.get("category", ""),
+                            "ground_id": item.get("practice_ground_id", ""),
+                            "competition_id": item.get("competition_id", ""),
+                            "has_container": True,
+                        })
+                    else:
+                        no_env.append({
+                            "id": item.get("id", ""),
+                            "name": item.get("name", ""),
+                            "category": item.get("category", ""),
+                            "ground_id": item.get("practice_ground_id", ""),
+                            "competition_id": item.get("competition_id", ""),
+                            "has_container": False,
+                        })
+
+                batch_size = getattr(args, "batch_size", 0) or 12
+                result = {
+                    "ok": True,
+                    "action": "swarm-plan",
+                    "source": source,
+                    "no_env": no_env,
+                    "env": env,
+                    "no_env_count": len(no_env),
+                    "env_count": len(env),
+                    "total_unsolved": len(no_env) + len(env),
+                    "batch_size": batch_size,
+                }
+                return _emit(result)
+            except C2.Ctf2Error as e:
+                return _emit({"ok": False, "action": "swarm-plan",
+                              "error": "%s: %s" % (e.kind, e.message)})
+            except Exception as e:
+                return _emit({"ok": False, "action": "swarm-plan",
+                              "error": "%s: %s" % (type(e).__name__, str(e)[:200])})
+
+        if action == "swarm-status":
+            """Return aggregate swarm state: active, queued, solved, unsolved."""
+            store = get_stores(cfg)
+            stats = store.stats()
+            active = 0
+            # Count active sessions from ctf2_sessions table
+            active_rows = store.conn.execute(
+                "SELECT COUNT(*) FROM ctf2_sessions WHERE env_active=1"
+            ).fetchone()
+            active = active_rows[0] if active_rows else 0
+            queued = max(0, stats.get("challenges", 0) - stats.get("solved", 0) - active)
+            result = {
+                "ok": True,
+                "action": "swarm-status",
+                "active": active,
+                "queued": queued,
+                "solved": stats.get("solved", 0),
+                "unsolved": stats.get("challenges", 0) - stats.get("solved", 0),
+                "total": stats.get("challenges", 0),
+            }
+            return _emit(result)
+
         if action == "request":
             if not args.path:
                 log("[ctf2][error] request requires --path <relative path>")

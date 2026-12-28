@@ -38,6 +38,23 @@ CREATE TABLE IF NOT EXISTS checkpoints (
     challenge_id INTEGER, source TEXT,
     step_no INTEGER, description TEXT, done INTEGER, ts REAL
 );
+CREATE TABLE IF NOT EXISTS ctf2_sessions (
+    session_token TEXT PRIMARY KEY,
+    source TEXT,
+    ground_id TEXT,
+    challenge_id TEXT,
+    competition_id TEXT,
+    stage_id TEXT,
+    env_access_url TEXT,
+    env_remaining_s INTEGER DEFAULT 0,
+    env_active INTEGER DEFAULT 1,
+    challenge_name TEXT,
+    challenge_category TEXT,
+    challenge_description TEXT,
+    attachments TEXT,
+    created_at REAL,
+    updated_at REAL
+);
 """
 
 
@@ -296,11 +313,12 @@ class TrajStore:
                 def _score(r):
                     txt = "%s %s %s" % (r[3] or "", r[4] or "", r[5] or "")
                     return len(query_tokens & tokenize(txt))
-                rows = sorted(rows, key=lambda r: (-_score(r), -r[6]))
+                # ts 可能为 NULL（未带时间戳的 lessons 行）——兜底 0，避免 -None 崩。
+                rows = sorted(rows, key=lambda r: (-_score(r), -(r[6] or 0)))
             except ImportError:
-                rows = sorted(rows, key=lambda r: -r[6])
+                rows = sorted(rows, key=lambda r: -(r[6] or 0))
         else:
-            rows = sorted(rows, key=lambda r: -r[6])
+            rows = sorted(rows, key=lambda r: -(r[6] or 0))
         seen, out, ids = set(), [], []
         for r in rows:
             if r[2] in seen:
@@ -420,3 +438,167 @@ class TrajStore:
                 "attempts": at[0] or 0, "lessons": ls[0] or 0,
                 "error_breakdown": self.error_breakdown(),
                 "cost": self.cost_stats()}
+
+    # ---------- CTF2 session handle (v0.8.0) ----------
+    def create_ctf2_session(self, source, ground_id='', challenge_id='',
+                            competition_id='', stage_id='', challenge_name='',
+                            challenge_category='', challenge_description='',
+                            attachments='', env_access_url='', env_remaining_s=0,
+                            env_active=1, commit=True):
+        """Create a platform session handle. Returns the session_token."""
+        import secrets as _sec
+        token = _sec.token_hex(16)
+        self.conn.execute(
+            "INSERT INTO ctf2_sessions(session_token, source, ground_id, "
+            "challenge_id, competition_id, stage_id, env_access_url, "
+            "env_remaining_s, env_active, challenge_name, challenge_category, "
+            "challenge_description, attachments, created_at, updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (token, source, ground_id, challenge_id, competition_id, stage_id,
+             env_access_url, env_remaining_s, 1 if env_active else 0,
+             challenge_name, challenge_category, challenge_description,
+             attachments, time.time(), time.time()))
+        if commit:
+            self.conn.commit()
+        return token
+
+    def get_ctf2_session(self, token, commit=False):
+        """Look up a session by token. Returns dict or None."""
+        row = self.conn.execute(
+            "SELECT session_token, source, ground_id, challenge_id, "
+            "competition_id, stage_id, env_access_url, env_remaining_s, "
+            "env_active, challenge_name, challenge_category, "
+            "challenge_description, attachments, created_at, updated_at "
+            "FROM ctf2_sessions WHERE session_token=?", (token,)).fetchone()
+        if row is None:
+            return None
+        cols = ('session_token', 'source', 'ground_id', 'challenge_id',
+                'competition_id', 'stage_id', 'env_access_url',
+                'env_remaining_s', 'env_active', 'challenge_name',
+                'challenge_category', 'challenge_description', 'attachments',
+                'created_at', 'updated_at')
+        d = dict(zip(cols, row))
+        d['env_active'] = bool(d['env_active'])
+        return d
+
+    def update_ctf2_session_env(self, token, access_url='', remaining_s=0,
+                                 active=None, commit=True):
+        """Update environment state for a session."""
+        sets = []
+        vals = []
+        if access_url:
+            sets.append('env_access_url=?')
+            vals.append(access_url)
+        sets.append('env_remaining_s=?')
+        vals.append(int(remaining_s or 0))
+        if active is not None:
+            sets.append('env_active=?')
+            vals.append(1 if active else 0)
+        sets.append('updated_at=?')
+        vals.append(time.time())
+        vals.append(token)
+        self.conn.execute(
+            "UPDATE ctf2_sessions SET %s WHERE session_token=?" % ','.join(sets),
+            vals)
+        if commit:
+            self.conn.commit()
+
+    # ---------- enhanced recall (v0.8.0) ----------
+    def recall_negative(self, category, top_k=3):
+        """Negative recall: return techniques that FAILED on similar challenges.
+
+        Prevents repeating known dead ends. Source: attempts with success=0
+        joined to lessons in the same category.
+        """
+        rows = self.conn.execute(
+            "SELECT DISTINCT l.technique, l.when_to_use, a.error_class, a.detail "
+            "FROM lessons l JOIN attempts a ON l.challenge_id = a.challenge_id "
+            "WHERE a.success = 0 AND a.error_class IS NOT NULL AND a.error_class <> '' "
+            "AND l.category = ? "
+            "ORDER BY a.ts DESC LIMIT ?",
+            (category, top_k * 2)).fetchall()
+        seen, out = set(), []
+        for r in rows:
+            if r[0] in seen:
+                continue
+            seen.add(r[0])
+            out.append({
+                'technique': r[0],
+                'when_to_use': r[1] or '',
+                'error_class': r[2] or '',
+                'detail': (r[3] or '')[:200],
+            })
+            if len(out) >= top_k:
+                break
+        return out
+
+    def recall_cross_domain(self, categories, top_k=3):
+        """Cross-domain recall: when primary domain returns empty, fallback
+        to related domains. Web → forensics/reverse (many CTF web challenges
+        overlap with forensics).
+        """
+        cats = [c for c in (categories or []) if c]
+        if not cats:
+            return []
+        placeholders = ','.join('?' * len(cats))
+        rows = self.conn.execute(
+            "SELECT id, category, technique, when_to_use, snippet, tags "
+            "FROM lessons WHERE category IN (%s) AND (snippet<>'' OR tags<>'') "
+            % placeholders,
+            tuple(cats)).fetchall()
+        if not rows:
+            return []
+        out = [{'id': r[0], 'category': r[1], 'technique': r[2],
+                'when_to_use': r[3] or '', 'snippet': r[4] or '',
+                'tags': r[5] or ''} for r in rows[:top_k]]
+        now = time.time()
+        for item in out:
+            self.conn.execute(
+                "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+1, "
+                "last_used=? WHERE id=?", (now, item['id']))
+        self.conn.commit()
+        return out
+
+    def recall_progressive(self, category, query_tokens=None, round_num=1,
+                           top_k=5):
+        """Progressive recall: round 1 gives broad hints, round 2 gives
+        specific techniques based on probe results.
+
+        Round 1: sort by recency, broad overview.
+        Round 2+: sort by query token overlap, specific techniques.
+        """
+        rows = self.conn.execute(
+            "SELECT id, category, technique, when_to_use, snippet, tags, ts "
+            "FROM lessons WHERE category=? AND (snippet<>'' OR tags<>'') "
+            "ORDER BY ts DESC LIMIT 50", (category,)).fetchall()
+        if not rows:
+            return []
+        if round_num <= 1 or not query_tokens:
+            rows = sorted(rows, key=lambda r: -(r[6] or 0))
+        else:
+            try:
+                from knowledge import tokenize
+                def _score(r):
+                    txt = "%s %s %s" % (r[3] or '', r[4] or '', r[5] or '')
+                    return len(query_tokens & tokenize(txt))
+                rows = sorted(rows, key=lambda r: (-_score(r), -(r[6] or 0)))
+            except ImportError:
+                rows = sorted(rows, key=lambda r: -(r[6] or 0))
+        seen, out, ids = set(), [], []
+        for r in rows:
+            if r[2] in seen:
+                continue
+            seen.add(r[2])
+            ids.append(r[0])
+            out.append({'category': r[1], 'technique': r[2],
+                        'when_to_use': r[3], 'snippet': r[4] or '',
+                        'tags': r[5] or '', 'id': r[0]})
+            if len(out) >= top_k:
+                break
+        now = time.time()
+        for i in ids:
+            self.conn.execute(
+                "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+1, "
+                "last_used=? WHERE id=?", (now, i))
+        self.conn.commit()
+        return out
