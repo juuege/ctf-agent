@@ -3557,6 +3557,8 @@ def main():
     p.add_argument("--ground-id", default="", help="practice-*: 练习题库 id")
     p.add_argument("--challenge-id", default="", help="practice-*: 题目 id")
     p.add_argument("--file-id", default="", help="practice-attachment: 附件文件 id")
+    p.add_argument("--dest", default="",
+                   help="auto-bootstrap: 工作空间根目录；引擎在此按题名建子目录并下载附件")
     p.add_argument("--competition-id", default="", help="competition-*: 比赛 id")
     p.add_argument("--stage-id", default="", help="competition-*: 阶段 id")
     p.add_argument("--flag", default="", help="practice-submit/competition-submit: 确认 flag")
@@ -3704,6 +3706,60 @@ def main():
         sys.exit(do_ablation_selftest(args, cfg))
     elif args.cmd == "refinery-selftest":
         sys.exit(do_refinery_selftest(args, cfg))
+
+
+_CTF2_UNSAFE_NAME_RE = re.compile(r'[\\/:*?"<>|\x00-\x1f]+')
+
+
+def _ctf2_safe_name(name, fallback="challenge", limit=80):
+    s = _CTF2_UNSAFE_NAME_RE.sub("_", str(name or "")).strip(" .")
+    return (s[:limit].rstrip(" .") if s else "") or fallback
+
+
+def _ctf2_fetch_attachments(dest_root, name, files, ground_id, challenge_id,
+                            source="practice", cfg=None):
+    """Create <dest_root>/<challenge name>/ and download the CTF2 attachments
+    into it. Returns {challenge_dir, downloaded:[{name,id,size,path}],
+    download_errors:[{id,name,error}]}."""
+    import urllib.request
+    from core import ctf2api as _C2
+    root = os.path.abspath(dest_root)
+    safe = _ctf2_safe_name(name, fallback="challenge-" + str(challenge_id or "x")[:8])
+    out_dir = os.path.join(root, safe)
+    os.makedirs(out_dir, exist_ok=True)
+    downloaded, errors = [], []
+    for i, f in enumerate(files or []):
+        if not isinstance(f, dict):
+            continue
+        fid = str(f.get("id") or "")
+        finfo = f.get("file") if isinstance(f.get("file"), dict) else {}
+        raw_name = finfo.get("original_name") or f.get("name") or fid or ("file%d" % i)
+        fname = _ctf2_safe_name(raw_name, fallback="file%d" % i, limit=120)
+        url = str(f.get("download_url") or f.get("url") or f.get("file_url") or "")
+        if not url and fid and ground_id and challenge_id and source == "practice":
+            try:
+                r = _C2.practice_attachment_url(ground_id, challenge_id, fid, cfg=cfg)
+                dd = (r or {}).get("data") or {}
+                inner = dd.get("data") if isinstance(dd, dict) and isinstance(dd.get("data"), dict) else dd
+                if isinstance(inner, dict):
+                    url = str(inner.get("download_url") or inner.get("url") or inner.get("file_url") or "")
+            except Exception:
+                url = ""
+        if not url:
+            errors.append({"id": fid, "name": fname, "error": "no download url"})
+            continue
+        try:
+            rq = urllib.request.Request(url, headers={"User-Agent": "ctfpilot"})
+            with urllib.request.urlopen(rq, timeout=30) as resp:
+                blob = resp.read()
+            path = os.path.join(out_dir, fname)
+            with open(path, "wb") as fh:
+                fh.write(blob)
+            downloaded.append({"name": fname, "id": fid, "size": len(blob), "path": path})
+        except Exception as e:
+            errors.append({"id": fid, "name": fname, "error": str(e)[:160]})
+    return {"challenge_dir": out_dir, "downloaded": downloaded,
+            "download_errors": errors}
 
 
 def do_ctf2(args, cfg):
@@ -3967,6 +4023,16 @@ def do_ctf2(args, cfg):
                 result["category"] = inner.get("category", "")
                 result["has_container"] = inner.get("has_container", False)
                 result["files"] = inner.get("files", [])
+
+            _dest = (getattr(args, "dest", "") or "").strip()
+            if _dest:
+                try:
+                    result.update(_ctf2_fetch_attachments(
+                        _dest, result.get("name") or c or "challenge",
+                        result.get("files") or [], g, c, source=source,
+                        cfg=ctf2_cfg))
+                except Exception as _e:
+                    result["challenge_dir_error"] = str(_e)[:200]
 
             # Start environment if container
             if result.get("has_container"):

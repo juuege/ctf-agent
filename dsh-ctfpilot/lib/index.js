@@ -1193,10 +1193,27 @@ function solveRouteInstruction(route, mode) {
   return 'Host route=unresolved: the explicit parameters are not enough to distinguish a local from a remote challenge. Do not scan the disk for a challenge; do whatever analysis the brief allows and state exactly which locator (attachment path or authorized URL/target) is still missing.'
 }
 
+/** CTF2 challenges: attachments are platform file ids, not local paths. The engine
+ *  materializes them under <workspace>/<题名>/ via ctf2 auto-bootstrap --dest. */
+function solveCtf2RouteInstruction(route, ctf2, mode) {
+  const dir = String((ctf2 && ctf2.challengeDir) || '')
+  const hasFiles = Array.isArray(ctf2 && ctf2.files) && ctf2.files.length > 0
+  const hybridNote = route === 'hybrid' ? ' The authorized target URL is a separate evidence stream: correlate both.' : ''
+  if (dir) {
+    return `Host route=${route} (CTF2): the engine materialized this challenge at the verified local directory below and downloaded its attachments there. Treat that directory as challenge_dir; do not glob or search the rest of the workspace. Analyze its files directly, then call ctfpilot solve "<challenge_dir>" --mode auto when useful.${hybridNote}`
+  }
+  if (hasFiles) {
+    return `Host route=${route} (CTF2): the attachments are CTF2 platform file ids, NOT local paths. Download them first with ctfpilot ctf2 practice-attachment --ground-id <ground-id> --challenge-id <challenge-id> --file-id <file-id> --as-json (a signed download URL), work in a dedicated subdirectory, and never treat unrelated files in the workspace as the challenge attachment.${hybridNote}`
+  }
+  return solveRouteInstruction(route, mode)
+}
+
 function solvePromptText(args, options = {}) {
   const mode = MODES[args.mode] ? args.mode : 'deep'
-  const route = classifySolveRoute(args)
-  const lines = [solveRouteInstruction(route, mode), '']
+  const ctf2 = options.ctf2 && typeof options.ctf2 === 'object' ? options.ctf2 : null
+  const route = ['local', 'remote', 'hybrid', 'unresolved'].includes(options.routeOverride)
+    ? options.routeOverride : classifySolveRoute(args)
+  const lines = [ctf2 ? solveCtf2RouteInstruction(route, ctf2, mode) : solveRouteInstruction(route, mode), '']
   const title = String(args.name || '').trim()
   const url = String(args.url || args.target || '').trim()
   const target = String(args.target || args.url || '').trim()
@@ -1213,6 +1230,23 @@ function solvePromptText(args, options = {}) {
       : (title || url ? 'Body: not provided — locate the challenge from the title/URL above.' : 'Body: not provided — start from the attachments/target below.'))
     if (target && target !== url) lines.push(`Target (legacy alias from older records): ${target}`)
     if (args.attaches.length) lines.push(`Attachments: ${args.attaches.join('; ')}`)
+    if (ctf2) {
+      if (ctf2.challengeDir) lines.push(`Challenge dir: ${ctf2.challengeDir}`)
+      const fl = Array.isArray(ctf2.files) ? ctf2.files : []
+      const dl = Array.isArray(ctf2.downloaded) ? ctf2.downloaded : []
+      const de = Array.isArray(ctf2.downloadErrors) ? ctf2.downloadErrors : []
+      if (fl.length || dl.length || de.length) {
+        lines.push('CTF2 attachment files:')
+        for (const f of fl) {
+          const fid = String((f && f.id) || '')
+          const nm = String((f && f.file && f.file.original_name) || (f && f.name) || fid).slice(0, 120)
+          const sz = f && f.file && f.file.size != null ? ` ${f.file.size}B` : ''
+          lines.push(`- ${nm} (file_id=${fid}${sz})`)
+        }
+        if (dl.length) lines.push(`- downloaded into challenge dir: ${dl.map((x) => `${x.name} (${x.size}B)`).join(', ')}`)
+        if (de.length) lines.push(`- download failed: ${de.map((x) => `${x.name || x.id}: ${x.error || 'unknown'}`).join('; ')} — fetch manually with ctfpilot ctf2 practice-attachment --ground-id ${ctf2.groundId || '<ground-id>'} --challenge-id ${ctf2.challengeId || '<challenge-id>'} --file-id <file-id> --as-json`)
+      }
+    }
     if (args.category) lines.push(`Category (optional): ${args.category}`)
   }
   const candidateRule = flagCandidateRuleFromArgs(args)
@@ -4908,6 +4942,7 @@ async function registerCtfpilot(ctx, config = {}) {
         return { kind: 'deny', reason: message }
       }
       run.calls++
+      run.silentEnded = false
       const callFingerprint = solveCallFingerprint(exec)
       // Two completed identical call/result pairs establish a deterministic
       // stall. The next identical attempt is denied WITHOUT cancellation; only
@@ -5062,9 +5097,28 @@ async function registerCtfpilot(ctx, config = {}) {
     })
     ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle') {
-        // ctf2 模式不 disarm——agent 需要下一回合调 propose_submit 提交 flag 到平台。
         const run = solveRuns.get(agent)
-        if (!run || !run.ctf2) disarmSolveRun(agent, 'turn-idle')
+        if (!run) return
+        if (!run.ctf2) { disarmSolveRun(agent, 'turn-idle'); return }
+        // ctf2 run: ctf2 模式不 disarm——agent 可能下一回合调 propose_submit。但如果回合
+        // 结束时一个候选 flag 都没有（投影 phase 仍 < candidate），那就是一次静默失败
+        // （例如模型把工具调用写成畸形文本、无 tool-call 的终态回复）。显式写进检查点，
+        // 让看板/续攻看到失败原因，而不是看起来“什么都没发生就停了”。
+        let projPhase = ''
+        try {
+          const st = solveProjHandle && typeof solveProjHandle.stateOf === 'function' && agent && agent.session
+            ? solveProjHandle.stateOf(agent.session) : null
+          if (st && typeof st === 'object') projPhase = String(st.phase || '')
+        } catch { projPhase = '' }
+        const acted = run.calls > 0 || Number(run.lastProgressSeq) > 0
+        const reachedCandidate = solvePhaseAtLeast(run.phase, 'candidate') || solvePhaseAtLeast(projPhase, 'candidate')
+        if (!reachedCandidate && acted && !run.silentEnded) {
+          run.silentEnded = true
+          if (!solvePhaseAtLeast(run.phase, 'candidate')) run.phase = 'suspended'
+          run.stopReason = `回合结束但未产出候选 flag，也没有 propose_submit（turn-ended-without-candidate；模型可能输出无工具调用的终态回复，如畸形的 <tool_call> 文本）。calls=${run.calls}`
+          persistSolveCheckpoint(agent, run)
+          redrillHostLog(engineRoot(), 'solve-guard', 'silent-end', { runId: run.id, origin: run.origin, calls: run.calls, projPhase: projPhase || 'unknown' })
+        }
       }
     })
     // FLAG WATCH 提醒：flag 已在工具输出中出现却迟迟未按 FLAG_CANDIDATE 上报。
@@ -5831,6 +5885,12 @@ async function registerCtfpilot(ctx, config = {}) {
         return { kind: 'error', text: 'ctf2-solve-start 需要 --auto（或 --source practice/competition），或 --ground-id+--challenge-id / --competition-id+--stage-id+--challenge-id' }
       }
       let ctx2 = null
+      // 工作空间目录：引擎在本目录下按题名建独立子目录并下载附件（防跨会话文件污染）
+      let workspaceDir = ''
+      try {
+        const wd = typeof ctx.get === 'function' ? ctx.get('workingDirectory') : null
+        if (wd && typeof wd.ensure === 'function' && agent) workspaceDir = String(await wd.ensure(agent, signal) || '')
+      } catch { workspaceDir = '' }
       try {
         redrillHostLog(engineRoot(), 'ctf2-solve-start', 'step', { step: 'resolve-begin', source, auto, nameQ })
         // v0.8.0: use auto-bootstrap for one-call session+read+env
@@ -5845,11 +5905,12 @@ async function registerCtfpilot(ctx, config = {}) {
             return { kind: 'error', text: '无法解析比赛题：请给 --competition-id+--stage-id+--challenge-id，或 --source competition --auto' }
           }
           // auto-bootstrap for competition
-          const boot = await ctf2EngineCall(
-            ['ctf2', 'auto-bootstrap', '--source', 'competition',
-             '--competition-id', ctx2.competitionId,
-             '--stage-id', ctx2.stageId,
-             '--challenge-id', ctx2.challengeId, '--as-json'], signal)
+          const bootArgv = ['ctf2', 'auto-bootstrap', '--source', 'competition',
+            '--competition-id', ctx2.competitionId,
+            '--stage-id', ctx2.stageId,
+            '--challenge-id', ctx2.challengeId, '--as-json']
+          if (workspaceDir) bootArgv.push('--dest', workspaceDir)
+          const boot = await ctf2EngineCall(bootArgv, signal)
           if (boot.parsed && boot.parsed.ok) {
             sessionToken = boot.parsed.session_token || ''
             chal = {
@@ -5858,6 +5919,9 @@ async function registerCtfpilot(ctx, config = {}) {
               category: boot.parsed.category || '',
               hasContainer: boot.parsed.has_container === true,
               files: boot.parsed.files || [],
+              challengeDir: String(boot.parsed.challenge_dir || ''),
+              downloaded: Array.isArray(boot.parsed.downloaded) ? boot.parsed.downloaded : [],
+              downloadErrors: Array.isArray(boot.parsed.download_errors) ? boot.parsed.download_errors : [],
             }
             if (boot.parsed.env_access_url) {
               env = {
@@ -5881,10 +5945,11 @@ async function registerCtfpilot(ctx, config = {}) {
             return { kind: 'error', text: '无法解析练习题：请给 --ground-id+--challenge-id，或 --source practice --auto' }
           }
           // auto-bootstrap for practice
-          const boot = await ctf2EngineCall(
-            ['ctf2', 'auto-bootstrap', '--source', 'practice',
-             '--ground-id', ctx2.groundId,
-             '--challenge-id', ctx2.challengeId, '--as-json'], signal)
+          const bootArgv = ['ctf2', 'auto-bootstrap', '--source', 'practice',
+            '--ground-id', ctx2.groundId,
+            '--challenge-id', ctx2.challengeId, '--as-json']
+          if (workspaceDir) bootArgv.push('--dest', workspaceDir)
+          const boot = await ctf2EngineCall(bootArgv, signal)
           if (boot.parsed && boot.parsed.ok) {
             sessionToken = boot.parsed.session_token || ''
             chal = {
@@ -5893,6 +5958,9 @@ async function registerCtfpilot(ctx, config = {}) {
               category: boot.parsed.category || '',
               hasContainer: boot.parsed.has_container === true,
               files: boot.parsed.files || [],
+              challengeDir: String(boot.parsed.challenge_dir || ''),
+              downloaded: Array.isArray(boot.parsed.downloaded) ? boot.parsed.downloaded : [],
+              downloadErrors: Array.isArray(boot.parsed.download_errors) ? boot.parsed.download_errors : [],
             }
             if (boot.parsed.env_access_url) {
               env = {
@@ -5919,12 +5987,16 @@ async function registerCtfpilot(ctx, config = {}) {
         const submitHint = ctx2.source === 'competition'
           ? `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
           : `Submit (CTF2 platform): after you find the flag, call propose_submit with flag=<your-flag> — it auto-submits to the platform and auto-destroys the environment on correct.`
+        const ctf2Files = Array.isArray(chal.files) ? chal.files : []
+        const ctf2Route = env
+          ? (ctf2Files.length ? 'hybrid' : 'remote')
+          : (ctf2Files.length ? 'local' : 'unresolved')
         const solveArgs = {
           mode: modeOk,
           name: chal.name || ctx2.name || '',
           url: env ? env.accessUrl || '' : '',
           text: [chal.description || '', envNote, submitHint].filter(Boolean),
-          attaches: chal.files.map((f) => String(f.id || f.name || '')).filter(Boolean),
+          attaches: [],
           category: chal.category || ctx2.category || '',
         }
         const candidate = flagCandidateRuleFromArgs(solveArgs)
@@ -5953,7 +6025,18 @@ async function registerCtfpilot(ctx, config = {}) {
           } catch { /* recall failure is non-fatal */ }
         }
 
-        const composed = solvePromptText(solveArgs, { body: solveArgs.text.join(' ').trim(), inputExternalized, recallText })
+        const composed = solvePromptText(solveArgs, {
+          body: solveArgs.text.join(' ').trim(), inputExternalized, recallText,
+          routeOverride: ctf2Route,
+          ctf2: {
+            challengeDir: String(chal.challengeDir || ''),
+            files: ctf2Files,
+            downloaded: chal.downloaded || [],
+            downloadErrors: chal.downloadErrors || [],
+            groundId: ctx2.groundId || '', challengeId: ctx2.challengeId || '',
+            source: ctx2.source,
+          },
+        })
         if (!agent || typeof agent.followup !== 'function') {
           return { kind: 'error', text: `无活动会话 agent，题面未能注入。请手动发送：\n${composed.text}` }
         }
