@@ -28,31 +28,32 @@ dsh-ctfpilot 是一个 **CTF 自动解题智能体**，部署在 DSH（DeepSeek 
 
 ## 四、核心价值 = LLM 推理解难题
 
-**这是产品的命根子。** fast path 探测器不是 LLM 的替代品，是 LLM 的**并行加速器**。
+**这是产品的命根子。** fast path 探测器不是 LLM 的替代品，是 LLM 的**探测工具**。
 
-### fast path 和 LLM 的关系：并行取快
+### fast path 和 LLM 的关系：LLM 用 fast path 快速探测
 
 ```
-一道题同时跑两条路：
-  ├─ fast path：LLM 先识别题型 → 针对性跑预写脚本（base64/XOR/PNG/RSA 等）→ 秒出 flag
-  └─ LLM deep path：LLM 假设循环推理 → 解 SSTI/SQLi/复杂 crypto 等难题
-  谁先出 flag 谁赢
+LLM 解题流程：
+  1. LLM 识别题型
+  2. LLM 调用 fast path 预写脚本快速探测漏洞方向（base64/XOR/PNG/RSA 等）
+  3. fast path 探测出方向 → LLM 根据方向推理利用 → 获取 flag
+  4. fast path 解不了的题（SSTI/SQLi/复杂 crypto）→ LLM 独立推理
 ```
 
-**关键认知**：fast path 不是"简单题走 fast path、难题走 LLM"的串行 fallback。fast path 是和 LLM **同时跑**的加速器——LLM 先识别题型，fast path 根据识别结果跑针对性脚本，两条路并行竞速。
+**关键认知**：fast path 不是独立解题通道，是 LLM 调用的探测工具。LLM 先识别题型，再用 fast path 脚本快速探测方向，探测出方向后 LLM 再推理利用。fast path 加速的是 LLM 的探测阶段，不是替代 LLM。
 
-| 题型 | fast path 做什么 | LLM 做什么 | 并行竞速 |
+| 题型 | fast path 做什么 | LLM 做什么 | 关系 |
 |---|---|---|---|
-| base64/XOR/caesar | 预写脚本秒解 | 也在推理 | fast path 赢 |
-| SSTI/SQLi/路径穿越 | web-oracle 探测引导方向 | LLM 推理利用 | 可能 LLM 赢 |
-| 复杂 crypto/逆向 | RSA 数值扫描等 | LLM 假设循环 | 可能 LLM 赢 |
-| 平台交互 | auto-bootstrap 封装 | — | fast path 赢 |
+| base64/XOR/caesar | 预写脚本秒出 flag | 调用 fast path | fast path 是 LLM 的工具 |
+| SSTI/SQLi/路径穿越 | web-oracle 探测引导方向 | LLM 根据方向推理利用 | fast path 探测，LLM 利用 |
+| 复杂 crypto/逆向 | RSA 数值扫描等 | LLM 假设循环 | fast path 辅助探测 |
+| 平台交互 | auto-bootstrap 封装 | — | fast path 封装平台调用 |
 
-**去掉 LLM = 产品只剩简单题 = 没有产品。** fast path 解不了 SSTI/SQLi/复杂 crypto，这些必须靠 LLM。
+**去掉 LLM = 产品没有大脑 = 没有产品。** fast path 是工具，LLM 是大脑。
 
 ## 五、效率优化的正确含义
 
-**不是"去掉 LLM"，是"让 fast path 和 LLM 并行竞速，谁快用谁"。**
+**不是"去掉 LLM"，是"让 LLM 用 fast path 快速探测，减少探测阶段耗时"。**
 
 | 优化方向 | 怎么做 | 预期 | 破坏产品吗 |
 |---|---|---|---|
@@ -154,7 +155,7 @@ drill（未解题成果档案）是精炼的素材来源：把未解题的补解
 ## 十三、不可破坏的产品底线
 
 1. **LLM 推理解难题是核心价值**——不能把 LLM 替换成确定性探测，web 题 fast path 解不了
-2. **fast path 是并行加速器，不是替代品**——fast path 和 LLM 同时跑，不是串行 fallback
+2. **fast path 是 LLM 的探测工具，不是替代品**——LLM 用 fast path 快速探测方向，不是 fast path 独立解题
 3. **现有解题流程不可破坏**——ctf2-solve-start / ctf-solve-start / ctf-drill-start 是业务流程
 4. **DSH 单会话单 agent**——不能创建新会话、不能并行多 agent
 5. **DSH 命令 input.hint 非空**——空 hint 导致 DSH 启动 crash
