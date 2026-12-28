@@ -2732,15 +2732,29 @@ async function registerCtfpilot(ctx, config = {}) {
       const title = String(args.title || '提交确认')
       // [ctf2] CTF2 自动解题闭环：armed 时直接 practice-submit 验证 flag，
       // 平台返回正解/错误即结果（替代用户试验 flag + 用户点已解出/未解出）。
-      const run = exec && solveRuns.get(exec.agent)
-      const c2 = run && run.ctf2
+      // armed 的判定 = 内存里的 solveRun 带 ctf2 上下文（ctf2-solve-start 启动）；
+      // run 已结束/会话重启时从持久化检查点恢复，避免"出了 flag 却只能人工确认"。
+      let run = exec && solveRuns.get(exec.agent)
+      let c2 = run && run.ctf2
+      let resumedFromCheckpoint = false
+      if (!c2) {
+        try {
+          const sid = exec && exec.agent ? solveAgentSessionId(exec.agent) : ''
+          const cp = sid ? readSolveCheckpoint(sid) : null
+          const cc = cp && cp.ctf2
+          if (cc && cp.origin === 'ctf2-start' && (
+            (cc.source !== 'competition' && cc.groundId && cc.challengeId) ||
+            (cc.source === 'competition' && cc.competitionId && cc.stageId && cc.challengeId))) {
+            c2 = cc
+            resumedFromCheckpoint = true
+          }
+        } catch { /* 检查点不可用：走人工确认分支 */ }
+      }
       const isPractice = c2 && c2.source !== 'competition' && c2.groundId && c2.challengeId
       const isCompetition = c2 && c2.source === 'competition' && c2.competitionId && c2.stageId && c2.challengeId
       if (isPractice || isCompetition) {
         try {
           const flagStr = String(args.flag || '')
-          // [ctf2] 防循环：同一 run 内提交同一 flag 超过 2 次 → 阻止重复提交，
-          // 强制 agent 停止换格式尝试，转而用不同方法解题。
           const runForSubmit = exec && solveRuns.get(exec.agent)
           const hist = runForSubmit ? (runForSubmit.submitHistory || []) : []
           const sameFlagCount = hist.filter(h => h.flag === flagStr).length
@@ -2755,14 +2769,10 @@ async function registerCtfpilot(ctx, config = {}) {
           const verdict = isPractice
             ? await ctf2PracticeSubmit(c2.groundId, c2.challengeId, String(args.flag || ''))
             : await ctf2CompetitionSubmit(c2.competitionId, c2.stageId, c2.challengeId, String(args.flag || ''))
-          // 记录提交历史（防循环）
           if (runForSubmit) {
             if (!runForSubmit.submitHistory) runForSubmit.submitHistory = []
             runForSubmit.submitHistory.push({ flag: String(args.flag || ''), ts: Date.now() })
           }
-          // 正解后 disarmSolveRun：终止 run → solveState 更新 → 客户端 solveBoard
-          // 广播 → refreshCtf2 → autoNextIfSolved 立即检测 solved_count 增长
-          // （不等 15s 轮询，2026-12-22 用户实锤"提交正确后等很久没反应"）。
           if (verdict.ok && verdict.correct && exec && exec.agent) {
             disarmSolveRun(exec.agent, 'writeup')
           }
@@ -2790,10 +2800,13 @@ async function registerCtfpilot(ctx, config = {}) {
       // 非 ctf2 模式：只登记 flag 候选，不落账本——落账由人工在「正在解题」
       // 面板点「已解出」触发（actSolved → recordConfirmedWin），与已解出/
       // 未解出按钮不冲突。卡片流程已废弃（2026-12-22）。
+      const reason = c2
+        ? 'ctf2 上下文不完整（缺 ground/challenge id），无法自动提交平台'
+        : '本会话没有 armed 的 CTF2 解题 run（ctf2-solve-start 未启动，或 run 已结束）'
       return {
         action: 'flag-candidate',
         title,
-        message: `Flag 候选已登记：${String(args.flag || '')}。请人工在「正在解题」面板确认已解出后落账。`,
+        message: `Flag 候选已登记：${String(args.flag || '')}。${reason}；propose_submit 无法自动提交平台，请人工在「正在解题」面板确认已解出后落账，或重新 /ctf2-solve-start 走自动提交。`,
       }
     },
     presentCall(args) {
@@ -4674,6 +4687,14 @@ async function registerCtfpilot(ctx, config = {}) {
       lastProgressSeq: Number.isSafeInteger(cp.lastProgressSeq) && cp.lastProgressSeq >= 0 ? cp.lastProgressSeq : 0,
       stopReason: String(cp.stopReason || '').slice(0, 500),
       updatedAt: String(cp.updatedAt || ''),
+      ctf2: cp.ctf2 && typeof cp.ctf2 === 'object' ? {
+        source: String(cp.ctf2.source || ''),
+        groundId: String(cp.ctf2.groundId || ''),
+        challengeId: String(cp.ctf2.challengeId || ''),
+        competitionId: String(cp.ctf2.competitionId || ''),
+        stageId: String(cp.ctf2.stageId || ''),
+        challengeName: String(cp.ctf2.challengeName || '').slice(0, 120),
+      } : undefined,
       lastAction: {
         tool: String(action.tool || '').slice(0, 80),
         callId: String(action.callId || '').slice(0, 120),
@@ -4711,6 +4732,14 @@ async function registerCtfpilot(ctx, config = {}) {
       name: String(run.name || ''),
       startedAt: run.startedAt || Date.now(),
       updatedAt: new Date().toISOString(),
+      ctf2: run.ctf2 && typeof run.ctf2 === 'object' ? {
+        source: String(run.ctf2.source || ''),
+        groundId: String(run.ctf2.groundId || ''),
+        challengeId: String(run.ctf2.challengeId || ''),
+        competitionId: String(run.ctf2.competitionId || ''),
+        stageId: String(run.ctf2.stageId || ''),
+        challengeName: String(run.ctf2.challengeName || '').slice(0, 120),
+      } : undefined,
       lastAction: run.lastAction,
       observationCount: run.observationCount,
       observationIndexPath: run.observationIndexPath,
