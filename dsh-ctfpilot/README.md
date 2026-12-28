@@ -4,7 +4,7 @@ CTF 自动解题智能体，部署在 DSH（DeepSeek Harness）桌面端。
 
 用户点"开始解题"→ 系统自动拉题、读题、起环境、解题、提交 flag、记录战绩。
 
-**产品核心价值 = LLM 推理解难题。** fast path 是 LLM 的并行加速器，不是替代品——两条路同时跑，谁先出 flag 谁赢。
+**产品核心价值 = LLM 推理解难题。** fast path 是 LLM 的探测工具——LLM 先识别题型，再用 fast path 预写脚本快速探测漏洞方向，探测出方向后 LLM 再推理利用。
 
 详细产品定位见 [docs/PRODUCT.md](docs/PRODUCT.md)。
 
@@ -80,7 +80,7 @@ dsh plugin --profile desktop add "file:<插件目录>"
 
 | 功能 | 说明 |
 |---|---|
-| **自动解题** | fast path + LLM 并行竞速，谁先出 flag 谁赢 |
+| **自动解题** | LLM 用 fast path 快速探测漏洞方向，再推理利用 |
 | **CTF2 平台直连** | auto-bootstrap 一次调用拉题+起环境+读题 |
 | **Web 探测收敛** | web-oracle 3 轮收敛替代 35 次盲试 |
 | **经验召回** | 渐进召回 + 负向召回 + 跨域召回 |
