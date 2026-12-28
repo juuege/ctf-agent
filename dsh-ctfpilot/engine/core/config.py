@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import sys
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -21,6 +22,21 @@ def load_config(config_path=None):
     if os.path.exists(config_path):
         with open(config_path, "r", encoding="utf-8") as f:
             cfg = json.load(f)
+    # untracked local overlay (secrets such as ctf2.token never live in the repo)
+    local_path = os.path.splitext(config_path)[0] + ".local.json"
+    if os.path.exists(local_path):
+        try:
+            with open(local_path, "r", encoding="utf-8") as f:
+                local = json.load(f) or {}
+            for k, v in local.items():
+                if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+                    merged = dict(cfg[k])
+                    merged.update(v)
+                    cfg[k] = merged
+                else:
+                    cfg[k] = v
+        except (OSError, ValueError) as e:
+            print("[config] config.local.json ignored: %s" % e, file=sys.stderr)
     # Safe defaults for anything missing
     cfg.setdefault("llm", {"backends": [], "mock_fallback": True})
     cfg.setdefault("sandbox", {})
