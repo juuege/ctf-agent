@@ -109,14 +109,23 @@ dsh plugin --profile desktop add "file:<插件目录>"
 
 ---
 
-## 环境工作流
+## 环境工作流（路径自动探测，换机器零配置）
 
-| 环境 | 路径 | 角色 |
+引擎目录解析顺序（`lib/index.js::resolveEngine`）：
+
+1. `cordis.patch.yml` 的 `engineDir`（留空 = 走自动探测；相对路径按插件目录解析，绝对路径仅本机调试用）
+2. 环境变量 `CTFPILOT_HOME`
+3. 插件随包 `engine/`（GitHub/npm 安装后的默认位置，随包携带代码 + 知识库数据）
+4. 仓库布局 `ctfpilot/`（克隆 ctf-agent 仓库时，engine 根即仓库根）
+
+| 环境 | 引擎位置 | 数据 |
 |---|---|---|
-| 开发 | workspace `engine/` + `lib/` | DSH profile engineDir 指向 workspace |
-| 生产 | DSH 插件目录 `engine/` + `lib/` | GitHub 上传，新机器自动探测 |
+| 开发 | workspace `engine/`（cordis.patch.yml engineDir 指向，或 `CTFPILOT_HOME`） | 本地 SQLite 账本 + writeups |
+| 生产 | 插件随包 `engine/`（自动探测） | 同一份账本的镜像；新机器从空账本起步 |
 
-工作流：改 workspace → 测试 → copy 到 DSH 插件目录 → 上传 GitHub。
+工作流：改 workspace → 测试 → 同步随包 `engine/` → 上传 GitHub。
+账本/经验库是机器本地的（`*.sqlite` 不进 git），每台机器各自积累；
+`dsh plugin add` / npm 安装后无需任何路径配置。
 
 ---
 
