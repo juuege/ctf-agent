@@ -1873,6 +1873,15 @@ def do_adjudicate_db(args, cfg):
                 "repair row %s's summary manually first"
                 % (_bad_err, row_id))
             return 2
+        # validate --field specs before any side effect (no stray backup on refusal)
+        block = {}
+        for kv in (getattr(args, "field", None) or []):
+            if "=" not in str(kv):
+                log("[error] adjudicate-db: --field expects key=value, "
+                    "got %r" % kv)
+                return 2
+            k, v = str(kv).split("=", 1)
+            block[k] = v
         # (1) WAL checkpoint(TRUNCATE): the backup must be a complete,
         #     self-consistent snapshot, not a main-file-plus-WAL pair
         conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
@@ -1885,14 +1894,6 @@ def do_adjudicate_db(args, cfg):
         with open(bpath, "rb") as f:
             bsha = hashlib.sha256(f.read()).hexdigest()
         # block content: same shape as the dir face; every value through the stdlib JSON encoder (repr-style escapes can never appear -- the rsi-066 / evolve-20261117-05 lesson)
-        block = {}
-        for kv in (getattr(args, "field", None) or []):
-            if "=" not in str(kv):
-                log("[error] adjudicate-db: --field expects key=value, "
-                    "got %r" % kv)
-                return 2
-            k, v = str(kv).split("=", 1)
-            block[k] = v
         block["true_status"] = true_status
         block["reason"] = reason
         block["original_solved"] = int(orig_solved or 0)
