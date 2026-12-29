@@ -66,3 +66,8 @@ yarn-error.log*
 # local dev artifacts
 package-lock.json
 ctfpilot/dsh-plugin/tests/
+
+# split store DBs (machine-local)
+**/memory/ledger.db*
+**/memory/knowledge.db*
+**/memory/*.pre-split-*

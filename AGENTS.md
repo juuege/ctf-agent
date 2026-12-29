@@ -29,3 +29,4 @@ dsh-ctfpilot：CTF 自动解题智能体（DSH 插件）。Python 引擎 + JS Ho
 - 知识库运维：`docs/KNOWLEDGE-OPS.md`
 - 架构梳理研究：`docs/RESEARCH-architecture-learning.md`
 - 知识召回逻辑与红线：`docs/RECALL.md`
+- 存储合约（四层模型）：`docs/STORES.md`
