@@ -42,11 +42,24 @@ dsh-ctfpilot/
 ├── client.js             浏览器面板（6 标签页）
 ├── cordis.patch.yml     DSH 插件挂载声明
 ├── package.json         插件清单
+├── workflows/           解题工作流脚本（ctf-solve-pipeline）
+├── tests/               面板回归测试（run_tests.cjs）
 └── docs/
-    ├── PRODUCT.md       产品定位文档
-    ├── AGENT-CONTROL.md Agent 控制面维护说明
-    └── KNOWLEDGE-OPS.md 知识库运维手册
+    ├── PRODUCT.md              产品定位文档（改代码前必读）
+    ├── AGENT-CONTROL.md        Agent 控制面维护说明
+    ├── KNOWLEDGE-OPS.md        知识库运维手册
+    ├── DETAIL.zh.md            版本变更明细（0.6.0→0.7.0）
+    └── RESEARCH-architecture-learning.md  架构梳理研究
 ```
+
+---
+
+## 导出（用户交付面）
+
+- **面板导出 CSV**：知识库界面「导出 CSV」——当前筛选结果导出为 Excel 可直接打开的 CSV（UTF-8 BOM）；
+- **看板导出 HTML**：`python ctfpilot.py dashboard --out CTFPilot-看板.html`——交互式 HTML 看板（战绩 / 经验卡 / 探测器），浏览器直接打开；
+- **数据 JSON**：`catalog` / `lesson-detail` / `learning-status` 输出 JSON，脚本可二次导出；
+- **题解**：writeup 为 Markdown 文件，`learn-writeup` 解析入库。
 
 ---
 
