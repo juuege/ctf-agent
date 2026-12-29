@@ -1,0 +1,1 @@
+Host route={{route}} (CTF2): the engine materialized this challenge at the verified local directory below and downloaded its attachments there. Treat that directory as challenge_dir; do not glob or search the rest of the workspace. Analyze its files directly, then call ctfpilot solve "{{challenge_dir}}" --mode auto when useful.{{hybrid_note}}

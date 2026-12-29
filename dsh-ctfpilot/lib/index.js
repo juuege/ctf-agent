@@ -378,6 +378,22 @@ function buildArgs(args, runId = '') {
 //#region engine resolution
 const pluginDir = path.dirname(fileURLToPath(import.meta.url))
 
+// ---- prompts/ decoupling (2026-12-28): all agent-facing protocol text lives in
+// prompts/<用途>/<名称>-v<N>.md with {{placeholders}}; code only renders + assembles.
+const PROMPTS_DIR = path.join(pluginDir, 'prompts')
+const promptCache = new Map()
+function loadPrompt(rel) {
+  if (promptCache.has(rel)) return promptCache.get(rel)
+  const file = path.join(PROMPTS_DIR, rel.endsWith('.md') ? rel : rel + '.md')
+  let text = ''
+  try { text = readFileSync(file, 'utf8') } catch { text = `<!-- missing prompt: ${rel} -->` }
+  promptCache.set(rel, text)
+  return text
+}
+function renderPrompt(rel, vars = {}) {
+  return loadPrompt(rel).replace(/\{\{(\w+)\}\}/g, (m, k) => String(vars[k] ?? m))
+}
+
 // 引擎发现顺序（2026-11-26 交付级整改：随包引擎优先，sibling 仅作开发兜底）：
 //   1) config.engineDir（显式；失效时大声告警后继续自动探测，不拦死面板）
 //   2) CTFPILOT_HOME 环境变量
@@ -1181,16 +1197,16 @@ function solvePhaseAtLeast(phase, minimum) {
 }
 
 function solveRouteInstruction(route, mode) {
-  if (route === 'local') {
-    return 'Host route=local: inspect only the attachment paths the user explicitly supplied. Verify that each supplied path maps to a real challenge directory before acting on it; run ctfpilot recall first, then ctfpilot solve <challenge_dir> --mode auto only on a directory whose mapping is verified. Never treat the current directory, the whole workspace, or a guessed directory as challenge_dir.'
+  const map = {
+    local: 'solve/route-local-v1.md',
+    remote: 'solve/route-remote-v1.md',
+    hybrid: 'solve/route-hybrid-v1.md',
+    unresolved: 'solve/route-unresolved-v1.md',
   }
-  if (route === 'remote') {
-    return `Host route=remote: this is a URL/authorized-target challenge. Never call local ctfpilot solve and never invent a challenge_dir. Use the retrieval/interaction tools this preset actually provides for bounded authorized inspection; if a required web capability is missing, report that limitation honestly${mode === 'quick' ? ' and suggest ctf-deep rather than silently switching presets' : '.'}`
-  }
-  if (route === 'hybrid') {
-    return 'Host route=hybrid: collect evidence from the supplied artifacts and the authorized remote target as separate streams, then correlate the conclusions. Local solve accepts only a verified challenge directory; never fabricate a directory to fit the engine.'
-  }
-  return 'Host route=unresolved: the explicit parameters are not enough to distinguish a local from a remote challenge. Do not scan the disk for a challenge; do whatever analysis the brief allows and state exactly which locator (attachment path or authorized URL/target) is still missing.'
+  const rel = map[route] || map.unresolved
+  return renderPrompt(rel, mode === 'quick'
+    ? { mode_note: ' and suggest ctf-deep rather than silently switching presets' }
+    : { mode_note: '.' })
 }
 
 /** CTF2 challenges: attachments are platform file ids, not local paths. The engine
@@ -1200,10 +1216,10 @@ function solveCtf2RouteInstruction(route, ctf2, mode) {
   const hasFiles = Array.isArray(ctf2 && ctf2.files) && ctf2.files.length > 0
   const hybridNote = route === 'hybrid' ? ' The authorized target URL is a separate evidence stream: correlate both.' : ''
   if (dir) {
-    return `Host route=${route} (CTF2): the engine materialized this challenge at the verified local directory below and downloaded its attachments there. Treat that directory as challenge_dir; do not glob or search the rest of the workspace. Analyze its files directly, then call ctfpilot solve "<challenge_dir>" --mode auto when useful.${hybridNote}`
+    return renderPrompt('solve/route-ctf2-materialized-v1.md', { route, challenge_dir: dir, hybrid_note: hybridNote })
   }
   if (hasFiles) {
-    return `Host route=${route} (CTF2): the attachments are CTF2 platform file ids, NOT local paths. Download them first with ctfpilot ctf2 practice-attachment --ground-id <ground-id> --challenge-id <challenge-id> --file-id <file-id> --as-json (a signed download URL), work in a dedicated subdirectory, and never treat unrelated files in the workspace as the challenge attachment.${hybridNote}`
+    return renderPrompt('solve/route-ctf2-download-v1.md', { route, hybrid_note: hybridNote })
   }
   return solveRouteInstruction(route, mode)
 }
@@ -1276,11 +1292,7 @@ function solvePromptText(args, options = {}) {
 
   // 解题策略指引（2026-12-23 死循环修复：58 次 glob 未收敛）
   lines.push('')
-  lines.push('## Solving Strategy')
-  lines.push('- Attachment/misc: analyze the attachment directly with Python (zip/archive: try zipfile, pyzipper, 7z; binary: try strings, binwalk; image: try stegsolve, exiftool). Do NOT glob/search the filesystem repeatedly — analyze the attachment itself.')
-  lines.push('- Web: fetch the target URL first, analyze the response, then probe parameters. Use browser or curl, not filesystem search.')
-  lines.push('- If you have made >3 tool calls without progress, STOP and change your approach. Do not repeat the same search pattern.')
-  lines.push('- After deriving the flag, call propose_submit with flag=<your-flag> to submit to the platform. Do NOT output the flag as plain text only.')
+  lines.push(renderPrompt('solve/strategy-v1.md'))
   return { mode, route, text: lines.join('\n') }
 }
 //#endregion
@@ -1336,35 +1348,17 @@ function parseDrillArgs(raw) {
  * 不再把历史 flag 放进提示词，也不再依赖独立练兵台账。
  */
 function buildDrillRequestText(list, args, engPrefix, archiveId = '', knowledgeDir = '') {
-  const lines = []
-  lines.push(`【未解题成果档案 · ${archiveId || '待建档'}】继续解以下 ${list.length} 道原题；产物是逐题解题记录、可复用知识与 writeup。`)
-  lines.push('')
-  lines.push(`引擎调用统一形态：${engPrefix} <子命令> [参数]`)
-  lines.push('题目清单（来自全库服务端筛选，不含历史 flag）：')
-  list.forEach((c, i) => {
-    lines.push(`${i + 1}. ${c.name}（分类：${c.cat || 'n/a'}；上次通道：${c.mode || 'n/a'}；原题目录：${c.dir_path || '(台账缺失)'}）`)
+  const listLines = list.map((c, i) =>
+    `${i + 1}. ${c.name}（分类：${c.cat || 'n/a'}；上次通道：${c.mode || 'n/a'}；原题目录：${c.dir_path || '(台账缺失)'}）`).join('\n')
+  const dirNote = args.dir ? `用户指定的题目根目录：${args.dir}（仅在清单原题目录缺失时用于按题名定位）` : ''
+  return renderPrompt('drill/request-v1.md', {
+    archive_id: archiveId || '待建档',
+    count: list.length,
+    eng_prefix: engPrefix,
+    challenge_list: listLines,
+    dir_note: dirNote,
+    knowledge_dir: knowledgeDir,
   })
-  lines.push('')
-  if (args.dir) lines.push(`用户指定的题目根目录：${args.dir}（仅在清单原题目录缺失时用于按题名定位）`)
-  lines.push('逐题串行执行，完成一题并上报档案后再处理下一题：')
-  lines.push('1) 原件：优先使用清单中的原题目录；缺失时才在用户指定根目录或本对话工作区内按题名查找。禁止全盘扫描。找不到就记录 missing。')
-  lines.push(`2) 续攻：先 ${engPrefix} recall --category "<分类>" --query "<题面信号>"，再 ${engPrefix} solve "<原题目录>" --mode auto --name "<题名>"。可结合真实工具继续分析；单题最多 10 分钟，禁止照搬其他题答案。`)
-  lines.push('3) 证据：只有引擎或本地确定性工具真实产出的 flag 才可作为本地解出；候选不等于平台已接受，禁止编造远程提交结果。未解出如实记录 failed。')
-  lines.push(`4) 知识与解题记录：已解题必须在共享知识源目录写完整题解（方法、关键命令、证据、可迁移信号、局限），目标文件 ${path.join(knowledgeDir, '<安全题名>.md')}，再执行：`)
-  lines.push(`   ${engPrefix} learn-writeup "<writeup真实路径>" --name "<题名>"；learn 会尝试自动重建，只有 rebuild pending 才补跑 ${engPrefix} rebuild-knowledge "${knowledgeDir}"`)
-  lines.push(`   然后 ${engPrefix} learning-status --name "<题名>" --writeup "<writeup真实路径>"；next_action=ready 才表示实战台账、文件、SQLite 经验与 cases 索引均完成。`)
-  lines.push('5) 每题都必须把产物写回档案（summary 用真实简要结论；已解题必须附已落盘 writeup，否则档案会拒绝“solved”上报）：')
-  lines.push(`   ${engPrefix} drill report --archive "${archiveId}" --name "<题名>" --result solved --summary "<知识与解题摘要>" --writeup "<writeup真实路径>"`)
-  lines.push(`   未解出：${engPrefix} drill report --archive "${archiveId}" --name "<题名>" --result failed --summary "<已排除路线、当前阻塞与下一步>"`)
-  lines.push(`   原件缺失：${engPrefix} drill report --archive "${archiveId}" --name "<题名>" --result missing --summary "<查找范围与缺失说明>"`)
-  lines.push('6) 每题完成即报一行：题名 | 本地结果 | 解题记录 | 知识/writeup | 未完成事项。')
-  lines.push('')
-  lines.push('全部题目处理后：')
-  lines.push(`- 不再无条件全量重建；只有 learn 明确返回 rebuild pending 时才对共享知识源目录补跑，并保留原始错误。`)
-  lines.push(`- 调用 ${engPrefix} drill finish --archive "${archiveId}" --note "<整体成果、失败原因与后续建议>"。`)
-  lines.push('- 最终输出成果表：已解出/未解出/原件缺失、新增知识数、writeup 清单、仍需人工处理的项目。')
-  lines.push('纪律：401/403 或凭据边界立即停；同一子目标连续失败 3 次就记录并换题；所有结论以真实工具输出为准。')
-  return lines.join('\n')
 }
 
 // 把一条插件消息注入 live agent 的会话：followup() 唤醒普通下一轮，
@@ -1673,30 +1667,18 @@ function buildToolRequestText(tool, verb, pm) {
   const cmdLine = action.blocked
     ? `自动通道不可用，请按以下指引处理：\n${action.guidance}`
     : `建议执行（PowerShell）：\n${action.line}`
-  const lines = [
-    `请在本机${zh} CTF 工具：${tool.name}（id：${tool.id}）。`,
-    '',
-    `本机通道实测：${channelLine}。`,
-    cmdLine,
-  ]
   const cands = Array.isArray(tool.paths) ? tool.paths.filter(Boolean) : []
-  if (cands.length) {
-    lines.push(
-      '',
-      `该工具常见安装位置（where.exe 未命中时逐个用绝对路径验证）：`,
-      ...cands.map((p) => `- ${p}`),
-    )
-  }
-  lines.push(
-    '',
-    '要求：',
-    `1) 如实执行并报告输出：失败不要盲目重试超过 2 次，把原始错误完整贴出。`,
-    `2) ${zh}完成后验证可用性：${tool.probe}${/where\.exe/i.test(tool.probe) ? '，能显示版本的话再跑一次版本命令' : '（python 生态，验证 import 即可）'}。`,
-    '3) 若验证时找不到命令（新装工具只写注册表 PATH，当前进程是旧快照）：改用上面列出的常见安装位置做绝对路径验证——绝对路径能执行即视为已装好、可用，如实汇报并建议用户把该目录加入 PATH 或重启 DSH；不要谎报失败。',
-    '4) 结束前做一次等效复检（where.exe / 绝对路径 / 版本命令任一命中即 ok），并汇报该工具的 ok 状态与结论。注意：/ctf-tools status 是 GUI 斜杠命令，会话内无法代跑、也不要尝试代跑；官方复检由用户在工具管理面板点「快检」完成。',
-    '5) 止损纪律：任一子目标连续失败 3 次即停，如实汇报后收尾；任何接口返回 401/403 或要求浏览器凭据都是设计认证边界——立即停止尝试、如实汇报，严禁寻找/复用/绕过认证凭据（不挖 cookie/token，不硬闯网关）。',
-  )
-  return lines.join('\n')
+  return renderPrompt('tools/install-one-v1.md', {
+    verb_zh: zh,
+    tool_name: tool.name,
+    tool_id: tool.id,
+    channel_line: channelLine,
+    cmd_line: cmdLine,
+    common_paths: cands.length
+      ? `\n该工具常见安装位置（where.exe 未命中时逐个用绝对路径验证）：\n${cands.map((p) => `- ${p}`).join('\n')}`
+      : '',
+    probe_line: `${tool.probe}${/where\.exe/i.test(tool.probe) ? '，能显示版本的话再跑一次版本命令' : '（python 生态，验证 import 即可）'}`,
+  })
 }
 /**
  * probe 输出消毒：剔除控制字符与 ANSI 转义序列，压缩空白，上限截断。
@@ -3861,22 +3843,13 @@ async function registerCtfpilot(ctx, config = {}) {
   function buildRedrillRequestText(statusBlob, workspaceDir) {
     const foldIdx = ((statusBlob.fold || 1) - 1)
     const slots = (statusBlob.slots || []).filter((s) => s.fold === foldIdx + 1)
-    const lines = []
-    lines.push('[Cross-Redrill Training · Closed-Book Exam]')
-    lines.push('')
-    lines.push(`You are re-solving historical challenges in closed-book mode (fold ${foldIdx + 1}/${statusBlob.folds}, ${slots.length} slots this fold). Challenges appear as slot codes — you do not know their original names. Challenge files live under ${workspaceDir} in this conversation workspace; directory names are the slot codes (S01, S02, ...), each containing a blind copy (engine artifacts stripped, flags redacted to [REDACTED]).`)
-    lines.push('')
-    lines.push('Your ONLY engine interface is the `redrill` tool (bare ctfpilot tools are disabled during the exam and calling them is rejected):')
-    lines.push('  - redrill { action: "begin", slot }: claim a challenge. Returns category, flag FORMAT (shape only, e.g. flag{...} — never the true value) and budget. Solving starts at begin.')
-    lines.push('  - redrill { action: "recall", category, query }: closed-book recall (knowledge of the exam challenges is physically filtered out; only cross-challenge techniques remain).')
-    lines.push('  - redrill { action: "fast-try", slot }: the engine fast path re-runs on the blind copy. BINGO auto-verifies and grants record --via fast eligibility; MISS means solve it yourself.')
-    lines.push('  - redrill { action: "hint", slot, level }: graded hint (level 1..3, higher leaks more, all audited).')
-    lines.push('  - redrill { action: "verify", slot, flag }: submit a candidate flag. Returns MATCH / MISMATCH only; the true value is never visible.')
-    lines.push('  - redrill { action: "record", slot, via }: score. via = fast | manual (both require an engine verify MATCH; fabricated credit is physically rejected) | fail | missing.')
-    lines.push('  - redrill { action: "fold-done" }: close the fold after every slot is recorded.')
-    lines.push('')
-    lines.push(`Slots this fold: ${slots.map((s) => `${s.slot} (${s.category}, state ${s.state})`).join(', ')}.`)
-    return lines.join('\n')
+    return renderPrompt('redrill/request-v1.md', {
+      fold: foldIdx + 1,
+      folds: statusBlob.folds,
+      slot_count: slots.length,
+      workspace_dir: workspaceDir,
+      slots: slots.map((s) => `${s.slot} (${s.category}, state ${s.state})`).join(', '),
+    })
   }
 
   registerCommand({
@@ -5218,31 +5191,20 @@ async function registerCtfpilot(ctx, config = {}) {
 
   // —— refine 协议文本：gen（知识工程师）/ ablate（ctf-quick 消融）/ eval（评价官）——
   function buildRefineGenText(trial, material) {
-    const lines = []
-    lines.push('【题库精炼 · 知识描述生成 · trial ' + trial.trial + '】')
-    lines.push('')
-    lines.push(`目标题：${trial.target}（分类 ${trial.category || 'misc'}，已解出）。`)
-    lines.push('材料（Host 已从目标题安全提取，不含引擎正解）：')
-    if (material.summary) lines.push(`- 本题台账摘要：${String(material.summary).slice(0, 4000)}`)
-    if (material.writeup_path) lines.push(`- 本题 writeup 原文（只读，绝对路径）：${material.writeup_path}`)
-    lines.push('- 只允许使用上述本题材料；不得搜索或读取其他题、生产知识库，也不得用 recall / solve / eval-suite 代替材料阅读。')
-    lines.push('- 材料不足以支撑可靠候选时，停止并明确报告缺口；不得借用其他题内容或用通用猜测凑齐字段。')
-    lines.push('')
-    lines.push('任务：产出 2~4 个候选知识描述（case 卡），供消融测试选出最优者进生产知识库。')
-    lines.push('每个候选的字段：signals / chain / pitfalls / transferable / variants / failure / gain / limits / carrier / attempts（全部非空、短而准——检索窗口有限，长描述会被截断）。')
-    lines.push('候选间必须有真实差异：direction 是思路方向标签（如「编码链指纹速攻」vs「密文统计侧写」），不同 direction 才有备选价值；同方向不同表达也算一个候选，但 direction 填同一个词。')
-    if (trial.user_prompt) {
-      lines.push('')
-      lines.push(`用户额外取向（不得覆盖材料边界与零正解纪律）：${trial.user_prompt}`)
-    }
-    lines.push('')
-    lines.push('完成后调用 ablation 工具一次性提交：')
-    lines.push(`  ablation { action: "submit-candidates", trial: "${trial.trial}", json: "<候选JSON数组字符串>" }`)
-    lines.push('json 参数本身是字符串，其内容形如：[{"direction":"…","name":"…","payload":{"signals":"…","chain":"…",…}}]，全部 10 个字段齐。')
-    lines.push('不要改用 json_payload / payload 等字段名，不要重复提交相同载荷。')
-    lines.push('引擎会 schema 校验：空字段或缺 direction 会被拒——按原始拒绝原因修正后再提交。')
-    lines.push('纪律：不修改任何生产文件；不运行解题；只在本 staging 语境工作。提交完成即收工。')
-    return lines.join('\n')
+    const materialLines = [
+      material.summary ? `- 本题台账摘要：${String(material.summary).slice(0, 4000)}` : '',
+      material.writeup_path ? `- 本题 writeup 原文（只读，绝对路径）：${material.writeup_path}` : '',
+    ].filter(Boolean).join('\n')
+    const userPromptLine = trial.user_prompt
+      ? `\n用户额外取向（不得覆盖材料边界与零正解纪律）：${trial.user_prompt}`
+      : ''
+    return renderPrompt('refine/gen-v1.md', {
+      trial: trial.trial,
+      target: trial.target,
+      category: trial.category || 'misc',
+      material_lines: materialLines,
+      user_prompt_line: userPromptLine,
+    })
   }
 
   function challengeInputManifest(root) {
@@ -5300,123 +5262,84 @@ async function registerCtfpilot(ctx, config = {}) {
   }
 
   function buildRefineAblateText(eb, job, trial, cat, dirPath, round, rounds) {
-    const lines = []
-    lines.push(`【题库精炼 · 消融测试 · trial ${trial} · 变体 ${job.vid}（${job.role === 'incumbent' ? '现役基准' : job.name}）· 第 ${round}/${rounds} 轮】`)
-    lines.push('')
-    lines.push('你运行在标准测试环境（ctf-quick 竞赛节奏）。本会话只做一件事：测量一个知识描述变体对解题的增益。')
-    lines.push('')
-    lines.push('步骤：')
-    lines.push('1. 固定本次运行的观测面与检索面（同一 trial 的冻结知识快照 + 本轮独立轨迹库）：')
-    if (job.trajectory_db) lines.push(`   PowerShell 里先执行：$env:CTFPILOT_DB = "${job.trajectory_db}"; $env:CTFPILOT_TRIAL_TAG = "${job.tag}"`)
-    else lines.push(`   旧档案兼容：$env:CTFPILOT_TRIAL_TAG = "${job.tag}"（本运行没有独立轨迹库，上报会标记 legacy-live）`)
-    lines.push(`   然后运行 \`${eb} recall --category ${cat} --query <从题面提取的信号词> --db "${job.kb}"\``)
-    lines.push('2. 解目标题（不要清除上述环境标记，否则成绩作废）：')
-    lines.push(`   \`${eb} solve "${dirPath}" --mode auto --name ${psLiteral(job.item)}\``)
-    lines.push('3. 上报（解没解出都要报）：')
-    lines.push(`   ablation { action: "report", trial: "${trial}", variant: "${job.vid}", round: ${round}, item: "${job.item}", correct: <0|1> }`)
-    lines.push('')
-    lines.push('规则：')
-    lines.push('- correct 只报你的自判；引擎会按台账正解物理复核 flag 并覆盖（虚报直接判 0）。')
-    lines.push('- 不读 writeup、不搜题解文本；recall 用变体库，不碰生产库。独立 CTFPILOT_DB 保证本轮轨迹不写入生产账本。')
-    lines.push('- 上述目标题路径是本轮独立干净副本；不得读取原目录或其他轮次的历史 `_ctfpilot_*` 结果。')
-    lines.push(`- Host 硬预算：最多 ${cfg.ablationCallBudget} 次非 report 工具调用；超限由 Host 真实执行物理复核上报并结束，不允许继续探索。`)
-    lines.push(`- Host 墙钟上限 ${cfg.ablationWallSeconds} 秒；单次模型请求最多 ${cfg.ablationMaxTokens} tokens。超时或 turn 无上报结束时会自动物理复核收尾。`)
-    lines.push('- 上报成功后 Host 结束当前 turn，不做其他事。')
-    return lines.join('\n')
+    const envSetup = job.trajectory_db
+      ? `   PowerShell 里先执行：$env:CTFPILOT_DB = "${job.trajectory_db}"; $env:CTFPILOT_TRIAL_TAG = "${job.tag}"`
+      : `   旧档案兼容：$env:CTFPILOT_TRIAL_TAG = "${job.tag}"（本运行没有独立轨迹库，上报会标记 legacy-live）`
+    return renderPrompt('refine/ablate-v1.md', {
+      trial,
+      variant: job.vid,
+      role: job.role === 'incumbent' ? '现役基准' : job.name,
+      round,
+      rounds,
+      env_setup: envSetup,
+      eb,
+      cat,
+      dir_path: dirPath,
+      item: psLiteral(job.item),
+      kb: job.kb,
+      ablation_call_budget: cfg.ablationCallBudget,
+      ablation_wall_seconds: cfg.ablationWallSeconds,
+      ablation_max_tokens: cfg.ablationMaxTokens,
+    })
   }
 
   function buildRefineEvalText(brief) {
-    const lines = []
-    lines.push(`【题库精炼 · 评价 · trial ${brief.trial}】`)
-    lines.push('')
-    lines.push('下面是同一道已解题的知识描述变体（含现役基准 v0）。逐个评价并各自提交，每个变体一次调用：')
-    lines.push(`  ablation { action: "eval-submit", trial: "${brief.trial}", variant: "<vid>", json: "{...}" }`)
-    lines.push('json 形如：{"verdict":"pass|concern|fail","score":0.0~1.0,"defects":["定位+理由",…],"complexity_note":"O(…)","note":"…"}')
-    lines.push('维度：① 正确性风险——会不会把快解 agent 带向错误答案；② 达标性——信号是否真比现役敏锐、链路是否更短；③ 复杂度——主操作（检索/判定）标 O(…)；④ 表达质量——抗截断、判断条件无歧义。')
-    lines.push('verdict=fail 是一票否决，只用于真正确性风险；风格不满用 concern。')
-    if (brief.user_prompt) lines.push(`用户对本轮精炼的原始指示（背景）：${brief.user_prompt}`)
-    lines.push('')
-    for (const v of brief.variants || []) {
-      lines.push(`=== ${v.vid}（${v.role === 'incumbent' ? '现役基准' : (v.direction || '候选')} / ${v.name}）===`)
-      lines.push(JSON.stringify(v.payload, null, 1))
-      lines.push('')
-    }
-    lines.push('全部变体各提交一次后收工。')
-    return lines.join('\n')
+    const variantBlocks = (brief.variants || []).map((v) => {
+      const head = `=== ${v.vid}（${v.role === 'incumbent' ? '现役基准' : (v.direction || '候选')} / ${v.name}）===`
+      return `${head}\n${JSON.stringify(v.payload, null, 1)}`
+    }).join('\n\n')
+    return renderPrompt('refine/eval-v1.md', {
+      trial: brief.trial,
+      user_prompt_line: brief.user_prompt ? `\n用户对本轮精炼的原始指示（背景）：${brief.user_prompt}` : '',
+      variant_blocks: variantBlocks,
+    })
   }
 
   // —— evolve 协议文本：gen（创造模式）/ eval（评价官）——
   function buildEvolveGenText(eb, brief, stagingDir) {
     const t = brief
-    const lines = []
-    lines.push(`【系统演进 · CTF创造模式 · trial ${t.trial} · 目标：${t.target}】`)
-    lines.push('')
-    lines.push(`演进对象：${t.target}。本插件万物皆可演进——你只改这一个目标，本轮产出 1 个候选变体。`)
-    lines.push('生产面（只读!）：')
-    for (const f of t.target_files || []) lines.push(`  - ${f}`)
-    lines.push(`staging 区（候选写这里，Host 已建好）：${stagingDir}`)
-    lines.push('')
-    lines.push('步骤：')
-    lines.push('1. 读上述生产文件现状（相对插件根 ' + t.plugins_root + ' 解析绝对路径）。')
-    lines.push('2. 理解目标与任务意图，产出 1 个候选变体：把改后的**完整文件**写进 staging 区（文件名与生产文件同名）。')
-    lines.push('3. 自检可运行：python 文件过 python -m py_compile；js 文件过 node --check；yml 确认真加载结构。')
-    lines.push('4. 登记：')
-    lines.push(`  ablation { action: "submit", trial: "${t.trial}", json: "{"intent":"…","expected_gain":"…","complexity_note":"O(…)","files":[{"rel":"<白名单相对路径>","staging":"<staging绝对路径>","summary":"一句话变更"}]}" }`)
-    if (t.user_prompt) {
-      lines.push('')
-      lines.push(`用户演进指令（本轮的唯一需求来源）：${t.user_prompt}`)
-    }
-    lines.push('')
-    lines.push('纪律：')
-    lines.push('- 只写 staging 区；生产位严禁写入——引擎负责 apply→评测→rollback，中途改生产等于破坏测量。')
-    lines.push('- rel 必须逐字命中上面的文件清单（白名单），其他路径一律被拒。')
-    lines.push('- 变更最小、聚焦机制级增益（更少步数/更少 token/更低复杂度/更快路径），拒绝cosmetic重写。')
-    lines.push('- 提交完成即收工；判优属于评价官，测速属于消融台。')
-    return lines.join('\n')
+    return renderPrompt('evolve/gen-v1.md', {
+      trial: t.trial,
+      target: t.target,
+      target_files: (t.target_files || []).map((f) => `  - ${f}`).join('\n'),
+      staging_dir: stagingDir,
+      plugins_root: t.plugins_root,
+      user_prompt_line: t.user_prompt ? `\n用户演进指令（本轮的唯一需求来源）：${t.user_prompt}` : '',
+    })
   }
 
   /** evolve 会话口径复测协议：变体已 apply 保持中（生产位临时=候选），
    * 在冻结题集（台账已解题，有正解可复核）上以 ctf-quick 节奏逐题测。 */
   function buildEvolveBenchText(eb, trial, vid, round, tag, freeze) {
-    const lines = []
-    lines.push(`【系统演进 · 会话口径消融 · trial ${trial} · 变体 ${vid} · 第 ${round} 轮】`)
-    lines.push('')
-    lines.push('候选 harness 变更当前已临时应用到生产位（测完引擎自动还原）。你运行在标准测试环境（ctf-quick），逐一测冻结题集：')
-    for (const it of freeze || []) {
-      lines.push(`【题 ${it.name}（${it.category}）】`)
-      lines.push(`  1. 解题前设标记（不设则成绩作废）：$env:CTFPILOT_TRIAL_TAG = "${tag}"`)
-      lines.push(`  2. 检索（生产库，本轮测的是 harness 变更，知识面不变）：\`${eb} recall --category ${it.category} --query <题面信号词>\``)
-      lines.push(`  3. 解题：\`${eb} solve "${it.dir_path}" --mode auto --name ${psLiteral(it.name)}\``)
-      lines.push(`  4. 上报：ablation { action: "report", trial: "${trial}", variant: "${vid}", round: ${round}, item: "${it.name}", correct: <0|1> }`)
-    }
-    if (!(freeze || []).length) {
-      lines.push('（本 trial 未设冻结题集——无需会话复测，直接收工，面板点「结束复测并还原」。）')
-    }
-    lines.push('')
-    lines.push('规则：不读 writeup/不搜题解；每题预算 8 次工具调用；全部上报后收工（release 由面板执行）。')
-    lines.push('引擎物理复核 flag 并聚合 tokens/steps；自报 correct 只作参考。')
-    return lines.join('\n')
+    const freezeBlocks = (freeze || []).map((it) => [
+      `【题 ${it.name}（${it.category}）】`,
+      `  1. 解题前设标记（不设则成绩作废）：$env:CTFPILOT_TRIAL_TAG = "${tag}"`,
+      `  2. 检索（生产库，本轮测的是 harness 变更，知识面不变）：\`${eb} recall --category ${it.category} --query <题面信号词>\``,
+      `  3. 解题：\`${eb} solve "${it.dir_path}" --mode auto --name ${psLiteral(it.name)}\``,
+      `  4. 上报：ablation { action: "report", trial: "${trial}", variant: "${vid}", round: ${round}, item: "${it.name}", correct: <0|1> }`,
+    ].join('\n')).join('\n')
+    const noFreezeNote = (freeze || []).length
+      ? ''
+      : '（本 trial 未设冻结题集——无需会话复测，直接收工，面板点「结束复测并还原」。）'
+    return renderPrompt('evolve/bench-v1.md', {
+      trial, vid, round,
+      freeze_blocks: freezeBlocks,
+      no_freeze_note: noFreezeNote,
+    })
   }
 
-  function buildEvolveEvalText(brief) {    const lines = []
-    lines.push(`【系统演进 · 评价 · trial ${brief.trial} · 目标 ${brief.target}】`)
-    lines.push('')
-    lines.push('评价对象是 harness/预设/插件自身的候选变更（diff 形态）。每个候选变体单独评价一次：')
-    lines.push(`  ablation { action: "eval-submit", trial: "${brief.trial}", variant: "<vid>", json: "{...}" }`)
-    lines.push('json 形如：{"verdict":"pass|concern|fail","score":0.0~1.0,"defects":["文件+定位+理由",…],"complexity_note":"O(…)","note":"…"}')
-    lines.push('对于每个候选：读它的 staging 文件（payload.files[].staging）并与生产同名文件（payload.files[].rel 相对插件根 ' + brief.plugins_root + '）对比。')
-    lines.push('维度：① 正确性风险——会不会引入 bug 功能/破坏既有能力（对照 incumbent）；② 达标性——是否真达成 intent 声称的改进；③ 复杂度——变更后的主导操作标 O(…)（用 complexity_note）；④ 可回滚性与变更卫生。')
-    lines.push('verdict=fail 是一票否决：仅当候选会导致错误行为/坏功能时使用。')
-    if (brief.user_prompt) lines.push(`用户演进指令（背景）：${brief.user_prompt}`)
-    lines.push('')
-    for (const v of brief.variants || []) {
-      if (v.role === 'incumbent') continue
-      lines.push(`=== 候选 ${v.vid}（${v.direction || v.name}）===`)
-      lines.push(JSON.stringify(v.payload, null, 1))
-      lines.push('')
-    }
-    lines.push('每个候选各提交一次后收工。')
-    return lines.join('\n')
+  function buildEvolveEvalText(brief) {
+    const variantBlocks = (brief.variants || []).filter((v) => v.role !== 'incumbent').map((v) => {
+      const head = `=== 候选 ${v.vid}（${v.direction || v.name}）===`
+      return `${head}\n${JSON.stringify(v.payload, null, 1)}`
+    }).join('\n\n')
+    return renderPrompt('evolve/eval-v1.md', {
+      trial: brief.trial,
+      target: brief.target,
+      plugins_root: brief.plugins_root,
+      user_prompt_line: brief.user_prompt ? `用户演进指令（背景）：${brief.user_prompt}` : '',
+      variant_blocks: variantBlocks,
+    })
   }
 
   async function refineRunSub(line) {

@@ -1,0 +1,1 @@
+Host route=remote: this is a URL/authorized-target challenge. Never call local ctfpilot solve and never invent a challenge_dir. Use the retrieval/interaction tools this preset actually provides for bounded authorized inspection; if a required web capability is missing, report that limitation honestly{{mode_note}}

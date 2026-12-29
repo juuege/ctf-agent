@@ -1,0 +1,1 @@
+Host route=unresolved: the explicit parameters are not enough to distinguish a local from a remote challenge. Do not scan the disk for a challenge; do whatever analysis the brief allows and state exactly which locator (attachment path or authorized URL/target) is still missing.

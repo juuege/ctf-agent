@@ -40,8 +40,18 @@ dsh-ctfpilot/
 │   ├── redrill.py        闭卷红队演练
 │   └── taxonomy.json     题型体系（数据驱动）
 ├── client.js             浏览器面板（6 标签页）
-├── cordis.patch.yml     DSH 插件挂载声明
+├── cordis.patch.yml     DSH 插件挂载声明（人格块由 scripts/gen-cordis.mjs 从 prompts/ 再生）
 ├── package.json         插件清单
+├── prompts/             全部 agent 提示词（解耦后的唯一真源）
+│   ├── personas/        人格：ctf-quick / ctf-deep / redrill / refine-gen / refine-eval / evolve-gen
+│   ├── solve/           解题注入：route 指令 ×6 + strategy
+│   ├── drill/           未解题成果档案请求
+│   ├── redrill/         闭卷演练请求
+│   ├── refine/          题库精炼：gen / ablate / eval
+│   ├── evolve/          万物演进：gen / bench / eval
+│   └── tools/           工具安装请求
+├── scripts/
+│   └── gen-cordis.mjs   从 prompts/personas/ 再生 cordis.patch.yml 人格块
 ├── workflows/           解题工作流脚本（ctf-solve-pipeline）
 ├── tests/               面板回归测试（run_tests.cjs）
 └── docs/
@@ -60,6 +70,16 @@ dsh-ctfpilot/
 - **看板导出 HTML**：`python ctfpilot.py dashboard --out CTFPilot-看板.html`——交互式 HTML 看板（战绩 / 经验卡 / 探测器），浏览器直接打开；
 - **数据 JSON**：`catalog` / `lesson-detail` / `learning-status` 输出 JSON，脚本可二次导出；
 - **题解**：writeup 为 Markdown 文件，`learn-writeup` 解析入库。
+
+---
+
+## 提示词解耦（prompts/）
+
+所有 agent 面向的协议文本都在 `prompts/<用途>/<名称>-v<N>.md`（`{{占位符}}` 由代码渲染）：
+
+- **改人格**：编辑 `prompts/personas/<name>-v1.md` → 跑 `node scripts/gen-cordis.mjs` 再生 `cordis.patch.yml`（DSH 人格块是声明式挂载，yml 为生成物）→ 重启 DSH；
+- **改协议**：编辑对应 `.md` → 重启 DSH（lib 运行时读文件，无需构建）；
+- **变体实验**：文件名带版本号（`-v2.md`），改 `lib/index.js` 里的 renderPrompt 路径即可 A/B。
 
 ---
 

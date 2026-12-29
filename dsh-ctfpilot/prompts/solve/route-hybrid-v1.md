@@ -1,0 +1,1 @@
+Host route=hybrid: collect evidence from the supplied artifacts and the authorized remote target as separate streams, then correlate the conclusions. Local solve accepts only a verified challenge directory; never fabricate a directory to fit the engine.
