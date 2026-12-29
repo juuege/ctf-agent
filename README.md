@@ -43,7 +43,8 @@ ctf-agent/
 | `AGENT-CONTROL.md` | Agent 控制面：预算/守卫/消融协议维护说明 |
 | `KNOWLEDGE-OPS.md` | 知识库运维：learn/rebuild/eval 手册 |
 | `DETAIL.zh.md` | 版本变更明细（0.6.0→0.7.0） |
-| `RESEARCH-architecture-learning.md` | 架构梳理研究（LLM Wiki / vibe learning 方法论） |
+| `RESEARCH-architecture-learning.md` | 架构梳理研究（LLM Wiki / vibe learning 方法论）
+| RECALL.md | 知识召回逻辑与 flag 打码红线 | |
 
 ## 导出（用户交付面）
 
