@@ -35,12 +35,22 @@ def _case_text(c):
     return " ".join(str(c.get(k) or "") for k in CASE_TEXT_KEYS)
 
 
+# 召回红线（2026-12-29 用户令）：召回永不返回 flag 答案——writeup 派生的
+# snippet/case 卡可能携带 flag{...} 原值，召回边界一律打码。
+FLAG_SHAPE_RE = re.compile(r"(?i)\b(flag|ctf|dasctf|ctfshow)\{[^}\s]{3,256}\}")
+
+
+def redact_flags(text):
+    """Replace flag-shaped values with <PREFIX>{[REDACTED]} (keeps the shape hint)."""
+    return FLAG_SHAPE_RE.sub(lambda m: "%s{[REDACTED]}" % m.group(1), str(text or ""))
+
+
 _CASE_TOK_CACHE = {}
 
 
 def case_tokens(c):
     """Token set of a case card, memoised per card object (text-guarded)."""
-    txt = _case_text(c)
+    txt = redact_flags(_case_text(c))
     hit = _CASE_TOK_CACHE.get(id(c))
     if hit is not None and hit[0] == txt:
         return hit[1]
@@ -250,14 +260,20 @@ def eval_retrieval(cases, writeups_dir, per_item=False):
 
 
 def rank_cases(cases, category, query_tokens, top_k=3):
-    """Score = signal overlap + category bonus; ties broken by recency."""
+    """Score = signal overlap + category bonus; ties broken by recency.
+    Returned cards are flag-redacted at the recall boundary."""
     scored = []
     for c in cases:
         overlap = len(query_tokens & case_tokens(c))
         cat_bonus = 3.0 if c.get("category") == category else 0.0
         scored.append((overlap + cat_bonus, -float(c.get("created") or 0), c))
     scored.sort(key=lambda x: (-x[0], x[1]))
-    top = [c for _s, _t, c in scored[:top_k]]
+    top = []
+    for _s, _t, c in scored[:top_k]:
+        clean = {}
+        for k, v in c.items():
+            clean[k] = redact_flags(v) if isinstance(v, str) else v
+        top.append(clean)
     return top
 
 

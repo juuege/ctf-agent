@@ -47,6 +47,15 @@ CREATE TABLE IF NOT EXISTS ctf2_sessions (
 );
 """
 
+def _redact(text):
+    """Recall red line: flags never leave the recall boundary."""
+    try:
+        from knowledge import redact_flags
+        return redact_flags(text)
+    except Exception:
+        return str(text or "")
+
+
 class TrajStore:
     def __init__(self, db_path, trial_tag=None):
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
@@ -262,8 +271,8 @@ class TrajStore:
                 continue
             seen.add(r[2])
             ids.append(r[0])
-            out.append({"category": r[1], "technique": r[2], "when_to_use": r[3],
-                        "snippet": r[4] or "", "tags": r[5] or "", "id": r[0]})
+            out.append({"category": r[1], "technique": r[2], "when_to_use": _redact(r[3]),
+                        "snippet": _redact(r[4]), "tags": _redact(r[5]), "id": r[0]})
             if len(out) >= top_k:
                 break
         now = time.time()
@@ -448,9 +457,9 @@ class TrajStore:
             seen.add(r[0])
             out.append({
                 'technique': r[0],
-                'when_to_use': r[1] or '',
+                'when_to_use': _redact(r[1] or ''),
                 'error_class': r[2] or '',
-                'detail': (r[3] or '')[:200],
+                'detail': _redact((r[3] or '')[:200]),
             })
             if len(out) >= top_k:
                 break
@@ -470,8 +479,8 @@ class TrajStore:
         if not rows:
             return []
         out = [{'id': r[0], 'category': r[1], 'technique': r[2],
-                'when_to_use': r[3] or '', 'snippet': r[4] or '',
-                'tags': r[5] or ''} for r in rows[:top_k]]
+                'when_to_use': _redact(r[3] or ''), 'snippet': _redact(r[4] or ''),
+                'tags': _redact(r[5] or '')} for r in rows[:top_k]]
         now = time.time()
         for item in out:
             self.conn.execute(
@@ -507,8 +516,8 @@ class TrajStore:
             seen.add(r[2])
             ids.append(r[0])
             out.append({'category': r[1], 'technique': r[2],
-                        'when_to_use': r[3], 'snippet': r[4] or '',
-                        'tags': r[5] or '', 'id': r[0]})
+                        'when_to_use': _redact(r[3]), 'snippet': _redact(r[4] or ''),
+                        'tags': _redact(r[5] or ''), 'id': r[0]})
             if len(out) >= top_k:
                 break
         now = time.time()

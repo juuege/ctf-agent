@@ -60,6 +60,7 @@ dsh-ctfpilot/
     ├── KNOWLEDGE-OPS.md        知识库运维手册
     ├── DETAIL.zh.md            版本变更明细（0.6.0→0.7.0）
     └── RESEARCH-architecture-learning.md  架构梳理研究
+    └── RECALL.md                 知识召回逻辑与 flag 打码红线
 ```
 
 ---
