@@ -7,7 +7,7 @@
 
 | 数据源 | 内容 | 是否含 flag |
 |---|---|---|
-| `lessons`（SQLite） | 技术卡：technique / when_to_use / snippet / tags / hit_count | snippet 可能含 writeup 原文 → **召回时打码** |
+| `lessons`（knowledge.db） | 技术卡：technique / when_to_use / snippet / tags / hit_count | snippet 可能含 writeup 原文 → **召回时打码** |
 | `cases.jsonl` | writeup 派生案例卡：signals / chain / pitfalls / transferable / variants / failure / gain / limits / carrier / attempts | 任何字段都可能带 flag → **召回时打码** |
 | `attempts` | 失败画像（recall_negative 用） | detail 可能含候选 → **召回时打码** |
 

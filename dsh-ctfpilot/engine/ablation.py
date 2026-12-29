@@ -866,7 +866,8 @@ def _load_traj(cfg=None, db_path=None):
 
 def _challenge_row(store, name):
     r = store.conn.execute(
-        "SELECT id, name, category, solved, flag, summary, dir_path"
+        "SELECT c.id, c.name, c.category, c.solved, ans.flag, c.summary, c.dir_path "
+            "FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id"
         " FROM challenges WHERE name=? AND COALESCE(mode,'')<>'learn'"
         " ORDER BY id DESC LIMIT 1", (name,)).fetchone()
     if not r:

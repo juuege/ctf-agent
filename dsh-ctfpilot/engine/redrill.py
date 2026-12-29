@@ -266,7 +266,8 @@ def do_plan(store, args):
         log("[redrill][error] campaign already active (finalize/abandon first)")
         return 2
     rows = store.conn.execute(
-        "SELECT name, category, dir_path, flag FROM challenges "
+        "SELECT c.name, c.category, c.dir_path, ans.flag FROM challenges c "
+            "LEFT JOIN answers ans ON ans.challenge_id=c.id "
         "WHERE solved=1 AND name NOT LIKE 'writeup:%%' AND flag IS NOT NULL "
         "AND flag != ''").fetchall()
     selected = {str(n or "").strip() for n in (getattr(args, "names", None) or [])
@@ -486,7 +487,8 @@ def do_fast_try(store, args):
         if e.code not in (0, 1):
             raise
     row = store.conn.execute(
-        "SELECT flag FROM challenges WHERE name=? ORDER BY id DESC LIMIT 1",
+        "SELECT ans.flag FROM answers ans JOIN challenges c ON c.id=ans.challenge_id "
+            "WHERE c.name=? ORDER BY ans.verified_at DESC LIMIT 1",
         (g["slot"],)).fetchone()
     hit = bool(row and row[0])
     if hit:

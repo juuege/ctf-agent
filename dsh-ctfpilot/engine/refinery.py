@@ -45,10 +45,10 @@ def catalog(cfg, query="", category="", status="all", mode="", kind="solve",
     try:
         base = M.LATEST_CTE + """
             , source AS (
-                SELECT ld.id, ld.name, ld.category, ld.solved, ld.flag,
+                SELECT ld.id, ld.name, ld.category, ld.solved, ans.flag,
                        ld.mode, ld.summary, ld.created_at, ld.ts_str,
                        k.kind, c.dir_path
-                FROM ledger ld JOIN rowkind k ON k.name=ld.name
+                FROM ledger ld LEFT JOIN answers ans ON ans.challenge_id=ld.id JOIN rowkind k ON k.name=ld.name
                 JOIN challenges c ON c.id=ld.id
             )
         """
@@ -247,7 +247,8 @@ def _validate_drill_solved(name, writeup, cfg=None):
     conn = sqlite3.connect(db)
     try:
         row = conn.execute(
-            "SELECT solved, flag FROM challenges WHERE name=? AND COALESCE(mode,'')<>'learn' "
+            "SELECT c.solved, ans.flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id "
+            "WHERE c.name=? AND COALESCE(c.mode,'')<>'learn' "
             "ORDER BY id DESC LIMIT 1", (name,)).fetchone()
         if not row or int(row[0] or 0) != 1 or not str(row[1] or "").strip():
             raise ValueError("该题没有引擎/人审确认的真实解题记录，拒绝 solved 归档")

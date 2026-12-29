@@ -20,7 +20,10 @@
       "powershell -c",
       "iwr "
     ],
-    "allowed_executables": ["python", "node"],
+    "allowed_executables": [
+      "python",
+      "node"
+    ],
     "shell_timeout_s": 60,
     "max_output_chars": 20000
   },
@@ -45,8 +48,9 @@
     "fastpath_time_limit_s": 60
   },
   "memory": {
-    "db_path": "memory/trajectories.sqlite",
-    "recall_top_k": 3
+    "db_path": "memory/ledger.db",
+    "recall_top_k": 3,
+    "knowledge_db_path": "memory/knowledge.db"
   },
   "ctf2": {
     "base_url": "https://ctf2.dasctf.com/api/open/v1/user",

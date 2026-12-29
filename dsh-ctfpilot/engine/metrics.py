@@ -16,9 +16,9 @@ WITH latest AS (
     FROM challenges GROUP BY name
 ),
 ledger AS (
-    SELECT c.id, c.name, c.category, c.solved, c.flag, c.mode, c.summary,
+    SELECT c.id, c.name, c.category, c.solved, ans.flag, c.mode, c.summary,
            c.created_at, datetime(c.created_at, 'unixepoch', 'localtime') AS ts_str
-    FROM challenges c JOIN latest l ON l.id = c.id
+    FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id JOIN latest l ON l.id = c.id
 ),
 rowkind AS (
     SELECT d.name,
@@ -46,6 +46,8 @@ def compute_metrics(db_path, knowledge=None, smoke=None):
     """Snapshot every dimension from one trajectory DB (+ optional knowledge /
     smoke context). Pure read: never writes anything."""
     conn = sqlite3.connect(db_path)
+    from memory.ledger import attach_knowledge
+    attach_knowledge(conn, db_path)
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(LATEST_CTE + """

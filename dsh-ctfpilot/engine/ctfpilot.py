@@ -508,11 +508,9 @@ def _recall_closed_book(_rd, st, store, cat, args, qtokens):
     """闭卷 recall: 过滤→打分→top20; 不打 recent challenges (防真名泄漏);
     不打 hit_count (考批统计不入生产热度; 见 do_recall 常规路径注释)。"""
     mx, excl, fpats = _rd.recall_filter(st)
-    rows = store.conn.execute(
-        "SELECT l.id, l.technique, l.when_to_use, l.snippet, l.tags, l.ts, "
-        "l.challenge_id, c.name FROM lessons l "
-        "LEFT JOIN challenges c ON c.id=l.challenge_id "
-        "WHERE l.category=? AND (l.snippet<>'' OR l.tags<>'')", (cat,)).fetchall()
+    rows = store.knowledge.conn.execute(
+        "SELECT id, technique, when_to_use, snippet, tags, ts, challenge_id "
+        "FROM lessons WHERE category=? AND (snippet<>'' OR tags<>'')", (cat,)).fetchall()
     vis, why = [], {}
     for r in rows:
         okv, w = _rd.lesson_visible_closed_book(
@@ -1302,6 +1300,8 @@ def build_dashboard_data(cfg):
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
 
     conn = sqlite3.connect(db_path)
+    from memory.ledger import attach_knowledge
+    attach_knowledge(conn, db_path)
     conn.row_factory = sqlite3.Row
 
     # 与 metrics.compute_metrics 共用唯一台账口径：同名题优先取最新真实 解题行，只有 learn 行的题才取最新 learn 行，避免后导入 writeup 覆盖 已解状态。轨迹事件不删，只在展示层聚合。
@@ -1321,8 +1321,9 @@ def build_dashboard_data(cfg):
     """).fetchall()
 
     chall_rows = conn.execute(latest_cte + """
-        SELECT ld.id, ld.name, ld.category, ld.solved, ld.flag, ld.mode, ld.ts_str, k.kind
+        SELECT ld.id, ld.name, ld.category, ld.solved, ans.flag, ld.mode, ld.ts_str, k.kind
         FROM ledger ld JOIN rowkind k ON k.name = ld.name
+        LEFT JOIN answers ans ON ans.challenge_id = ld.id
         ORDER BY ld.id DESC LIMIT 200
     """).fetchall()
 
@@ -1500,7 +1501,7 @@ def learning_status_data(name, writeup_path, cfg, ledger_flag=""):
     writeup_ok = os.path.isfile(writeup) and not os.path.islink(writeup)
 
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(
-        (cfg or {}).get("memory", {}).get("db_path", "memory/trajectories.sqlite"))
+        (cfg or {}).get("memory", {}).get("db_path", "memory/ledger.db"))
     ledger_ok = False
     lesson_count = 0
     tp = os.path.normcase(os.path.abspath(writeup))
@@ -1509,9 +1510,12 @@ def learning_status_data(name, writeup_path, cfg, ledger_flag=""):
         from urllib.request import pathname2url
         uri = "file:" + pathname2url(os.path.abspath(db_path)) + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True)
+        from memory.ledger import attach_knowledge
+        attach_knowledge(conn, db_path)
         try:
-            sql = "SELECT id, solved, flag FROM challenges WHERE name=? " \
-                  "AND COALESCE(mode,'')<>'learn'"
+            sql = ("SELECT c.id, c.solved, ans.flag FROM challenges c "
+                   "LEFT JOIN answers ans ON ans.challenge_id=c.id "
+                   "WHERE c.name=? AND COALESCE(c.mode,'')<>'learn'")
             real = conn.execute(sql + " ORDER BY id DESC LIMIT 1", [name]).fetchone()
             ledger_ok = bool(real and real[1] and
                              (not ledger_flag or real[2] == ledger_flag))
@@ -1857,9 +1861,15 @@ def do_adjudicate_db(args, cfg):
     # autocommit mode: the surgery below drives its own explicit single transaction (BEGIN IMMEDIATE ..
     conn = sqlite3.connect(db_path, isolation_level=None)
     try:
-        row = conn.execute(
-            "SELECT id, solved, flag, summary FROM challenges WHERE id=?",
-            (row_id,)).fetchone()
+        try:
+            row = conn.execute(
+                "SELECT c.id, c.solved, ans.flag, c.summary FROM challenges c "
+                "LEFT JOIN answers ans ON ans.challenge_id=c.id WHERE c.id=?",
+                (row_id,)).fetchone()
+        except sqlite3.OperationalError:
+            row = conn.execute(
+                "SELECT id, solved, flag, summary FROM challenges WHERE id=?",
+                (row_id,)).fetchone()
         if row is None:
             log("[error] adjudicate-db: no challenges row with id=%s" % row_id)
             return 2
@@ -1912,15 +1922,28 @@ def do_adjudicate_db(args, cfg):
             conn.execute("UPDATE challenges SET solved=? WHERE id=?",
                          (int(set_solved), row_id))
         if getattr(args, "set_flag", None) is not None:
-            conn.execute("UPDATE challenges SET flag=? WHERE id=?",
-                         (str(args.set_flag), row_id))
+            # answers is the controlled surface; legacy-shaped DBs (older
+            # selftest fixtures) may lack it — ensure before writing.
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS answers ("
+                "challenge_id INTEGER PRIMARY KEY, flag TEXT NOT NULL, "
+                "verified_at REAL, source TEXT DEFAULT '')")
+            conn.execute("INSERT OR REPLACE INTO answers(challenge_id, flag, "
+                         "verified_at, source) VALUES(?,?,?,?)",
+                         (row_id, str(args.set_flag), time.time(), "adjudicate-db"))
         conn.execute("UPDATE challenges SET summary=? WHERE id=?",
                      (new_summary, row_id))
         conn.execute("COMMIT")
         # (4) verify after commit: re-read the row, re-parse the block
-        row2 = conn.execute(
-            "SELECT solved, flag, summary FROM challenges WHERE id=?",
-            (row_id,)).fetchone()
+        try:
+            row2 = conn.execute(
+                "SELECT c.solved, ans.flag, c.summary FROM challenges c "
+                "LEFT JOIN answers ans ON ans.challenge_id=c.id WHERE c.id=?",
+                (row_id,)).fetchone()
+        except sqlite3.OperationalError:
+            row2 = conn.execute(
+                "SELECT solved, flag, summary FROM challenges WHERE id=?",
+                (row_id,)).fetchone()
         if row2 is None:
             log("[error] adjudicate-db: row %s vanished after commit; "
                 "pre-surgery backup kept at %s" % (row_id, bpath))
@@ -1966,6 +1989,8 @@ def do_challenge_detail(args, cfg):
     import datetime as _dt
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
     conn = sqlite3.connect(db_path)
+    from memory.ledger import attach_knowledge
+    attach_knowledge(conn, db_path)
     conn.row_factory = sqlite3.Row
 
     row = None
@@ -2057,6 +2082,8 @@ def do_lesson_detail(args, cfg):
     import datetime as _dt
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
     conn = sqlite3.connect(db_path)
+    from memory.ledger import attach_knowledge
+    attach_knowledge(conn, db_path)
     conn.row_factory = sqlite3.Row
     row = conn.execute("""
         SELECT l.id, l.category, l.technique, l.when_to_use, l.snippet, l.tags,

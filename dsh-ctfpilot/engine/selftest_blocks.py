@@ -313,7 +313,7 @@ try:
     assert rc_am == 0, "account-model must ingest a valid sidecar"
     am_store = TrajStore(tmp_db)
     row = am_store.conn.execute(
-        "SELECT mode, solved, flag, summary FROM challenges "
+        "SELECT mode, solved, flag, summary FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id "
         "WHERE name='am-chall' ORDER BY id DESC").fetchone()
     assert row and row[0] == "model-channel" and row[1] == 1 \
         and row[2] == "flag{am_test}", "model-channel row missing/malformed"
@@ -3722,9 +3722,9 @@ try:
     assert _replay_guard_suppress(_st42, _cid42, _nm42, _dir42, _fl42,
                                   _logs42.append, _prov42) is True
     _row42 = _st42.conn.execute(
-        "SELECT solved, flag FROM challenges WHERE id=?",
+        "SELECT solved, flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id WHERE id=?",
         (_cid42,)).fetchone()
-    assert _row42[0] == 0 and _row42[1] == "", _row42
+    assert _row42[0] == 0 and not _row42[1], _row42  # split schema: flag NULL when absent
     assert _prov42["status"] == "replay-suppressed" \
         and _prov42["replay_prior"] == _seed42, _prov42
     _att42 = _st42.conn.execute(
@@ -3744,7 +3744,7 @@ try:
                                   _prov42) is False
     _st42.finish_challenge(_cid42, True, _fl42b)
     _row42 = _st42.conn.execute(
-        "SELECT solved, flag FROM challenges WHERE id=?",
+        "SELECT solved, flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id WHERE id=?",
         (_cid42,)).fetchone()
     assert _row42[0] == 1 and _row42[1] == _fl42b, _row42
     # (C) adjudicated-away prior (solved flipped to 0) -> passes
@@ -3792,7 +3792,7 @@ try:
         assert "[result] SOLVED" in _stdout42a.getvalue()
         _con42 = _sq42.connect(os.environ["CTFPILOT_DB"])
         _rows42a = _con42.execute(
-            "SELECT id, solved, flag FROM challenges "
+            "SELECT id, solved, flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id "
             "ORDER BY id").fetchall()
         assert len(_rows42a) == 1 and _rows42a[0][1] == 1 \
             and _rows42a[0][2] == "flag{f4st_p4th_b64_w1n}", _rows42a
@@ -3837,7 +3837,7 @@ try:
             _trace42b
         _con42 = _sq42.connect(os.environ["CTFPILOT_DB"])
         _rows42b = _con42.execute(
-            "SELECT id, solved, flag FROM challenges "
+            "SELECT id, solved, flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id "
             "ORDER BY id").fetchall()
         assert len(_rows42b) == 2 and _rows42b[0][1] == 1 \
             and _rows42b[1][1] == 0 and _rows42b[1][2] == "", _rows42b
@@ -3855,7 +3855,7 @@ try:
         assert _rc42c == 0, _rc42c
         _con42 = _sq42.connect(os.environ["CTFPILOT_DB"])
         _rows42c = _con42.execute(
-            "SELECT id, solved, flag FROM challenges "
+            "SELECT id, solved, flag FROM challenges c LEFT JOIN answers ans ON ans.challenge_id=c.id "
             "ORDER BY id").fetchall()
         assert len(_rows42c) == 3 and _rows42c[2][1] == 1 \
             and _rows42c[2][2] == "flag{f4st_p4th_b64_w1n}", _rows42c

@@ -45,7 +45,8 @@ def load_config(config_path=None):
     cfg.setdefault("budget", {"max_deep_steps": 12,
                              "max_llm_calls_per_solve": 24,
                              "fastpath_time_limit_s": 60})
-    cfg.setdefault("memory", {"db_path": "memory/trajectories.sqlite",
+    cfg.setdefault("memory", {"db_path": "memory/ledger.db",
+                              "knowledge_db_path": "memory/knowledge.db",
                               "recall_top_k": 3})
     cfg.setdefault("ctf2", {"base_url": "https://ctf2.dasctf.com/api/open/v1/user",
                             "token_env": "CTF2_AGENT_TOKEN",

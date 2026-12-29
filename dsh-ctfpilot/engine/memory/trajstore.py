@@ -1,529 +1,175 @@
-"""Trajectory store (SQLite): every attempt, error and outcome is recorded so recall, fixations and metrics learn from real history."""
+"""Composite store facade (four-layer model, docs/STORES.md).
+
+TrajStore keeps the historical call surface (selftests / old call sites) while
+storage is split: LedgerStore (memory/ledger.db: challenges/attempts/answers/
+ctf2_sessions) + KnowledgeStore (memory/knowledge.db: lessons). Lessons-side
+methods delegate to the knowledge store; ledger-side to the ledger store.
+"""
 import json
 import os
-import sqlite3
 import time
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS challenges (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT, category TEXT, dir_path TEXT,
-    created_at REAL, solved INTEGER, flag TEXT,
-    mode TEXT, summary TEXT
-);
-CREATE TABLE IF NOT EXISTS attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    challenge_id INTEGER,
-    ts REAL, phase TEXT, detector TEXT, detail TEXT,
-    success INTEGER, flag TEXT, error_class TEXT, evidence TEXT,
-    cost_tokens INTEGER DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS lessons (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    challenge_id INTEGER, ts REAL,
-    category TEXT, technique TEXT, when_to_use TEXT, snippet TEXT
-);
-CREATE TABLE IF NOT EXISTS checkpoints (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    challenge_id INTEGER, source TEXT,
-    step_no INTEGER, description TEXT, done INTEGER, ts REAL
-);
-CREATE TABLE IF NOT EXISTS ctf2_sessions (
-    session_token TEXT PRIMARY KEY,
-    source TEXT,
-    ground_id TEXT,
-    challenge_id TEXT,
-    competition_id TEXT,
-    stage_id TEXT,
-    env_access_url TEXT,
-    env_remaining_s INTEGER DEFAULT 0,
-    env_active INTEGER DEFAULT 1,
-    challenge_name TEXT,
-    challenge_category TEXT,
-    challenge_description TEXT,
-    attachments TEXT,
-    created_at REAL,
-    updated_at REAL
-);
-"""
-
-def _redact(text):
-    """Recall red line: flags never leave the recall boundary."""
-    try:
-        from knowledge import redact_flags
-        return redact_flags(text)
-    except Exception:
-        return str(text or "")
+from memory.ledger import LedgerStore
+from memory.knowledge_store import KnowledgeStore
 
 
 class TrajStore:
-    def __init__(self, db_path, trial_tag=None):
-        os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
-        self.conn = sqlite3.connect(db_path)
-        # [ablation 2026-12-01] 消融运行的进程级轨迹标记：协议经 CTFPILOT_TRIAL_TAG 环境变量启动时给本进程全部 attempts 打标。
-        if trial_tag is None:
-            trial_tag = os.environ.get("CTFPILOT_TRIAL_TAG", "") or ""
-        self.trial_tag = str(trial_tag or "")
-        # evolve-20261116-14: WAL + synchronous=NORMAL removes the fsync from the per-row commit hot path.
-        try:
-            self.conn.execute("PRAGMA journal_mode=WAL")
-            self.conn.execute("PRAGMA synchronous=NORMAL")
-        except sqlite3.Error:
-            pass  # locked/read-only edge: legacy journal, still correct
-        self.conn.executescript(SCHEMA)
-        self._ensure_columns()
-        self.conn.commit()
+    def __init__(self, db_path, knowledge_path=None, trial_tag=None):
+        ledger_path = db_path
+        if knowledge_path is None:
+            knowledge_path = os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                                         "knowledge.db")
+        self.ledger = LedgerStore(ledger_path, trial_tag=trial_tag)
+        self.knowledge = KnowledgeStore(knowledge_path)
+        self.conn = self.ledger.conn      # legacy alias: ledger connection
+        self.kconn = self.knowledge.conn
+        self.trial_tag = self.ledger.trial_tag
 
-    def _ensure_columns(self):
-        """Idempotent migration: adds the lessons tags/hit_count/success_count/last_used and attempts cost_tokens/trial_tag columns when missing."""
-        cols = {r[1] for r in self.conn.execute("PRAGMA table_info(lessons)").fetchall()}
-        for col, ddl in (("tags", "TEXT DEFAULT ''"),
-                         ("hit_count", "INTEGER DEFAULT 0"),
-                         ("success_count", "INTEGER DEFAULT 0"),
-                         ("last_used", "REAL DEFAULT 0")):
-            if col not in cols:
-                self.conn.execute("ALTER TABLE lessons ADD COLUMN %s %s" % (col, ddl))
-        acols = {r[1] for r in self.conn.execute("PRAGMA table_info(attempts)").fetchall()}
-        if "cost_tokens" not in acols:
-            self.conn.execute(
-                "ALTER TABLE attempts ADD COLUMN cost_tokens INTEGER DEFAULT 0")
-        if "trial_tag" not in acols:
-            self.conn.execute(
-                "ALTER TABLE attempts ADD COLUMN trial_tag TEXT DEFAULT ''")
+    # ---------- ledger-side delegation ----------
+    def new_challenge(self, *a, **kw):
+        return self.ledger.new_challenge(*a, **kw)
 
-    # ---------- challenges ----------
-    def new_challenge(self, name, category, dir_path, mode, summary, commit=True):
-        cur = self.conn.execute(
-            "INSERT INTO challenges(name, category, dir_path, created_at, solved, mode, summary) "
-            "VALUES(?,?,?,?,0,?,?)",
-            (name, category, dir_path, time.time(), mode, summary))
-        if commit:
-            self.conn.commit()
-        return cur.lastrowid
-
-    def finish_challenge(self, cid, solved, flag, commit=True):
-        self.conn.execute("UPDATE challenges SET solved=?, flag=? WHERE id=?",
-                          (1 if solved else 0, flag or "", cid))
-        if commit:
-            self.conn.commit()
+    def finish_challenge(self, cid, solved, flag=None, commit=True):
+        return self.ledger.finish_challenge(cid, solved, flag, commit=commit)
 
     def prior_attempt(self, name):
-        """Latest prior record for this challenge name (solve-replay warn)."""
-        row = self.conn.execute(
-            "SELECT id, mode, solved, flag, created_at FROM challenges "
-            "WHERE name=? ORDER BY id DESC LIMIT 1", (name,)).fetchone()
-        if row is None:
-            return None
-        return {"id": row[0], "mode": row[1], "solved": row[2],
-                "flag": row[3], "when": row[4]}
+        return self.ledger.prior_attempt(name)
+
+    def answer(self, cid):
+        return self.ledger.answer(cid)
+
+    def all_answers(self):
+        return self.ledger.all_answers()
 
     def find_replay_prior(self, name, dir_path, flag, exclude_cid):
-        """[evolve-20261117-43 / rsi-114] Production replay-guard query: earliest already-credited row with the same (name, dir_path, flag)."""
-        if not flag:
-            return None
-        row = self.conn.execute(
-            "SELECT id FROM challenges "
-            "WHERE name=? AND dir_path=? AND solved=1 AND flag=? AND id<>? "
-            "ORDER BY id LIMIT 1",
-            (name, dir_path, flag, exclude_cid)).fetchone()
-        return row[0] if row else None
+        return self.ledger.find_replay_prior(name, dir_path, flag, exclude_cid)
 
-    # ---------- attempts ----------
-    def log_attempt(self, cid, phase, detector, detail, success, flag=None,
-                    error_class=None, evidence=None, cost_tokens=0,
-                    trial_tag=None, commit=True):
-        """cost_tokens: work-volume accounting for this attempt; trial_tag: ablation marker (None = process default)."""
-        tag = trial_tag if trial_tag is not None else self.trial_tag
-        self.conn.execute(
-            "INSERT INTO attempts(challenge_id, ts, phase, detector, detail, success, flag, error_class, evidence, cost_tokens, trial_tag) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (cid, time.time(), phase, detector, str(detail)[:2000],
-             1 if success else 0, flag or "", error_class or "",
-             (evidence or "")[:8000], int(cost_tokens or 0),
-             str(tag or "")[:60]))
-        if commit:
-            self.conn.commit()
+    def log_attempt(self, *a, **kw):
+        return self.ledger.log_attempt(*a, **kw)
 
     def retract_attempts_by_flag(self, cid, flag):
-        """Provenance retraction (raw-echo gate): mark rows that credited `flag` as failed."""
-        if not flag:
-            return 0
-        cur = self.conn.execute(
-            "UPDATE attempts SET success=0, flag='', error_class='semantic:raw-echo', "
-            "detail=detail||' [retracted:raw-echo]' "
-            "WHERE challenge_id=? AND flag=? AND success=1", (cid, flag))
-        self.conn.commit()
-        return cur.rowcount
+        return self.ledger.retract_attempts_by_flag(cid, flag)
 
-    # ---------- lessons ----------
-    @staticmethod
-    def _lesson_key(when_to_use):
-        """Source fingerprint: quoted name in when_to_use, else prefix."""
-        s = when_to_use or ""
-        i = s.find("'")
-        if i >= 0:
-            j = s.find("'", i + 1)
-            if j > i:
-                return s[i + 1:j][:80]
-        return s[:50]
+    def create_ctf2_session(self, *a, **kw):
+        return self.ledger.create_ctf2_session(*a, **kw)
 
-    def add_lesson(self, cid, category, technique, when_to_use, snippet, tags="", commit=True):
-        """Upsert by (category, technique, source): repeat solves refresh ts/evidence instead of appending duplicates."""
-        rows = self.conn.execute(
-            "SELECT id, when_to_use FROM lessons WHERE category=? AND technique=?",
-            (category, technique)).fetchall()
-        key = self._lesson_key(when_to_use)
-        hit = next((r[0] for r in rows if self._lesson_key(r[1]) == key), None)
-        if hit is not None:
-            self.conn.execute(
-                "UPDATE lessons SET challenge_id=?, ts=?, when_to_use=?, snippet=?, tags=? WHERE id=?",
-                (cid, time.time(), when_to_use, (snippet or "")[:6000], tags or "", hit))
-        else:
-            self.conn.execute(
-                "INSERT INTO lessons(challenge_id, ts, category, technique, when_to_use, snippet, tags) "
-                "VALUES(?,?,?,?,?,?,?)",
-                (cid, time.time(), category, technique, when_to_use,
-                 (snippet or "")[:6000], tags or ""))
-        if commit:
-            self.conn.commit()
+    def get_ctf2_session(self, token):
+        return self.ledger.get_ctf2_session(token)
 
-    def bump_success(self, category, technique, commit=True):
-        """A challenge was solved with this technique family: count it so the
-        fixation loop (经验第二次出现就该是工具) has a measurable trigger."""
-        self.conn.execute(
-            "UPDATE lessons SET success_count=COALESCE(success_count,0)+1 "
-            "WHERE category=? AND technique=?", (category, technique))
-        if commit:
-            self.conn.commit()
+    def update_ctf2_session_env(self, *a, **kw):
+        return self.ledger.update_ctf2_session_env(*a, **kw)
 
+    # ---------- knowledge-side delegation ----------
+    def add_lesson(self, *a, **kw):
+        return self.knowledge.add_lesson(*a, **kw)
+
+    def bump_success(self, *a, **kw):
+        return self.knowledge.bump_success(*a, **kw)
+
+    def bump_success_by_ids(self, ids):
+        return self.knowledge.bump_success_by_ids(ids)
+
+    def recall_lessons(self, *a, **kw):
+        return self.knowledge.recall_lessons(*a, **kw)
+
+    def recall_lessons_multi(self, *a, **kw):
+        return self.knowledge.recall_lessons_multi(*a, **kw)
+
+    def recall_cross_domain(self, *a, **kw):
+        return self.knowledge.recall_cross_domain(*a, **kw)
+
+    def recall_progressive(self, *a, **kw):
+        return self.knowledge.recall_progressive(*a, **kw)
+
+    def fixation_candidates(self, *a, **kw):
+        return self.knowledge.fixation_candidates(*a, **kw)
+
+    # ---------- composite (need both stores) ----------
     def record_confirmed_win(self, name, category, dir_path, mode, summary, flag):
-        """Atomically record one platform-confirmed win."""
         try:
-            self.conn.execute("BEGIN IMMEDIATE")
-            latest = self.conn.execute(
-                "SELECT id, solved, flag FROM challenges WHERE name=? "
+            self.ledger.conn.execute("BEGIN IMMEDIATE")
+            latest = self.ledger.conn.execute(
+                "SELECT id, solved FROM challenges WHERE name=? "
                 "AND COALESCE(mode,'')<>'learn' ORDER BY id DESC LIMIT 1",
                 (name,)).fetchone()
-            if latest and latest[1] == 1 and latest[2] == flag:
-                self.conn.commit()
-                return {"status": "already", "challenge_id": latest[0]}
-            cid = self.new_challenge(name, category, dir_path, mode or "manual",
-                                     (summary or "confirmed via human gate")[:500],
-                                     commit=False)
-            self.log_attempt(cid, "fast", "confirm-gate",
-                             "user-confirmed submission", True, flag, commit=False)
-            self.finish_challenge(cid, True, flag, commit=False)
-            self.add_lesson(cid, category, "confirm-gate",
-                            "worked on '%s' (human-confirmed flag)" % name, "",
-                            commit=False)
-            self.bump_success(category, "confirm-gate", commit=False)
-            self.conn.commit()
+            if latest and latest[1] == 1:
+                row = self.ledger.conn.execute(
+                    "SELECT flag FROM answers WHERE challenge_id=?", (latest[0],)).fetchone()
+                if row and row[0] == flag:
+                    self.ledger.conn.commit()
+                    return {"status": "already", "challenge_id": latest[0]}
+            cid = self.ledger.new_challenge(name, category, dir_path, mode or "manual",
+                                            (summary or "confirmed via human gate")[:500],
+                                            commit=False)
+            self.ledger.log_attempt(cid, "fast", "confirm-gate", "user-confirmed submission",
+                                   True, flag, commit=False)
+            self.ledger.finish_challenge(cid, True, flag, commit=False)
+            self.knowledge.add_lesson(cid, category, "confirm-gate",
+                                     "worked on '%s' (human-confirmed flag)" % name, "", commit=False)
+            self.knowledge.bump_success(category, "confirm-gate", commit=False)
+            self.ledger.conn.commit()
             return {"status": "recorded", "challenge_id": cid}
         except Exception:
-            if self.conn.in_transaction:
-                self.conn.rollback()
+            if self.ledger.conn.in_transaction:
+                self.ledger.conn.rollback()
             raise
 
-    def bump_success_by_ids(self, lesson_ids):
-        """Recall-effectiveness accounting: bump success_count for recalled case-card lessons."""
-        ids = [int(i) for i in (lesson_ids or []) if i]
-        if not ids:
-            return 0
-        q = ("UPDATE lessons SET success_count=COALESCE(success_count,0)+1 "
-             "WHERE id IN (%s) AND technique LIKE 'case:%%'" % ",".join("?" * len(ids)))
-        cur = self.conn.execute(q, ids)
-        self.conn.commit()
-        return cur.rowcount
-
-    def recall_lessons(self, category, top_k=3, query_tokens=None):
-        """Writeup-quality lessons only (snippet or tags non-empty), ranked by token overlap when query_tokens are given."""
-        return self._recall_impl([category], top_k, query_tokens)
-
-    def recall_lessons_multi(self, categories, top_k=3, query_tokens=None):
-        """Domain-level recall: one call over ALL categories of a taxonomy domain (same scoring as recall_lessons)."""
-        cats = [c for c in (categories or []) if c]
-        if not cats:
-            return []
-        return self._recall_impl(cats, top_k, query_tokens)
-
-    def _recall_impl(self, categories, top_k, query_tokens):
-        rows = self.conn.execute(
-            "SELECT id, category, technique, when_to_use, snippet, tags, ts "
-            "FROM lessons WHERE category IN (%s) AND (snippet<>'' OR tags<>'')"
-            % ",".join("?" * len(categories)),
-            tuple(categories)).fetchall()
-        if query_tokens:
-            try:
-                from knowledge import tokenize
-
-                def _score(r):
-                    txt = "%s %s %s" % (r[3] or "", r[4] or "", r[5] or "")
-                    return len(query_tokens & tokenize(txt))
-                # ts 可能为 NULL（未带时间戳的 lessons 行）——兜底 0，避免 -None 崩。
-                rows = sorted(rows, key=lambda r: (-_score(r), -(r[6] or 0)))
-            except ImportError:
-                rows = sorted(rows, key=lambda r: -(r[6] or 0))
-        else:
-            rows = sorted(rows, key=lambda r: -(r[6] or 0))
-        seen, out, ids = set(), [], []
-        for r in rows:
-            if r[2] in seen:
-                continue
-            seen.add(r[2])
-            ids.append(r[0])
-            out.append({"category": r[1], "technique": r[2], "when_to_use": _redact(r[3]),
-                        "snippet": _redact(r[4]), "tags": _redact(r[5]), "id": r[0]})
-            if len(out) >= top_k:
-                break
-        now = time.time()
-        for i in ids:
-            self.conn.execute(
-                "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+1, last_used=? "
-                "WHERE id=?", (now, i))
-        self.conn.commit()
-        return out
-
-    def fixation_candidates(self, min_count=3):
-        """Techniques whose recall-hits + solve-successes reached min_count."""
-        rows = self.conn.execute(
-            "SELECT category, technique, SUM(COALESCE(hit_count,0)), "
-            "SUM(COALESCE(success_count,0)), COUNT(*), MAX(ts) "
-            "FROM lessons GROUP BY category, technique "
-            "HAVING SUM(COALESCE(hit_count,0))+SUM(COALESCE(success_count,0)) >= ? "
-            "ORDER BY SUM(COALESCE(hit_count,0))+SUM(COALESCE(success_count,0)) DESC",
-            (min_count,)).fetchall()
-        return [{"category": r[0], "technique": r[1], "hits": r[2] or 0,
-                 "successes": r[3] or 0, "rows": r[4], "last_ts": r[5]}
-                for r in rows]
-
-    # ---------- checkpoints ----------
-    def add_checkpoints(self, cid, source, descriptions):
-        for i, d in enumerate(descriptions):
-            self.conn.execute(
-                "INSERT INTO checkpoints(challenge_id, source, step_no, description, done, ts) "
-                "VALUES(?,?,?,?,0,?)", (cid, source, i + 1, d, time.time()))
-        self.conn.commit()
-
-    def get_checkpoints(self, cid):
-        cur = self.conn.execute(
-            "SELECT step_no, description FROM checkpoints WHERE challenge_id=? ORDER BY step_no", (cid,))
-        return cur.fetchall()
-
-    # ---------- recall for planner ----------
-    def recall_similar(self, category, keyword_tokens, top_k=3):
-        """Challenges in same category, solved ones first; matched name/evidence boosted."""
-        rows = self.conn.execute(
-            "SELECT id, name, category, solved, flag, summary FROM challenges "
-            "WHERE category=? ORDER BY solved DESC, created_at DESC LIMIT 30",
-            (category,)).fetchall()
-        scored = []
-        for r in rows:
-            cid, name, cat, solved, flag, summary = r
-            hay = (name + " " + (summary or "")).lower()
-            score = sum(1 for t in keyword_tokens if t and t.lower() in hay)
-            scored.append((score + (2 if solved else 0), r))
-        scored.sort(key=lambda x: -x[0])
-        out = []
-        for _s, r in scored[:top_k]:
-            out.append({"id": r[0], "name": r[1], "solved": bool(r[3])})
-        return out
-
-    def recent_attempts_digest(self, cid, limit=40):
-        rows = self.conn.execute(
-            "SELECT phase, detector, detail, success FROM attempts "
-            "WHERE challenge_id=? ORDER BY id LIMIT ?", (cid, limit)).fetchall()
-        return [{"phase": r[0], "detector": r[1], "detail": r[2], "success": bool(r[3])}
-                for r in rows]
-
-    def error_breakdown(self):
-        """Failure profile for `stats`: attempts grouped by the v2 error class."""
-        rows = self.conn.execute(
-            "SELECT error_class, COUNT(*), SUM(success) FROM attempts "
-            "WHERE error_class<>'' GROUP BY error_class ORDER BY COUNT(*) DESC"
-        ).fetchall()
-        return {r[0]: {"count": r[1], "success": r[2] or 0} for r in rows}
-
-    def cost_stats(self):
-        """Cost axis for the solve-mode ledger (learn imports excluded), from attempts.cost_tokens."""
-        rows = self.conn.execute("""
-            SELECT COUNT(DISTINCT c.id), SUM(a.cost_tokens), COUNT(*)
-            FROM attempts a JOIN challenges c ON a.challenge_id = c.id
-            WHERE COALESCE(c.mode, '') <> 'learn' AND c.solved = 1
-        """).fetchone()
-        solved_n, tokens_all, att_n = rows[0] or 0, rows[1] or 0, rows[2] or 0
-        zero = self.conn.execute("""
-            SELECT COUNT(*) FROM (
-                SELECT c.id, SUM(COALESCE(a.cost_tokens,0)) AS t
-                FROM challenges c LEFT JOIN attempts a
-                  ON a.challenge_id = c.id
-                WHERE COALESCE(c.mode, '') <> 'learn' AND c.solved = 1
-                GROUP BY c.id HAVING t = 0
-            )
-        """).fetchone()[0]
-        return {"solved": solved_n,
-                "cost_tokens_total": int(tokens_all),
-                "cost_per_solve": round(tokens_all / solved_n, 1) if solved_n else None,
-                "attempts_on_solved": att_n,
-                "attempts_per_solve": round(att_n / solved_n, 2) if solved_n else None,
-                "zero_cost_solved": zero}
-
-    def stats(self):
-        ch = self.conn.execute("SELECT COUNT(*), SUM(solved) FROM challenges").fetchone()
-        at = self.conn.execute("SELECT COUNT(*) FROM attempts").fetchone()
-        ls = self.conn.execute("SELECT COUNT(*) FROM lessons").fetchone()
-        return {"challenges": ch[0] or 0, "solved": ch[1] or 0,
-                "attempts": at[0] or 0, "lessons": ls[0] or 0,
-                "error_breakdown": self.error_breakdown(),
-                "cost": self.cost_stats()}
-
-    # ---------- CTF2 session handle (v0.8.0) ----------
-    def create_ctf2_session(self, source, ground_id='', challenge_id='',
-                            competition_id='', stage_id='', challenge_name='',
-                            challenge_category='', challenge_description='',
-                            attachments='', env_access_url='', env_remaining_s=0,
-                            env_active=1, commit=True):
-        """Create a platform session handle. Returns the session_token."""
-        import secrets as _sec
-        token = _sec.token_hex(16)
-        self.conn.execute(
-            "INSERT INTO ctf2_sessions(session_token, source, ground_id, "
-            "challenge_id, competition_id, stage_id, env_access_url, "
-            "env_remaining_s, env_active, challenge_name, challenge_category, "
-            "challenge_description, attachments, created_at, updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-            (token, source, ground_id, challenge_id, competition_id, stage_id,
-             env_access_url, env_remaining_s, 1 if env_active else 0,
-             challenge_name, challenge_category, challenge_description,
-             attachments, time.time(), time.time()))
-        if commit:
-            self.conn.commit()
-        return token
-
-    def get_ctf2_session(self, token, commit=False):
-        """Look up a session by token. Returns dict or None."""
-        row = self.conn.execute(
-            "SELECT session_token, source, ground_id, challenge_id, "
-            "competition_id, stage_id, env_access_url, env_remaining_s, "
-            "env_active, challenge_name, challenge_category, "
-            "challenge_description, attachments, created_at, updated_at "
-            "FROM ctf2_sessions WHERE session_token=?", (token,)).fetchone()
-        if row is None:
-            return None
-        cols = ('session_token', 'source', 'ground_id', 'challenge_id',
-                'competition_id', 'stage_id', 'env_access_url',
-                'env_remaining_s', 'env_active', 'challenge_name',
-                'challenge_category', 'challenge_description', 'attachments',
-                'created_at', 'updated_at')
-        d = dict(zip(cols, row))
-        d['env_active'] = bool(d['env_active'])
-        return d
-
-    def update_ctf2_session_env(self, token, access_url='', remaining_s=0,
-                                 active=None, commit=True):
-        """Update environment state for a session."""
-        sets = []
-        vals = []
-        if access_url:
-            sets.append('env_access_url=?')
-            vals.append(access_url)
-        sets.append('env_remaining_s=?')
-        vals.append(int(remaining_s or 0))
-        if active is not None:
-            sets.append('env_active=?')
-            vals.append(1 if active else 0)
-        sets.append('updated_at=?')
-        vals.append(time.time())
-        vals.append(token)
-        self.conn.execute(
-            "UPDATE ctf2_sessions SET %s WHERE session_token=?" % ','.join(sets),
-            vals)
-        if commit:
-            self.conn.commit()
-
-    # ---------- enhanced recall (v0.8.0) ----------
     def recall_negative(self, category, top_k=3):
-        """Negative recall: return techniques that FAILED on similar challenges."""
-        rows = self.conn.execute(
-            "SELECT DISTINCT l.technique, l.when_to_use, a.error_class, a.detail "
-            "FROM lessons l JOIN attempts a ON l.challenge_id = a.challenge_id "
+        """Failed techniques for this category — attempts (ledger) joined with
+        lessons (knowledge) via challenge_id (two stores)."""
+        rows = self.ledger.conn.execute(
+            "SELECT a.challenge_id, a.error_class, a.detail, a.ts "
+            "FROM attempts a JOIN challenges c ON a.challenge_id = c.id "
             "WHERE a.success = 0 AND a.error_class IS NOT NULL AND a.error_class <> '' "
-            "AND l.category = ? "
+            "AND c.category = ? "
             "ORDER BY a.ts DESC LIMIT ?",
-            (category, top_k * 2)).fetchall()
+            (category, top_k * 5)).fetchall()
         seen, out = set(), []
-        for r in rows:
-            if r[0] in seen:
+        for challenge_id, error_class, detail, _ts in rows:
+            lesson = self.knowledge.conn.execute(
+                "SELECT technique, when_to_use FROM lessons WHERE challenge_id=? "
+                "ORDER BY ts DESC LIMIT 1", (challenge_id,)).fetchone()
+            if not lesson:
                 continue
-            seen.add(r[0])
+            technique, when_to_use = lesson[0], lesson[1] or ''
+            if technique in seen:
+                continue
+            seen.add(technique)
             out.append({
-                'technique': r[0],
-                'when_to_use': _redact(r[1] or ''),
-                'error_class': r[2] or '',
-                'detail': _redact((r[3] or '')[:200]),
+                'technique': technique,
+                'when_to_use': self.knowledge._redact(when_to_use),
+                'error_class': error_class or '',
+                'detail': self.knowledge._redact((detail or '')[:200]),
             })
             if len(out) >= top_k:
                 break
         return out
 
-    def recall_cross_domain(self, categories, top_k=3):
-        """Cross-domain recall: fallback lessons from related categories when the primary domain is empty."""
-        cats = [c for c in (categories or []) if c]
-        if not cats:
-            return []
-        placeholders = ','.join('?' * len(cats))
-        rows = self.conn.execute(
-            "SELECT id, category, technique, when_to_use, snippet, tags "
-            "FROM lessons WHERE category IN (%s) AND (snippet<>'' OR tags<>'') "
-            % placeholders,
-            tuple(cats)).fetchall()
-        if not rows:
-            return []
-        out = [{'id': r[0], 'category': r[1], 'technique': r[2],
-                'when_to_use': _redact(r[3] or ''), 'snippet': _redact(r[4] or ''),
-                'tags': _redact(r[5] or '')} for r in rows[:top_k]]
-        now = time.time()
-        for item in out:
-            self.conn.execute(
-                "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+1, "
-                "last_used=? WHERE id=?", (now, item['id']))
-        self.conn.commit()
-        return out
+    def error_breakdown(self, limit=12):
+        rows = self.ledger.conn.execute(
+            "SELECT error_class, COUNT(*) FROM attempts "
+            "WHERE success = 0 AND error_class IS NOT NULL AND error_class <> '' "
+            "GROUP BY error_class ORDER BY COUNT(*) DESC LIMIT ?", (limit,)).fetchall()
+        return [{"error_class": r[0], "count": r[1]} for r in rows]
 
-    def recall_progressive(self, category, query_tokens=None, round_num=1,
-                           top_k=5):
-        """Progressive recall: round 1 gives broad hints, round 2+ narrows by prior progress tokens."""
-        rows = self.conn.execute(
-            "SELECT id, category, technique, when_to_use, snippet, tags, ts "
-            "FROM lessons WHERE category=? AND (snippet<>'' OR tags<>'') "
-            "ORDER BY ts DESC LIMIT 50", (category,)).fetchall()
-        if not rows:
-            return []
-        if round_num <= 1 or not query_tokens:
-            rows = sorted(rows, key=lambda r: -(r[6] or 0))
-        else:
-            try:
-                from knowledge import tokenize
-                def _score(r):
-                    txt = "%s %s %s" % (r[3] or '', r[4] or '', r[5] or '')
-                    return len(query_tokens & tokenize(txt))
-                rows = sorted(rows, key=lambda r: (-_score(r), -(r[6] or 0)))
-            except ImportError:
-                rows = sorted(rows, key=lambda r: -(r[6] or 0))
-        seen, out, ids = set(), [], []
-        for r in rows:
-            if r[2] in seen:
-                continue
-            seen.add(r[2])
-            ids.append(r[0])
-            out.append({'category': r[1], 'technique': r[2],
-                        'when_to_use': _redact(r[3]), 'snippet': _redact(r[4] or ''),
-                        'tags': _redact(r[5] or ''), 'id': r[0]})
-            if len(out) >= top_k:
-                break
-        now = time.time()
-        for i in ids:
-            self.conn.execute(
-                "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+1, "
-                "last_used=? WHERE id=?", (now, i))
-        self.conn.commit()
-        return out
+    def cost_stats(self):
+        """Cost axis for the solve-mode ledger (learn imports excluded)."""
+        conn = self.ledger.conn
+        solved = conn.execute(
+            "SELECT COUNT(DISTINCT challenge_id) FROM attempts a "
+            "JOIN challenges c ON c.id=a.challenge_id "
+            "WHERE c.solved=1 AND COALESCE(c.mode,'')<>'learn'").fetchone()[0] or 0
+        row = conn.execute(
+            "SELECT SUM(COALESCE(a.cost_tokens,0)), COUNT(*) FROM attempts a "
+            "JOIN challenges c ON c.id=a.challenge_id "
+            "WHERE c.solved=1 AND COALESCE(c.mode,'')<>'learn'").fetchone()
+        total, atts = row[0] or 0, row[1] or 0
+        zero = conn.execute(
+            "SELECT COUNT(*) FROM (SELECT a.challenge_id "
+            "FROM attempts a JOIN challenges c ON c.id=a.challenge_id "
+            "WHERE c.solved=1 AND COALESCE(c.mode,'')<>'learn' "
+            "GROUP BY a.challenge_id HAVING SUM(COALESCE(a.cost_tokens,0))=0)").fetchone()[0]
+        return {"cost_tokens_total": total, "cost_solved": solved,
+                "cost_per_solve": round(total / solved, 1) if solved else None,
+                "attempts_per_solve": round(atts / solved, 2) if solved else None,
+                "attempts": atts, "zero_cost_solved": zero}
