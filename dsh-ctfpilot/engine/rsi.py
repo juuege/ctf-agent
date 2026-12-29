@@ -451,9 +451,11 @@ def signal_gather(store, root=None):
                     for r in rows]
             except Exception:
                 pass
+        _kconn = getattr(store, "kconn", None) or getattr(
+            store.knowledge, "conn", None)
         for fx in (sig["fixations"] or [])[:12]:
             try:
-                rows = conn.execute(
+                rows = (_kconn or conn).execute(
                     "SELECT challenge_id, ts, "
                     "substr(COALESCE(when_to_use,''),1,140) FROM lessons "
                     "WHERE category=? AND technique=? "

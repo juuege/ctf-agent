@@ -46,8 +46,32 @@ def compute_metrics(db_path, knowledge=None, smoke=None):
     """Snapshot every dimension from one trajectory DB (+ optional knowledge /
     smoke context). Pure read: never writes anything."""
     conn = sqlite3.connect(db_path)
-    from memory.ledger import attach_knowledge
-    attach_knowledge(conn, db_path)
+    kconn = sqlite3.connect(
+        os.path.join(os.path.dirname(os.path.abspath(db_path)), "knowledge.db"))
+    kconn.executescript("""
+CREATE TABLE IF NOT EXISTS lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id INTEGER DEFAULT 0, ts REAL,
+    category TEXT, technique TEXT, when_to_use TEXT, snippet TEXT DEFAULT '',
+    tags TEXT DEFAULT '', hit_count INTEGER DEFAULT 0,
+    success_count INTEGER DEFAULT 0, last_used REAL DEFAULT 0
+);
+""")
+    conn.executescript("""
+CREATE TABLE IF NOT EXISTS challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, dir_path TEXT,
+    created_at REAL, solved INTEGER DEFAULT 0, mode TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id INTEGER, ts REAL,
+    phase TEXT, detector TEXT, detail TEXT, success INTEGER, flag TEXT,
+    error_class TEXT, evidence TEXT, cost_tokens INTEGER DEFAULT 0,
+    trial_tag TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS answers (
+    challenge_id INTEGER PRIMARY KEY, flag TEXT NOT NULL,
+    verified_at REAL, source TEXT DEFAULT ''
+);
+""")
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(LATEST_CTE + """
@@ -124,7 +148,7 @@ def compute_metrics(db_path, knowledge=None, smoke=None):
             GROUP BY a.error_class ORDER BY cnt DESC LIMIT 12
         """)]
 
-        lessons = conn.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
+        lessons = kconn.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
         attempts_all = conn.execute("SELECT COUNT(*) FROM attempts").fetchone()[0]
         distinct = conn.execute("""
             SELECT COUNT(*) FROM (SELECT name FROM challenges
@@ -132,6 +156,7 @@ def compute_metrics(db_path, knowledge=None, smoke=None):
         """).fetchone()[0]
     finally:
         conn.close()
+        kconn.close()
 
     m = {
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),

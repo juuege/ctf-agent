@@ -12,6 +12,8 @@ import shutil
 import sqlite3
 import sys
 import time
+from memory.trajstore import TrajStore
+from memory.knowledge_store import KnowledgeStore
 
 MEMORY_DIR = None  # selftest 隔离钩子（redrill 同款）
 
@@ -818,8 +820,8 @@ def _build_shadow_db(db_path, traj, exclude_case_name, inject_card):
     from memory.trajstore import TrajStore
     if os.path.exists(db_path):
         os.remove(db_path)
-    sh = TrajStore(db_path)
-    rows = traj.conn.execute(
+    sh = KnowledgeStore(db_path)
+    rows = traj.knowledge.conn.execute(
         "SELECT category, technique, when_to_use, snippet, tags, ts,"
         " hit_count, success_count, last_used FROM lessons").fetchall()
     excluded, kept = 0, 0
@@ -857,10 +859,10 @@ def _load_traj(cfg=None, db_path=None):
     """生产轨迹库（只读用途 + trial_tag 聚合）。"""
     from memory.trajstore import TrajStore
     if db_path:
-        return TrajStore(db_path)
+        return KnowledgeStore(db_path)
     db = os.environ.get("CTFPILOT_DB") or os.path.join(
         ENGINE_ROOT, str((cfg or {}).get("memory", {}).get(
-            "db_path", "memory/trajectories.sqlite")))
+            "db_path", "memory/ledger.db")))
     return TrajStore(db)
 
 

@@ -280,7 +280,7 @@ def rank_cases(cases, category, query_tokens, top_k=3):
 def _prune_case_shadows(store, cases):
     """Prune pass appended to rebuild_lessons [evolve-20261117-07]."""
     kb = {c.get("id"): c for c in cases}
-    rows = store.conn.execute(
+    rows = store.knowledge.conn.execute(
         "SELECT id, category, when_to_use, hit_count, success_count "
         "FROM lessons WHERE challenge_id=0").fetchall()
     live_by_hash, dead, twins = {}, [], []
@@ -297,16 +297,16 @@ def _prune_case_shadows(store, cases):
         live_id = live_by_hash.get(h)
         if live_id is None:
             continue  # conservative keep: sole content carrier
-        store.conn.execute(
+        store.knowledge.conn.execute(
             "UPDATE lessons SET hit_count=COALESCE(hit_count,0)+?, "
             "success_count=COALESCE(success_count,0)+? WHERE id=?",
             (hit, succ, live_id))
         merged += 1
         gone.append(rid)
     if gone:
-        store.conn.executemany("DELETE FROM lessons WHERE id=?",
+        store.knowledge.conn.executemany("DELETE FROM lessons WHERE id=?",
                                [(rid,) for rid in gone])
-    store.conn.commit()
+    store.knowledge.conn.commit()
     return len(dead), merged
 
 
@@ -335,3 +335,4 @@ def rebuild_lessons(store, cases):
         n += 1
     dead, twins = _prune_case_shadows(store, cases)
     return n, dead, twins
+

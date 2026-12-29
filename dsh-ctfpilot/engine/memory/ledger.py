@@ -42,19 +42,6 @@ CREATE TABLE IF NOT EXISTS ctf2_sessions (
 """
 
 
-def attach_knowledge(conn, ledger_path):
-    """ATTACH knowledge.db + ensure the legacy `lessons` view resolves.
-
-    The view lives inside ledger.db (persistent); every connection that reads
-    lessons must ATTACH the knowledge store for the view to resolve.
-    """
-    kp = os.path.join(os.path.dirname(os.path.abspath(ledger_path)), "knowledge.db")
-    try:
-        conn.execute("ATTACH DATABASE ? AS knowledge_db", (kp,))
-        conn.execute("CREATE VIEW IF NOT EXISTS lessons AS "
-                     "SELECT * FROM knowledge_db.lessons")
-    except sqlite3.Error:
-        pass
 
 
 class LedgerStore:
@@ -71,7 +58,6 @@ class LedgerStore:
             pass
         self.conn.executescript(SCHEMA)
         self._ensure_columns()
-        attach_knowledge(self.conn, db_path)
         self.conn.commit()
 
     def _ensure_columns(self):

@@ -32,6 +32,43 @@ def log(msg):
     print(msg, flush=True)
 
 
+def _open_ledger_knowledge(db_path):
+    """Explicit split-store reader: (ledger_conn, knowledge_conn).
+
+    Replaces the legacy ATTACH/view shim — callers pick their store instead of
+    a hidden cross-database view.
+    """
+    import sqlite3
+    kp = os.path.join(os.path.dirname(os.path.abspath(db_path)), "knowledge.db")
+    ledger = sqlite3.connect(db_path)
+    knowledge = sqlite3.connect(kp)
+    knowledge.executescript("""
+CREATE TABLE IF NOT EXISTS lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id INTEGER DEFAULT 0, ts REAL,
+    category TEXT, technique TEXT, when_to_use TEXT, snippet TEXT DEFAULT '',
+    tags TEXT DEFAULT '', hit_count INTEGER DEFAULT 0,
+    success_count INTEGER DEFAULT 0, last_used REAL DEFAULT 0
+);
+""")
+    ledger.executescript("""
+CREATE TABLE IF NOT EXISTS challenges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, category TEXT, dir_path TEXT,
+    created_at REAL, solved INTEGER DEFAULT 0, mode TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id INTEGER, ts REAL,
+    phase TEXT, detector TEXT, detail TEXT, success INTEGER, flag TEXT,
+    error_class TEXT, evidence TEXT, cost_tokens INTEGER DEFAULT 0,
+    trial_tag TEXT DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS answers (
+    challenge_id INTEGER PRIMARY KEY, flag TEXT NOT NULL,
+    verified_at REAL, source TEXT DEFAULT ''
+);
+""")
+    return ledger, knowledge
+
+
 def get_stores(cfg):
     # CTFPILOT_DB env override: selftest runs on an isolated DB so smoke runs
     # never pollute production memory (lessons/stats/recall).
@@ -1299,10 +1336,9 @@ def build_dashboard_data(cfg):
     import sqlite3
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
 
-    conn = sqlite3.connect(db_path)
-    from memory.ledger import attach_knowledge
-    attach_knowledge(conn, db_path)
+    conn, kconn = _open_ledger_knowledge(db_path)
     conn.row_factory = sqlite3.Row
+    kconn.row_factory = sqlite3.Row
 
     # 与 metrics.compute_metrics 共用唯一台账口径：同名题优先取最新真实 解题行，只有 learn 行的题才取最新 learn 行，避免后导入 writeup 覆盖 已解状态。轨迹事件不删，只在展示层聚合。
     latest_cte = M.LATEST_CTE
@@ -1327,7 +1363,7 @@ def build_dashboard_data(cfg):
         ORDER BY ld.id DESC LIMIT 200
     """).fetchall()
 
-    lesson_rows = conn.execute("""
+    lesson_rows = kconn.execute("""
         SELECT id, category, technique, when_to_use, snippet,
                datetime(ts, 'unixepoch', 'localtime') AS ts_str
         FROM lessons ORDER BY id DESC LIMIT 50
@@ -1341,7 +1377,7 @@ def build_dashboard_data(cfg):
     """).fetchall()
 
     checkpoint_count = conn.execute("SELECT COUNT(*) FROM checkpoints").fetchone()[0]
-    lesson_count = conn.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
+    lesson_count = kconn.execute("SELECT COUNT(*) FROM lessons").fetchone()[0]
 
     # 失败画像：只有真实解题（solve 行）才进入归因口径；'learn' 导入行的失败
     # 不反映真实做题难度。语义类（semantic:*）才是可行动信号，过程类只作背景。
@@ -1510,8 +1546,21 @@ def learning_status_data(name, writeup_path, cfg, ledger_flag=""):
         from urllib.request import pathname2url
         uri = "file:" + pathname2url(os.path.abspath(db_path)) + "?mode=ro"
         conn = sqlite3.connect(uri, uri=True)
-        from memory.ledger import attach_knowledge
-        attach_knowledge(conn, db_path)
+        kuri = "file:" + pathname2url(
+            os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(db_path)),
+                                        "knowledge.db"))) + "?mode=ro"
+        kconn = sqlite3.connect(kuri, uri=True)
+        try:
+            kconn.executescript("""
+CREATE TABLE IF NOT EXISTS lessons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id INTEGER DEFAULT 0, ts REAL,
+    category TEXT, technique TEXT, when_to_use TEXT, snippet TEXT DEFAULT '',
+    tags TEXT DEFAULT '', hit_count INTEGER DEFAULT 0,
+    success_count INTEGER DEFAULT 0, last_used REAL DEFAULT 0
+);
+""")
+        except sqlite3.Error:
+            pass
         try:
             sql = ("SELECT c.id, c.solved, ans.flag FROM challenges c "
                    "LEFT JOIN answers ans ON ans.challenge_id=c.id "
@@ -1526,7 +1575,7 @@ def learning_status_data(name, writeup_path, cfg, ledger_flag=""):
                          if r[1] and os.path.normcase(os.path.abspath(r[1])) == tp]
             if learn_ids:
                 marks = ",".join("?" for _ in learn_ids)
-                lesson_count = conn.execute(
+                lesson_count = kconn.execute(
                     "SELECT COUNT(*) FROM lessons WHERE challenge_id IN (%s) "
                     "AND (COALESCE(snippet,'')<>'' OR COALESCE(tags,'')<>'')" % marks,
                     learn_ids).fetchone()[0] or 0
@@ -1921,6 +1970,14 @@ def do_adjudicate_db(args, cfg):
         if set_solved is not None:
             conn.execute("UPDATE challenges SET solved=? WHERE id=?",
                          (int(set_solved), row_id))
+            if set_solved == "0":
+                # flipping to unsolved retracts the controlled answer too
+                # (legacy-shaped DBs without answers table are tolerated)
+                try:
+                    conn.execute("DELETE FROM answers WHERE challenge_id=?",
+                                 (row_id,))
+                except sqlite3.OperationalError:
+                    pass
         if getattr(args, "set_flag", None) is not None:
             # answers is the controlled surface; legacy-shaped DBs (older
             # selftest fixtures) may lack it — ensure before writing.
@@ -1928,9 +1985,24 @@ def do_adjudicate_db(args, cfg):
                 "CREATE TABLE IF NOT EXISTS answers ("
                 "challenge_id INTEGER PRIMARY KEY, flag TEXT NOT NULL, "
                 "verified_at REAL, source TEXT DEFAULT '')")
-            conn.execute("INSERT OR REPLACE INTO answers(challenge_id, flag, "
-                         "verified_at, source) VALUES(?,?,?,?)",
-                         (row_id, str(args.set_flag), time.time(), "adjudicate-db"))
+            if str(args.set_flag) == "":
+                # empty flag = retraction: clear the controlled answer AND the
+                # legacy challenges.flag column (legacy-shaped DBs)
+                try:
+                    conn.execute("DELETE FROM answers WHERE challenge_id=?",
+                                 (row_id,))
+                except sqlite3.OperationalError:
+                    pass
+                try:
+                    conn.execute("UPDATE challenges SET flag='' WHERE id=?",
+                                 (row_id,))
+                except sqlite3.OperationalError:
+                    pass
+            else:
+                conn.execute("INSERT OR REPLACE INTO answers(challenge_id, flag, "
+                             "verified_at, source) VALUES(?,?,?,?)",
+                             (row_id, str(args.set_flag), time.time(),
+                              "adjudicate-db"))
         conn.execute("UPDATE challenges SET summary=? WHERE id=?",
                      (new_summary, row_id))
         conn.execute("COMMIT")
@@ -1988,9 +2060,7 @@ def do_challenge_detail(args, cfg):
     import sqlite3
     import datetime as _dt
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
-    conn = sqlite3.connect(db_path)
-    from memory.ledger import attach_knowledge
-    attach_knowledge(conn, db_path)
+    conn, kconn = _open_ledger_knowledge(db_path)
     conn.row_factory = sqlite3.Row
 
     row = None
@@ -2012,7 +2082,7 @@ def do_challenge_detail(args, cfg):
                datetime(ts,'unixepoch','localtime') AS ts_str
         FROM attempts WHERE challenge_id=? ORDER BY ts ASC""",
                             (cid,)).fetchall()
-    les_rows = conn.execute("""
+    les_rows = kconn.execute("""
         SELECT technique, when_to_use, snippet, tags,
                datetime(ts,'unixepoch','localtime') AS ts_str
         FROM lessons WHERE challenge_id=? ORDER BY ts ASC""",
@@ -2081,17 +2151,23 @@ def do_lesson_detail(args, cfg):
     import sqlite3
     import datetime as _dt
     db_path = os.environ.get("CTFPILOT_DB") or path_under_project(cfg["memory"]["db_path"])
+    kconn = sqlite3.connect(
+        os.path.join(os.path.dirname(os.path.abspath(db_path)), "knowledge.db"))
+    kconn.row_factory = sqlite3.Row
     conn = sqlite3.connect(db_path)
-    from memory.ledger import attach_knowledge
-    attach_knowledge(conn, db_path)
     conn.row_factory = sqlite3.Row
-    row = conn.execute("""
+    row = kconn.execute("""
         SELECT l.id, l.category, l.technique, l.when_to_use, l.snippet, l.tags,
                l.hit_count, l.success_count, l.last_used, l.challenge_id,
-               datetime(l.ts, 'unixepoch', 'localtime') AS ts_str,
-               c.name AS chall_name, c.solved AS chall_solved, c.mode AS chall_mode
-        FROM lessons l LEFT JOIN challenges c ON c.id = l.challenge_id
-        WHERE l.id = ?""", (int(args.id),)).fetchone()
+               datetime(l.ts, 'unixepoch', 'localtime') AS ts_str
+        FROM lessons l WHERE l.id = ?""", (int(args.id),)).fetchone()
+    if row is not None:
+        crow = conn.execute(
+            "SELECT name, solved, mode FROM challenges WHERE id=?",
+            (row["challenge_id"],)).fetchone()
+        if crow is not None:
+            row = row | {"chall_name": crow[0], "chall_solved": crow[1],
+                       "chall_mode": crow[2]}
     if row is None:
         log("[error] lesson not found (pass --id N; see dashboard lessons[].id)")
         return 2
