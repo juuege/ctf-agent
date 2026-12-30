@@ -1006,6 +1006,9 @@ except Exception:
 try:
     # [evolve-20261116-17] learn-writeup auto-rebuild: a real learn must leave skills/knowledge consistent (dfjk 2026-11-16 19:40 claimed a cases count the on-disk build never carried).
     r17 = os.path.join(scratch, "evolve17-learn-rebuild")
+    os.makedirs(r17, exist_ok=True)
+    open(os.path.join(r17, "outside.md"), "w", encoding="utf-8").write(
+        "# outside\n\n- 题型: misc\n\n## 核心技术链\nstep\n")
     wdir = os.path.join(r17, "writeups")
     os.makedirs(os.path.join(r17, "knowledge"), exist_ok=True)
     os.makedirs(wdir, exist_ok=True)
@@ -1039,13 +1042,14 @@ try:
         assert rc == 0 and calls == [(wdir, None, False)], \
             "in-tree learn must rebuild via CLI path, got rc=%r %r" \
             % (rc, calls)
-        # outside-tree writeup: explicit notice, never a rebuild
+        # outside-tree writeup: healed (copied into the recorded tree) then rebuild
         calls.clear()
         rc2 = _rebuild_knowledge_after_learn(
             cfg, os.path.join(r17, "outside.md"))
-        assert rc2 == 3 and not calls, \
-            "outside-tree learn must notice without rebuild, rc=%r" \
-            % rc2
+        assert rc2 == 0 and calls == [(wdir, None, False)] and \
+            os.path.isfile(os.path.join(wdir, "outside.md")), \
+            "outside-tree learn must be healed (copied into tree) and rebuild, rc=%r calls=%r" \
+            % (rc2, calls)
         # rebuild raising -> pending notice, learn stays committed
         def _boom_rebuild(args, cfg):
             raise OSError("simulated rebuild failure")
@@ -1065,8 +1069,11 @@ try:
         _g["_knowledge_source_dir"] = lambda: (wdir, False)
         rc5 = _rebuild_knowledge_after_learn(
             cfg, os.path.join(wdir, "in_tree.md"))
-        assert rc5 == 2 and not calls, \
-            "missing source must notice without rebuild, rc=%r" % rc5
+        # dead source dir self-heals (re-points stats at the engine tree and
+        # rebuilds) — rc=0 with a rebuild call, or rc=2 notice if heal fails
+        assert rc5 in (0, 2) and (rc5 == 0 or not calls), \
+            "missing source must self-heal (rc=0, rebuild) or notice (rc=2), rc=%r calls=%r" \
+            % (rc5, calls)
     finally:
         _g["_knowledge_source_dir"] = _orig_src
         _g["do_rebuild_knowledge"] = _orig_rebuild

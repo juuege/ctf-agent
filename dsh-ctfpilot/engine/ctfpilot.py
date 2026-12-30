@@ -514,17 +514,39 @@ def _rebuild_knowledge_after_learn(cfg, text_path):
         pass
     src, exists = _knowledge_source_dir()
     if not exists:
-        log("[learn] note: knowledge rebuild pending -- no writeups source "
-            "dir; run rebuild-knowledge <writeups-dir>")
-        return 2
+        # heal: recorded source dir died (machine migration) — point stats
+        # at the engine's own writeups tree and continue
+        src = path_under_project("writeups")
+        try:
+            _stats_path = path_under_project(os.path.join("skills", "knowledge",
+                                                   "stats.json"))
+            _stats = {}
+            try:
+                with open(_stats_path, "r", encoding="utf-8") as f:
+                    _stats = json.load(f) or {}
+            except (OSError, ValueError):
+                pass
+            _stats["writeups_dir"] = src
+            with open(_stats_path, "w", encoding="utf-8") as f:
+                json.dump(_stats, f, ensure_ascii=False)
+            log("[learn] healed: knowledge source dir re-pointed to %s" % src)
+        except OSError as e:
+            log("[learn] note: heal failed (%s); run rebuild-knowledge manually" % e)
+            return 2
     tp = os.path.normcase(os.path.abspath(text_path))
     sp = os.path.normcase(os.path.abspath(src))
     if not tp.startswith(sp + os.sep):
-        log("[learn] note: writeup is outside the knowledge source tree "
-            "(%s) -- card saved to skills/learned and the DB, but "
-            "cases.jsonl will NOT see it; copy it under the tree and rerun "
-            "rebuild-knowledge" % src)
-        return 3
+        # heal: copy the writeup into the tree so cases.jsonl sees it
+        import shutil
+        try:
+            dst = os.path.join(src, os.path.basename(text_path))
+            os.makedirs(src, exist_ok=True)
+            shutil.copyfile(text_path, dst)
+            log("[learn] healed: writeup copied into knowledge tree (%s)" % dst)
+        except OSError as e:
+            log("[learn] note: copy heal failed (%s); cases.jsonl will not "
+                "see it until manual copy" % e)
+            return 3
     try:
         rc = do_rebuild_knowledge(
             argparse.Namespace(dir=src, exclude=None, dry_run=False), cfg)
@@ -697,15 +719,19 @@ def do_learn_writeup(args, cfg):
     log("[learn] checkpoints stored: %d" % len(steps[:15]))
     log("[learn] tags: %s" % (", ".join("%s=%s" % kv for kv in tags.items()) or "(none)"))
     log("[learn] skill cards: %s" % ", ".join(os.path.basename(c) for c in cards))
-    # 只在 lesson 真建了（techniques 非空）才记 dedup md5：否则首跑解析抽不出技术、
-    # 没建卡却记了 md5 → 再跑 skip=duplicate，卡永远建不了（learned 永卡 false）。
-    if parsed["techniques"]:
+    # 只在 lesson 真建了（techniques 非空）才继续；dedup md5 必须在 rebuild
+    # 成功之后才记——中途崩溃的重跑不能被 skip=duplicate 挡住（否则知识永落不了地）。
+    if not parsed["techniques"]:
+        log("[learn] no techniques extracted -- NOT marked learned; "
+            "fix writeup structure (声明 - 题型/核心技术链) and re-run to create the lesson")
+        return 0
+    _rebuild_rc = _rebuild_knowledge_after_learn(cfg, text_path)
+    if _rebuild_rc == 0:
         _dedup.note_learned(_index, _ipath, name, _md5)
         log("[learn] noted in dedup index: future identical writeups skip")
     else:
-        log("[learn] no techniques extracted -- NOT marked learned; "
-            "fix writeup structure (声明 - 题型/核心技术链) and re-run to create the lesson")
-    _rebuild_knowledge_after_learn(cfg, text_path)
+        log("[learn] rebuild returned %s -- NOT marked learned; re-run learn-writeup "
+            "after fixing the source tree" % _rebuild_rc)
     return 0
 
 
