@@ -148,6 +148,20 @@ class LedgerStore:
         self.conn.commit()
         return cur.rowcount
 
+    # ---------- checkpoints ----------
+    def add_checkpoints(self, cid, source, descriptions):
+        for i, d in enumerate(descriptions or []):
+            self.conn.execute(
+                "INSERT INTO checkpoints(challenge_id, source, step_no, description, done, ts) "
+                "VALUES(?,?,?,?,0,?)", (cid, source, i + 1, d, time.time()))
+        self.conn.commit()
+
+    def get_checkpoints(self, cid):
+        cur = self.conn.execute(
+            "SELECT step_no, description FROM checkpoints WHERE challenge_id=? ORDER BY step_no",
+            (cid,))
+        return cur.fetchall()
+
     # ---------- ctf2 sessions ----------
     def create_ctf2_session(self, source="practice", ground_id="", challenge_id="",
                             competition_id="", stage_id=""):

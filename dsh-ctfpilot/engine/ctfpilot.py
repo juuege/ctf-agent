@@ -2067,11 +2067,16 @@ def do_challenge_detail(args, cfg):
 
     row = None
     if getattr(args, "id", None):
-        row = conn.execute("SELECT * FROM challenges WHERE id=?",
-                           (int(args.id),)).fetchone()
+        row = conn.execute(
+            "SELECT c.*, ans.flag FROM challenges c "
+            "LEFT JOIN answers ans ON ans.challenge_id=c.id WHERE c.id=?",
+            (int(args.id),)).fetchone()
     if row is None and getattr(args, "name", None):
-        cand = conn.execute("SELECT * FROM challenges WHERE name=? ORDER BY id DESC",
-                            (str(args.name),)).fetchall()
+        cand = conn.execute(
+            "SELECT c.*, ans.flag FROM challenges c "
+            "LEFT JOIN answers ans ON ans.challenge_id=c.id "
+            "WHERE c.name=? ORDER BY c.id DESC",
+            (str(args.name),)).fetchall()
         if cand:
             row = cand[0]
     if row is None:
@@ -2168,8 +2173,10 @@ def do_lesson_detail(args, cfg):
             "SELECT name, solved, mode FROM challenges WHERE id=?",
             (row["challenge_id"],)).fetchone()
         if crow is not None:
-            row = row | {"chall_name": crow[0], "chall_solved": crow[1],
-                       "chall_mode": crow[2]}
+            row = {k: row[k] for k in row.keys()}
+            row["chall_name"] = crow[0]
+            row["chall_solved"] = crow[1]
+            row["chall_mode"] = crow[2]
     if row is None:
         log("[error] lesson not found (pass --id N; see dashboard lessons[].id)")
         return 2

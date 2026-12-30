@@ -50,6 +50,12 @@ class TrajStore:
     def retract_attempts_by_flag(self, cid, flag):
         return self.ledger.retract_attempts_by_flag(cid, flag)
 
+    def add_checkpoints(self, cid, source, descriptions):
+        return self.ledger.add_checkpoints(cid, source, descriptions)
+
+    def get_checkpoints(self, cid):
+        return self.ledger.get_checkpoints(cid)
+
     def create_ctf2_session(self, *a, **kw):
         return self.ledger.create_ctf2_session(*a, **kw)
 
