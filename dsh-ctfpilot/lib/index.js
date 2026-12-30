@@ -380,7 +380,7 @@ const pluginDir = path.dirname(fileURLToPath(import.meta.url))
 
 // ---- prompts/ decoupling (2026-12-28): all agent-facing protocol text lives in
 // prompts/<用途>/<名称>-v<N>.md with {{placeholders}}; code only renders + assembles.
-const PROMPTS_DIR = path.join(pluginDir, 'prompts')
+const PROMPTS_DIR = path.join(pluginDir, '..', 'prompts')
 const promptCache = new Map()
 function loadPrompt(rel) {
   if (promptCache.has(rel)) return promptCache.get(rel)
