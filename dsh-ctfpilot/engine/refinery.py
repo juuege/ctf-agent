@@ -15,7 +15,7 @@ TERMINAL_DRILL = ("solved", "failed", "missing", "skipped")
 
 def _db_path(cfg):
     configured = str((cfg or {}).get("memory", {}).get(
-        "db_path", "memory/trajectories.sqlite"))
+        "db_path", "memory/ledger.db"))
     if os.path.isabs(configured):
         return configured
     return os.path.normpath(os.path.join(ENGINE_ROOT, configured))
@@ -464,8 +464,8 @@ def selftest(root=None):
         solved_id = store.new_challenge("a", "misc", "", "auto", "real local solve")
         store.finish_challenge(solved_id, 1, "flag{drill-a}")
         learn_id = store.new_challenge("writeup:a", "misc", os.path.abspath(wp), "learn", "learned artifact")
-        store.add_lesson(learn_id, "misc", "drill-fixture", "recall from writeup 'a'",
-                         "verified method and evidence")
+        store.add_lesson(learn_id, "misc", "drill-fixture", "recall from writeup 'a''",
+                         "verified method and evidence", authority="test")
         with open(cases_path, "w", encoding="utf-8") as f:
             f.write(json.dumps({"source": "solution.md", "name": "a"}) + "\n")
         store.conn.commit()

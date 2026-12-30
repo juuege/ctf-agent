@@ -647,7 +647,7 @@ def cycle(cfg=None, store=None, k=5, log=print, root=None):
         from memory.trajstore import TrajStore
         db = os.environ.get("CTFPILOT_DB") or os.path.join(
             _project_root(), str((cfg or {}).get("memory", {}).get(
-                "db_path", "memory/trajectories.sqlite")))
+                "db_path", "memory/ledger.db")))
         store = TrajStore(db)
     stream = load_proposal_stream(paths["proposals"])
     seq = len(stream)  # stable ids; re-cycles append, never mutate old rows

@@ -45,7 +45,15 @@ CREATE INDEX IF NOT EXISTS idx_lessons_tech ON lessons(category, technique);
                 return s[i + 1:j][:80]
         return s[:50]
 
-    def add_lesson(self, cid, category, technique, when_to_use, snippet, tags="", commit=True):
+    def add_lesson(self, cid, category, technique, when_to_use, snippet, tags="",
+                    commit=True, authority="rebuild"):
+        """Write authority (STORES.md §2): only rebuild/solve/learn/confirm-gate/
+        test paths may write the projection; untagged writes are rejected."""
+        if authority not in ("rebuild", "solve", "learn", "confirm-gate", "test"):
+            raise ValueError(
+                "add_lesson: write authority %r not allowed (STORES.md §2 — "
+                "projection writes are engine-owned: rebuild/solve/learn/"
+                "confirm-gate only)" % (authority,))
         rows = self.conn.execute(
             "SELECT id, when_to_use FROM lessons WHERE category=? AND technique=?",
             (category, technique)).fetchall()

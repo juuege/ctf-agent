@@ -331,7 +331,7 @@ def rebuild_lessons(store, cases):
                                 "变体预测": c.get("variants", "")},
                                ensure_ascii=False) if any(tags.values()) else ""
         store.add_lesson(0, c["category"], ("case:" + c["name"])[:80],
-                         wtu, evidence, tags=tags_json)
+                         wtu, evidence, tags=tags_json, authority="rebuild")
         n += 1
     dead, twins = _prune_case_shadows(store, cases)
     return n, dead, twins

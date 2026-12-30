@@ -2060,8 +2060,10 @@ def selftest(root=None):
         tdb = os.path.join(tmp, "traj-0007.sqlite")
         from memory.trajstore import TrajStore
         prod = TrajStore(tdb)
-        prod.add_lesson(0, "misc", "case:k", "case 'k': 原卡", "链: 原链")
-        prod.add_lesson(0, "web", "case:other", "case 'other': 他卡", "")
+        prod.add_lesson(0, "misc", "case:k", "case 'k': 原卡", "链: 原链",
+                       authority="test")
+        prod.add_lesson(0, "web", "case:other", "case 'other': 他卡", "",
+                       authority="test")
         st.trial_new("ab-0007", "refine", "k", 1, "",
                      {"names": ["k"], "category": "misc"})
         st.variant_add("ab-0007", "v0", "inc", "incumbent", "current", "",
@@ -2196,7 +2198,8 @@ def selftest(root=None):
     def t_frozen_snapshot_and_isolated_report():
         from memory.trajstore import TrajStore
         prod = TrajStore(os.path.join(tmp, "frozen-prod.sqlite"))
-        prod.add_lesson(0, "misc", "case:old", "case 'old': 原卡", "旧链")
+        prod.add_lesson(0, "misc", "case:old", "case 'old': 原卡", "旧链",
+                       authority="test")
         cid = prod.new_challenge("frozen-ch", "misc", "d", "auto", "s")
         prod.finish_challenge(cid, 1, "flag{frozen}")
         st = AblationStore(os.path.join(tmp, "frozen-ab.sqlite"))
@@ -2204,7 +2207,8 @@ def selftest(root=None):
         st.variant_add("ab-frozen", "v0", "inc", "incumbent", "current", "", {k: "old" for k in REFINE_FIELDS})
         st.variant_add("ab-frozen", "v1", "cand", "candidate", "gen", "D", {k: "new" for k in REFINE_FIELDS})
         _freeze_knowledge_snapshot("ab-frozen", prod)
-        prod.add_lesson(0, "misc", "case:late", "case 'late': 后改卡", "不应混入")
+        prod.add_lesson(0, "misc", "case:late", "case 'late': 后改卡", "不应混入",
+                       authority="test")
         blob = refine_ablate_begin(traj=prod, store=st, tid="ab-frozen", rnd=1, vid="v1")
         job = blob["jobs"][0]
         assert blob["knowledge_mode"] == "frozen" and len(job["variant_kb_sha256"]) == 64

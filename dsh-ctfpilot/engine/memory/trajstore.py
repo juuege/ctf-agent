@@ -105,7 +105,7 @@ class TrajStore:
                                    True, flag, commit=False)
             self.ledger.finish_challenge(cid, True, flag, commit=False)
             self.knowledge.add_lesson(cid, category, "confirm-gate",
-                                     "worked on '%s' (human-confirmed flag)" % name, "", commit=False)
+                                     "worked on '%s' (human-confirmed flag)" % name, "", commit=False, authority="confirm-gate")
             self.knowledge.bump_success(category, "confirm-gate", commit=False)
             self.ledger.conn.commit()
             return {"status": "recorded", "challenge_id": cid}

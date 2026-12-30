@@ -240,7 +240,7 @@ def do_solve(args, cfg):
             if winner:
                 store.add_lesson(cid, routing["category"], winner.detector,
                                  "worked on '%s' (%s)" % (name, winner.detail[:120]),
-                                 "")
+                                 "", authority="solve")
                 store.bump_success(routing["category"], winner.detector)
         # --allow-replay is the explicit informed exit: self-certified replays (selftest fixtures, deliberate reproduction runs) skip the guard and keep the exact incumbent write behavior.
     else:
@@ -665,7 +665,8 @@ def do_learn_writeup(args, cfg):
     tags_json = json.dumps(tags, ensure_ascii=False) if tags else ""
     for cat, tech in parsed["techniques"]:
         wtu = parsed.get("signals") or "challenge looks like %s; recall from writeup '%s'" % (cat, name)
-        store.add_lesson(cid, cat, tech, wtu, evidence, tags=tags_json)
+        store.add_lesson(cid, cat, tech, wtu, evidence, tags=tags_json,
+                          authority="learn")
 
     # 界面给人看，数据给 AI 看：id 是通用语言，输出附中文标签供人读（孤儿 id 无标签）。
     _tdi = writeup_learner.taxonomy_def()
@@ -1752,7 +1753,8 @@ def do_account_model(args, cfg):
                           True, flag, cost_tokens=cost_tokens)
         store.finish_challenge(cid, True, flag)
         store.add_lesson(cid, category, "model-channel",
-                         "worked on '%s' (model-channel solved, %.1fs)" % (name, time_s), "")
+                         "worked on '%s' (model-channel solved, %.1fs)" % (name, time_s),
+                         "", authority="solve")
         store.bump_success(category, "model-channel")
     else:
         store.finish_challenge(cid, False, "")

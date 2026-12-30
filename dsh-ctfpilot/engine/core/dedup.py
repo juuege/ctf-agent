@@ -10,7 +10,7 @@ import zipfile
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WS_ROOT = os.path.dirname(PROJECT_ROOT)
 INDEX_PATH = os.path.join(PROJECT_ROOT, "memory", "_traj_index.json")
-DB_PATH = os.path.join(PROJECT_ROOT, "memory", "trajectories.sqlite")
+DB_PATH = os.path.join(PROJECT_ROOT, "memory", "ledger.db")
 FEED_DIR = os.path.join(WS_ROOT, "ctf-feed")
 LEGACY_JSON = os.path.join(FEED_DIR, "done-legacy.json")
 LEGACY_DIRS = FEED_DIR          # merged 2026-11-16: old ctf-20min pulls now

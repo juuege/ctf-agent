@@ -1108,8 +1108,10 @@ def do_selftest(store_unused, args):
     cid_a = store.conn.execute("SELECT id FROM challenges WHERE name='alpha-chal'").fetchone()[0]
     cid_b = store.conn.execute("SELECT id FROM challenges WHERE name='beta-chal'").fetchone()[0]
     wid = store.new_challenge("writeup:alpha-chal", "crypto", "x", "learn", "s")
-    store.add_lesson(wid, "crypto", "alpha-solution", "use it", "flag{AAA_f1rst} leaked")
-    obid = store.add_lesson(cid_b, "web", "beta-tech", "other", "safe content")
+    store.add_lesson(wid, "crypto", "alpha-solution", "use it",
+                    "flag{AAA_f1rst} leaked", authority="test")
+    obid = store.add_lesson(cid_b, "web", "beta-tech", "other", "safe content",
+                    authority="test")
     orphan = store.conn.execute(
         "INSERT INTO lessons(challenge_id,ts,category,technique,when_to_use,"
         "snippet) VALUES(0,?,'misc','orph','orph','orph-snippet')",
